@@ -1,0 +1,346 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		C10000000000000000000005 /* MiniCPMDesign in Frameworks */ = {isa = PBXBuildFile; productRef = C10000000000000000000006 /* MiniCPMDesign */; };
+		C10000000000000000000013 /* MiniCPMDuplexCore in Frameworks */ = {isa = PBXBuildFile; productRef = C10000000000000000000014 /* MiniCPMDuplexCore */; };
+		C10000000000000000000015 /* MiniCPMMacMedia in Frameworks */ = {isa = PBXBuildFile; productRef = C10000000000000000000016 /* MiniCPMMacMedia */; };
+		C10000000000000000000017 /* MiniCPMDuplexUI in Frameworks */ = {isa = PBXBuildFile; productRef = C10000000000000000000018 /* MiniCPMDuplexUI */; };
+		C10000000000000000000019 /* OmniSessionHost in Frameworks */ = {isa = PBXBuildFile; productRef = C10000000000000000000020 /* OmniSessionHost */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		C10000000000000000000004 /* MiniCPM.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MiniCPM.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		C10000000000000000000003 /* MiniCPM */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = MiniCPM;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		C10000000000000000000008 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C10000000000000000000005 /* MiniCPMDesign in Frameworks */,
+				C10000000000000000000013 /* MiniCPMDuplexCore in Frameworks */,
+				C10000000000000000000015 /* MiniCPMMacMedia in Frameworks */,
+				C10000000000000000000017 /* MiniCPMDuplexUI in Frameworks */,
+				C10000000000000000000019 /* OmniSessionHost in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		C10000000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				C10000000000000000000003 /* MiniCPM */,
+				C10000000000000000000002 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		C10000000000000000000002 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				C10000000000000000000004 /* MiniCPM.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		C1000000000000000000000B /* MiniCPM */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C10000000000000000000011 /* Build configuration list for PBXNativeTarget "MiniCPM" */;
+			buildPhases = (
+				C10000000000000000000007 /* Sources */,
+				C10000000000000000000008 /* Frameworks */,
+				C10000000000000000000009 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				C10000000000000000000003 /* MiniCPM */,
+			);
+			name = MiniCPM;
+			packageProductDependencies = (
+				C10000000000000000000006 /* MiniCPMDesign */,
+				C10000000000000000000014 /* MiniCPMDuplexCore */,
+				C10000000000000000000016 /* MiniCPMMacMedia */,
+				C10000000000000000000018 /* MiniCPMDuplexUI */,
+				C10000000000000000000020 /* OmniSessionHost */,
+			);
+			productName = MiniCPM;
+			productReference = C10000000000000000000004 /* MiniCPM.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		C1000000000000000000000A /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2700;
+				LastUpgradeCheck = 2720;
+				TargetAttributes = {
+					C1000000000000000000000B = {
+						CreatedOnToolsVersion = 27.0;
+					};
+				};
+			};
+			buildConfigurationList = C10000000000000000000010 /* Build configuration list for PBXProject "MiniCPM" */;
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				"zh-Hans",
+				en,
+				"zh-Hant-TW",
+				"zh-Hant-HK",
+				Base,
+			);
+			mainGroup = C10000000000000000000001;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				C10000000000000000000021 /* XCLocalSwiftPackageReference "../Packages/MiniCPMDesign" */,
+				C10000000000000000000022 /* XCLocalSwiftPackageReference "../Packages/MiniCPMDuplexCore" */,
+				C10000000000000000000023 /* XCLocalSwiftPackageReference "../Packages/MiniCPMMacMedia" */,
+				C10000000000000000000024 /* XCLocalSwiftPackageReference "../Packages/MiniCPMDuplexUI" */,
+				C10000000000000000000025 /* XCLocalSwiftPackageReference "../vendor/omni-duplex/macos/SessionHost" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = C10000000000000000000002 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				C1000000000000000000000B /* MiniCPM */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		C10000000000000000000009 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		C10000000000000000000007 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		C1000000000000000000000D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		C1000000000000000000000E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				SDKROOT = macosx;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		C1000000000000000000000F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 6NY7CFCMUH;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SELECTED_FILES = readonly;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = MiniCPM;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "用于本机全双工实时语音对话，声音只在这台设备上处理。";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.icebluesakura.minicpm.macos;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+			};
+			name = Debug;
+		};
+		C10000000000000000000012 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 6NY7CFCMUH;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SELECTED_FILES = readonly;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = MiniCPM;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "用于本机全双工实时语音对话，声音只在这台设备上处理。";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.icebluesakura.minicpm.macos;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		C10000000000000000000010 /* Build configuration list for PBXProject "MiniCPM" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C1000000000000000000000D /* Debug */,
+				C1000000000000000000000E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C10000000000000000000011 /* Build configuration list for PBXNativeTarget "MiniCPM" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C1000000000000000000000F /* Debug */,
+				C10000000000000000000012 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		C10000000000000000000021 /* XCLocalSwiftPackageReference "../Packages/MiniCPMDesign" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../Packages/MiniCPMDesign;
+		};
+		C10000000000000000000022 /* XCLocalSwiftPackageReference "../Packages/MiniCPMDuplexCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../Packages/MiniCPMDuplexCore;
+		};
+		C10000000000000000000023 /* XCLocalSwiftPackageReference "../Packages/MiniCPMMacMedia" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../Packages/MiniCPMMacMedia;
+		};
+		C10000000000000000000024 /* XCLocalSwiftPackageReference "../Packages/MiniCPMDuplexUI" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../Packages/MiniCPMDuplexUI;
+		};
+		C10000000000000000000025 /* XCLocalSwiftPackageReference "../vendor/omni-duplex/macos/SessionHost" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../vendor/omni-duplex/macos/SessionHost;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		C10000000000000000000006 /* MiniCPMDesign */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C10000000000000000000021 /* XCLocalSwiftPackageReference "../Packages/MiniCPMDesign" */;
+			productName = MiniCPMDesign;
+		};
+		C10000000000000000000014 /* MiniCPMDuplexCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C10000000000000000000022 /* XCLocalSwiftPackageReference "../Packages/MiniCPMDuplexCore" */;
+			productName = MiniCPMDuplexCore;
+		};
+		C10000000000000000000016 /* MiniCPMMacMedia */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C10000000000000000000023 /* XCLocalSwiftPackageReference "../Packages/MiniCPMMacMedia" */;
+			productName = MiniCPMMacMedia;
+		};
+		C10000000000000000000018 /* MiniCPMDuplexUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C10000000000000000000024 /* XCLocalSwiftPackageReference "../Packages/MiniCPMDuplexUI" */;
+			productName = MiniCPMDuplexUI;
+		};
+		C10000000000000000000020 /* OmniSessionHost */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C10000000000000000000025 /* XCLocalSwiftPackageReference "../vendor/omni-duplex/macos/SessionHost" */;
+			productName = OmniSessionHost;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = C1000000000000000000000A /* Project object */;
+}

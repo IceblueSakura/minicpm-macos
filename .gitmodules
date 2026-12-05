@@ -1,0 +1,3 @@
+[submodule "vendor/omni-duplex"]
+	path = vendor/omni-duplex
+	url = https://github.com/IceblueSakura/omni-duplex.git

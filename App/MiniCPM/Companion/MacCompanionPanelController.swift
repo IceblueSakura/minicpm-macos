@@ -1,0 +1,162 @@
+import AppKit
+import MiniCPMDesign
+import MiniCPMDuplexCore
+import MiniCPMDuplexUI
+import Observation
+import SwiftUI
+
+/// Non-activating floating NSPanel hosting the Desktop Companion HUD.
+/// Full-Screen Space policy: `.moveToActiveSpace` when idle; upgrades to `.canJoinAllSpaces` + `.fullScreenAuxiliary`
+/// while actively capturing (L1) or explicitly summoned by the user.
+@MainActor
+@Observable
+final class MacCompanionPanelController {
+    private(set) var isVisible = false
+    var isExpanded = true
+    private var explicitlySummoned = false
+
+    @ObservationIgnored private var panel: CompanionFloatingPanel?
+    @ObservationIgnored private var hostingView: NSHostingView<AnyView>?
+    @ObservationIgnored private weak var store: DuplexSessionStore?
+    @ObservationIgnored private var onOpenMainWindow: (@MainActor () -> Void)?
+
+    private var themeID = ThemeCatalog.defaultID
+    private var appearance: AppAppearance = .system
+    private var accentPreference: AccentPreference = .system
+
+    func configure(
+        store: DuplexSessionStore,
+        themeID: String,
+        appearance: AppAppearance,
+        accentPreference: AccentPreference,
+        onOpenMainWindow: @escaping @MainActor () -> Void
+    ) {
+        self.store = store
+        self.themeID = themeID
+        self.appearance = appearance
+        self.accentPreference = accentPreference
+        self.onOpenMainWindow = onOpenMainWindow
+        refreshPanelContent()
+    }
+
+    func updateTheme(themeID: String, appearance: AppAppearance, accentPreference: AccentPreference) {
+        self.themeID = themeID
+        self.appearance = appearance
+        self.accentPreference = accentPreference
+        refreshPanelContent()
+    }
+
+    func toggle() {
+        if isVisible { hide() } else { show(summonedByUser: true) }
+    }
+
+    func show(expanded: Bool? = nil, summonedByUser: Bool = true) {
+        if let expanded { isExpanded = expanded }
+        explicitlySummoned = summonedByUser
+        let panel = ensurePanel()
+        updateSpaceBehavior(for: panel)
+        refreshPanelContent()
+        panel.orderFrontRegardless()
+        isVisible = true
+    }
+
+    func hide() {
+        explicitlySummoned = false
+        panel?.orderOut(nil)
+        isVisible = false
+    }
+
+    private func ensurePanel() -> CompanionFloatingPanel {
+        if let panel { return panel }
+        let created = CompanionFloatingPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 240),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        created.isFloatingPanel = true
+        created.level = .floating
+        created.isOpaque = false
+        created.backgroundColor = .clear
+        created.hasShadow = true
+        created.isMovableByWindowBackground = true
+        created.hidesOnDeactivate = false
+        created.title = "MiniCPM 桌面伴侣"
+        created.titleVisibility = .hidden
+        created.titlebarAppearsTransparent = true
+        created.appearance = appearance.nsAppearance
+
+        let host = NSHostingView(rootView: makeRootView())
+        host.sizingOptions = [.intrinsicContentSize]
+        created.contentView = host
+        hostingView = host
+        panel = created
+        positionInitialFrame(created)
+        return created
+    }
+
+    private func positionInitialFrame(_ panel: NSPanel) {
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        let visible = screen.visibleFrame
+        panel.layoutIfNeeded()
+        let fitting = panel.contentView?.fittingSize ?? NSSize(width: 420, height: 240)
+        panel.setFrame(
+            NSRect(x: visible.maxX - fitting.width - 28, y: visible.maxY - fitting.height - 22, width: fitting.width, height: fitting.height),
+            display: true
+        )
+    }
+
+    private func refreshPanelContent() {
+        guard let panel, let hostingView else { return }
+        let previous = panel.frame
+        panel.appearance = appearance.nsAppearance
+        hostingView.rootView = makeRootView()
+        updateSpaceBehavior(for: panel)
+        Task { @MainActor [weak self, weak panel] in
+            guard let self, let panel else { return }
+            panel.layoutIfNeeded()
+            let fitting = self.hostingView?.fittingSize ?? previous.size
+            guard fitting.width > 10, fitting.height > 10 else { return }
+            panel.setFrame(
+                NSRect(x: previous.maxX - fitting.width, y: previous.maxY - fitting.height, width: fitting.width, height: fitting.height),
+                display: true,
+                animate: false
+            )
+        }
+    }
+
+    private func updateSpaceBehavior(for panel: NSPanel) {
+        let capturing = store?.isActivelyCapturing ?? false
+        if capturing || explicitlySummoned {
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        } else {
+            panel.collectionBehavior = [.moveToActiveSpace]
+        }
+    }
+
+    private func makeRootView() -> AnyView {
+        guard let store else { return AnyView(EmptyView()) }
+        let controller = self
+        let expandedBinding = Binding<Bool>(
+            get: { controller.isExpanded },
+            set: { next in
+                controller.isExpanded = next
+                controller.refreshPanelContent()
+            }
+        )
+        let view = CompanionHUDView(
+            store: store,
+            isExpanded: expandedBinding,
+            onOpenMainWindow: { controller.onOpenMainWindow?() },
+            onCloseHUD: { controller.hide() }
+        )
+        .padding(14)
+        .minicpmTheme(themeID: themeID, appearance: appearance, accentPreference: accentPreference)
+        return AnyView(view)
+    }
+}
+
+private final class CompanionFloatingPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}

@@ -1,0 +1,54 @@
+{
+  "sourceLanguage": "zh-Hans",
+  "strings": {
+    "theme.celadon": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Celadon" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "青瓷" } },
+        "zh-Hant-HK": { "stringUnit": { "state": "translated", "value": "青瓷" } },
+        "zh-Hant-TW": { "stringUnit": { "state": "translated", "value": "青瓷" } }
+      }
+    },
+    "theme.indigo": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Indigo" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "靛蓝" } },
+        "zh-Hant-HK": { "stringUnit": { "state": "translated", "value": "靛藍" } },
+        "zh-Hant-TW": { "stringUnit": { "state": "translated", "value": "靛藍" } }
+      }
+    },
+    "theme.lab": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Lab" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "实验台" } },
+        "zh-Hant-HK": { "stringUnit": { "state": "translated", "value": "實驗台" } },
+        "zh-Hant-TW": { "stringUnit": { "state": "translated", "value": "實驗台" } }
+      }
+    },
+    "theme.plain": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Plain" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "素" } },
+        "zh-Hant-HK": { "stringUnit": { "state": "translated", "value": "素" } },
+        "zh-Hant-TW": { "stringUnit": { "state": "translated", "value": "素" } }
+      }
+    },
+    "theme.wisteria": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Wisteria" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "紫藤" } },
+        "zh-Hant-HK": { "stringUnit": { "state": "translated", "value": "紫藤" } },
+        "zh-Hant-TW": { "stringUnit": { "state": "translated", "value": "紫藤" } }
+      }
+    },
+    "theme.xuan": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Xuan Paper" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "宣纸" } },
+        "zh-Hant-HK": { "stringUnit": { "state": "translated", "value": "宣紙" } },
+        "zh-Hant-TW": { "stringUnit": { "state": "translated", "value": "宣紙" } }
+      }
+    }
+  },
+  "version": "1.0"
+}
