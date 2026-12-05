@@ -26,7 +26,7 @@ package final class AudioEngineGraph {
     private enum StartFailure: LocalizedError {
         case noInputFormat, voiceProcessing
 
-        var errorDescription: String? { "无法建立麦克风音频链路，请检查输入设备与访问权限。" }
+        var errorDescription: String? { "无法启动麦克风，请检查输入设备与访问权限。" }
     }
 
     private init(muted: Bool, records: Bool, tryAEC: Bool) throws {

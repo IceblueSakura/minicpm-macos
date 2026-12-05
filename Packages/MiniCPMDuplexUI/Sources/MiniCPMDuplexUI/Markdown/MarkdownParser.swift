@@ -8,6 +8,31 @@ enum MarkdownBlock: Sendable {
     case code(String)
     case table([[String]])
 
+    private final class CachedBlocks: NSObject {
+        let blocks: [MarkdownBlock]
+        init(_ blocks: [MarkdownBlock]) { self.blocks = blocks }
+    }
+
+    private final class BlockCache: @unchecked Sendable {
+        let cache: NSCache<NSString, CachedBlocks> = {
+            let cache = NSCache<NSString, CachedBlocks>()
+            cache.countLimit = 200
+            return cache
+        }()
+    }
+
+    private static let blockCache = BlockCache()
+
+    static func cachedBlocks(for text: String) -> [MarkdownBlock] {
+        let key = text as NSString
+        if let hit = blockCache.cache.object(forKey: key) {
+            return hit.blocks
+        }
+        let parsed = parse(text)
+        blockCache.cache.setObject(CachedBlocks(parsed), forKey: key)
+        return parsed
+    }
+
     static func parse(_ text: String) -> [MarkdownBlock] {
         var blocks: [MarkdownBlock] = []
         var paragraph: [String] = []
@@ -21,7 +46,8 @@ enum MarkdownBlock: Sendable {
             table = []
         }
 
-        for raw in text.components(separatedBy: "\n") {
+        for substring in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let raw = String(substring)
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("```") {
                 flush()

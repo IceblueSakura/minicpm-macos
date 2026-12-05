@@ -66,19 +66,14 @@ struct TurnComposerView: View {
         .dropDestination(for: URL.self) { urls, _ in attach(urls) }
     }
 
-    private var isLoaded: Bool {
-        if case .loaded = store.bundleState { return true }
-        return false
-    }
-
     private var canSend: Bool {
-        isLoaded && store.canReloadOrStartModel && !store.isGeneratingTurn && store.capabilities.allows(.turnBasedText) &&
+        store.isModelLoaded && store.canReloadOrStartModel && !store.isGeneratingTurn && store.capabilities.allows(.turnBasedText) &&
             (!store.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !store.draftAttachments.isEmpty)
     }
 
     private var canRequestLive: Bool {
         store.canReloadOrStartModel && !store.isGeneratingTurn && store.currentPressure != .critical &&
-            (isLoaded || !store.selectedModel.capabilities.contains(.liveVoice))
+            (store.isModelLoaded || !store.capabilities.model.contains(.liveVoice))
     }
 
     private func send() {
@@ -92,7 +87,7 @@ struct TurnComposerView: View {
         onFailure(nil)
         Task {
             do { try await operation() } catch {
-                if store.capabilityGapPrompt == nil { onFailure(storeActionMessage(error)) }
+                if store.capabilityGapPrompt == nil { onFailure(error.localizedDescription) }
             }
         }
     }

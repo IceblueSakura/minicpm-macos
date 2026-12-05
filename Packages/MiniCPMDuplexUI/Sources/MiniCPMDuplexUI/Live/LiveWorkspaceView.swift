@@ -58,8 +58,15 @@ public struct LiveWorkspaceView: View {
                         .font(.callout).foregroundStyle(theme.ink2)
                 }
                 if store.isLiveNonEnded {
-                    liveControls
-                        .onDisappear { hdFrameTask?.cancel() }
+                    LiveControlsBar(
+                        store: store,
+                        liveTextDraft: $liveTextDraft,
+                        isSendingLiveText: $isSendingLiveText,
+                        isSendingHDFrame: $isSendingHDFrame,
+                        onCaptureHDScreenFrame: onCaptureHDScreenFrame,
+                        onChooseHDImageFrame: onChooseHDImageFrame,
+                        onFailure: { failure = $0 }
+                    )
                 } else {
                     TurnComposerView(store: store) { failure = $0 }
                 }
@@ -100,7 +107,26 @@ public struct LiveWorkspaceView: View {
         }
     }
 
-    private var liveControls: some View {
+    private func openModelSwitcher() {
+        guard !store.isLiveNonEnded else { return }
+        failure = nil
+        if let onOpenModelSwitcher { onOpenModelSwitcher() }
+        else { showsModelSwitcher = true }
+    }
+}
+
+private struct LiveControlsBar: View {
+    @Environment(\.minicpmTheme) private var theme
+    let store: DuplexSessionStore
+    @Binding var liveTextDraft: String
+    @Binding var isSendingLiveText: Bool
+    @Binding var isSendingHDFrame: Bool
+    let onCaptureHDScreenFrame: (() async throws -> Data)?
+    let onChooseHDImageFrame: (() async throws -> Data)?
+    let onFailure: (String?) -> Void
+    @State private var hdFrameTask: Task<Void, Never>?
+
+    var body: some View {
         VStack(spacing: 8) {
             if store.capabilities.allows(.duplexTextInject) {
                 HStack(spacing: 8) {
@@ -139,6 +165,7 @@ public struct LiveWorkspaceView: View {
                     .allowsHitTesting(false)
             }
         }
+        .onDisappear { hdFrameTask?.cancel() }
     }
 
     @ViewBuilder
@@ -161,12 +188,13 @@ public struct LiveWorkspaceView: View {
         }
         let captureScreen = store.capabilities.allows(.screenSharing) ? onCaptureHDScreenFrame : nil
         if store.capabilities.allows(.visionStillFrame), captureScreen != nil || onChooseHDImageFrame != nil {
-            Menu("高清看图") {
+            let suffix = store.showsTechInfo ? "（最多 4 切片）" : ""
+            Menu("发图看图") {
                 if let captureScreen {
-                    Button("截取主屏（最多 4 切片）", systemImage: "macwindow") { sendHDFrame(using: captureScreen) }
+                    Button("截取当前屏幕\(suffix)", systemImage: "macwindow") { sendHDFrame(using: captureScreen) }
                 }
                 if let onChooseHDImageFrame {
-                    Button("选取图片（最多 4 切片）", systemImage: "photo") { sendHDFrame(using: onChooseHDImageFrame) }
+                    Button("选取本地图片\(suffix)", systemImage: "photo") { sendHDFrame(using: onChooseHDImageFrame) }
                 }
             }
             .fixedSize()
@@ -216,18 +244,11 @@ public struct LiveWorkspaceView: View {
         }
     }
 
-    private func openModelSwitcher() {
-        guard !store.isLiveNonEnded else { return }
-        failure = nil
-        if let onOpenModelSwitcher { onOpenModelSwitcher() }
-        else { showsModelSwitcher = true }
-    }
-
     @discardableResult
     private func runLiveAction(_ action: @escaping @MainActor () async throws -> Void) -> Task<Void, Never> {
-        failure = nil
+        onFailure(nil)
         return Task {
-            do { try await action() } catch is CancellationError {} catch { failure = storeActionMessage(error) }
+            do { try await action() } catch is CancellationError {} catch { onFailure(error.localizedDescription) }
         }
     }
 }

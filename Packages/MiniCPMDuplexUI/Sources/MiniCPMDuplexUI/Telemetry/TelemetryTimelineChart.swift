@@ -8,11 +8,11 @@ struct TelemetryTimelineChart: View {
     enum Metric {
         case rtf, throughput, memory
 
-        var title: String {
+        func title(showsTechInfo: Bool) -> String {
             switch self {
-            case .rtf: "实时率（RTF）"
-            case .throughput: "生成速率（tok/s）"
-            case .memory: "推理进程足迹（GiB）"
+            case .rtf: showsTechInfo ? "实时率（RTF）" : "实时响应倍数"
+            case .throughput: showsTechInfo ? "生成速率（tok/s）" : "文字生成速度"
+            case .memory: showsTechInfo ? "推理进程足迹（GiB）" : "实际内存占用（GiB）"
             }
         }
 
@@ -24,12 +24,12 @@ struct TelemetryTimelineChart: View {
             }
         }
 
-        func readout(_ value: Double) -> String {
-            let formatted = InstrumentText.number(value, digits: 6)
-            return switch self {
-            case .rtf: "\(formatted)×"
-            case .throughput: "\(formatted) tok/s"
-            case .memory: "\(formatted) GiB"
+        func readout(_ value: Double, showsTechInfo: Bool) -> String {
+            switch self {
+            case .rtf: "\(InstrumentText.number(value, digits: 2))×"
+            case .throughput:
+                showsTechInfo ? "\(InstrumentText.number(value, digits: 1)) tok/s" : "\(InstrumentText.number(value, digits: 1)) 字/秒"
+            case .memory: "\(InstrumentText.number(value, digits: 2)) GiB"
             }
         }
     }
@@ -41,33 +41,44 @@ struct TelemetryTimelineChart: View {
         var id: TelemetryPoint.ID { point.id }
     }
 
+    private struct Analysis {
+        let samples: [Sample]
+        let seriesCounts: [Int: Int]
+        let timeDomain: ClosedRange<Date>
+        let pressureTransitions: [TelemetryPoint]
+    }
+
     @Environment(\.minicpmTheme) private var theme
     @State private var selectedTime: Date?
     let history: [TelemetryPoint]
     let metric: Metric
+    var showsTechInfo = true
     var showsPressure = false
     var height: CGFloat = 105
 
     var body: some View {
-        let samples = samples
+        let analysis = analyzeHistory()
         let selected = selectedTime.flatMap { time in
             history.min { abs($0.timestamp.timeIntervalSince(time)) < abs($1.timestamp.timeIntervalSince(time)) }
         }
+        let title = metric.title(showsTechInfo: showsTechInfo)
         VStack(alignment: .leading, spacing: 5) {
-            Text(metric.title).font(.caption.weight(.medium)).foregroundStyle(theme.ink2)
-            if samples.isEmpty {
+            Text(title).font(.caption.weight(.medium)).foregroundStyle(theme.ink2)
+            if analysis.samples.isEmpty {
                 Text("暂无样本").font(.caption).foregroundStyle(theme.ink2)
             } else {
-                plot(samples: samples, selected: selected)
+                plot(title: title, analysis: analysis, selected: selected)
                 HStack(spacing: 6) {
                     if let selected {
                         Text(selected.timestamp.formatted(.dateTime.hour().minute().second().secondFraction(.fractional(3))))
-                        if let value = metric.value(at: selected), value.isFinite, value >= 0 { Text(metric.readout(value)) }
+                        if let value = metric.value(at: selected), value.isFinite, value >= 0 {
+                            Text(metric.readout(value, showsTechInfo: showsTechInfo))
+                        }
                         if showsPressure, selected.pressure != .nominal {
                             Text(selected.pressure.instrumentLabel).foregroundStyle(selected.pressure.instrumentColor(theme))
                         }
                     } else {
-                        Text(metric == .rtf ? "虚线 = 1.0× · 悬停读数" : "悬停读数")
+                        Text(metric == .rtf ? "虚线 = 1.0× · 悬停查看数值" : "悬停查看数值")
                     }
                 }
                 .font(.caption2.monospaced()).monospacedDigit().foregroundStyle(theme.ink2)
@@ -76,19 +87,18 @@ struct TelemetryTimelineChart: View {
         .onChange(of: metric) { selectedTime = nil }
     }
 
-    private func plot(samples: [Sample], selected: TelemetryPoint?) -> some View {
+    private func plot(title: String, analysis: Analysis, selected: TelemetryPoint?) -> some View {
         let color = metric == .rtf ? theme.jade : metric == .throughput ? theme.chartBlue : theme.chartSlate
-        let counts = Dictionary(grouping: samples, by: \.series).mapValues(\.count)
         return Chart {
-            ForEach(samples) { sample in
-                AreaMark(x: .value("时间", sample.point.timestamp), y: .value(metric.title, sample.value),
+            ForEach(analysis.samples) { sample in
+                AreaMark(x: .value("时间", sample.point.timestamp), y: .value(title, sample.value),
                          series: .value("连续区间", sample.series), stacking: .unstacked)
                     .foregroundStyle(color.opacity(0.13))
-                LineMark(x: .value("时间", sample.point.timestamp), y: .value(metric.title, sample.value),
+                LineMark(x: .value("时间", sample.point.timestamp), y: .value(title, sample.value),
                          series: .value("连续区间", sample.series))
                     .lineStyle(StrokeStyle(lineWidth: 1.5)).foregroundStyle(color)
-                if counts[sample.series] == 1 || selected?.id == sample.id {
-                    PointMark(x: .value("时间", sample.point.timestamp), y: .value(metric.title, sample.value))
+                if analysis.seriesCounts[sample.series] == 1 || selected?.id == sample.id {
+                    PointMark(x: .value("时间", sample.point.timestamp), y: .value(title, sample.value))
                         .symbolSize(20).foregroundStyle(color)
                 }
             }
@@ -97,7 +107,7 @@ struct TelemetryTimelineChart: View {
                     .foregroundStyle(theme.ink3)
             }
             if showsPressure {
-                ForEach(pressureTransitions) { point in
+                ForEach(analysis.pressureTransitions) { point in
                     RuleMark(x: .value("压力变化", point.timestamp))
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 3]))
                         .foregroundStyle(point.pressure.instrumentColor(theme))
@@ -108,7 +118,7 @@ struct TelemetryTimelineChart: View {
                 RuleMark(x: .value("探针", selected.timestamp)).foregroundStyle(theme.ink3)
             }
         }
-        .chartXScale(domain: timeDomain)
+        .chartXScale(domain: analysis.timeDomain)
         .chartXSelection(value: $selectedTime)
         .chartOverlay { proxy in
             GeometryReader { geometry in
@@ -134,29 +144,39 @@ struct TelemetryTimelineChart: View {
                 AxisValueLabel().font(.caption2.monospacedDigit())
             }
         }
-        .frame(height: height).accessibilityLabel(metric.title)
+        .frame(height: height).accessibilityLabel(title)
     }
 
-    private var timeDomain: ClosedRange<Date> {
-        // A single sample still gets a visible plot and a valid scale.
-        let start = history.map(\.timestamp).min() ?? .now
-        let end = history.map(\.timestamp).max() ?? start
-        return start == end ? start.addingTimeInterval(-1)...end.addingTimeInterval(1) : start...end
-    }
-
-    private var samples: [Sample] {
+    private func analyzeHistory() -> Analysis {
+        var samples: [Sample] = []
+        samples.reserveCapacity(history.count)
+        var seriesCounts: [Int: Int] = [:]
         var series = 0
-        return history.compactMap { point in
-            guard let value = metric.value(at: point), value.isFinite, value >= 0 else { series += 1; return nil }
-            return Sample(point: point, value: value, series: series)
-        }
-    }
+        var minTime: Date?
+        var maxTime: Date?
+        var pressureTransitions: [TelemetryPoint] = []
+        var previousPressure = PressureLevel.nominal
 
-    private var pressureTransitions: [TelemetryPoint] {
-        var previous = PressureLevel.nominal
-        return history.filter { point in
-            defer { previous = point.pressure }
-            return point.pressure != .nominal && point.pressure != previous
+        for point in history {
+            let t = point.timestamp
+            if minTime == nil || t < minTime! { minTime = t }
+            if maxTime == nil || t > maxTime! { maxTime = t }
+            if point.pressure != .nominal, point.pressure != previousPressure {
+                pressureTransitions.append(point)
+            }
+            previousPressure = point.pressure
+
+            if let value = metric.value(at: point), value.isFinite, value >= 0 {
+                samples.append(Sample(point: point, value: value, series: series))
+                seriesCounts[series, default: 0] += 1
+            } else {
+                series += 1
+            }
         }
+
+        let start = minTime ?? .now
+        let end = maxTime ?? start
+        let domain = start == end ? start.addingTimeInterval(-1)...end.addingTimeInterval(1) : start...end
+        return Analysis(samples: samples, seriesCounts: seriesCounts, timeDomain: domain, pressureTransitions: pressureTransitions)
     }
 }

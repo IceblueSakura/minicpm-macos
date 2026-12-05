@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import MiniCPMDesign
 import SwiftUI
@@ -20,7 +21,7 @@ public struct MarkdownView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(MarkdownBlock.parse(text).enumerated()), id: \.offset) { _, block in
+            ForEach(Array(MarkdownBlock.cachedBlocks(for: text).enumerated()), id: \.offset) { _, block in
                 view(for: block)
             }
         }
@@ -49,8 +50,13 @@ public struct MarkdownView: View {
         case .table(let rows):
             tableBlock(rows)
         case .code(let content):
-            CodeBlockView(content: content, scale: scale, onCopy: onCopyCode)
+            CodeBlockView(content: content, scale: scale, onCopy: onCopyCode ?? Self.copyToPasteboard)
         }
+    }
+
+    private static func copyToPasteboard(_ code: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(code, forType: .string)
     }
 
     private func tableBlock(_ rows: [[String]]) -> some View {

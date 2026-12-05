@@ -30,7 +30,19 @@ public enum AccentPreference: String, CaseIterable, Identifiable, Codable, Senda
 
 /// Colors for one "纸与器" theme read from this package's synced Asset Catalog.
 /// Model-role visuals always read from here rather than `.tint`, keeping signal colors strictly separated.
-public struct MiniCPMThemePalette: Sendable {
+public struct MiniCPMThemePalette: Sendable, Equatable {
+    public static func == (lhs: MiniCPMThemePalette, rhs: MiniCPMThemePalette) -> Bool {
+        lhs.theme.id == rhs.theme.id
+    }
+
+    private static let cachedByID: [String: MiniCPMThemePalette] = Dictionary(
+        uniqueKeysWithValues: ThemeCatalog.all.map { ($0.id, MiniCPMThemePalette(theme: $0)) }
+    )
+
+    public static func palette(for themeID: String?) -> MiniCPMThemePalette {
+        let resolved = ThemeCatalog.resolve(themeID)
+        return cachedByID[resolved.id] ?? MiniCPMThemePalette(theme: resolved)
+    }
     public let theme: Theme
     public let chrome, surface, raised, sunken: Color
     public let line, line2, control: Color
@@ -59,8 +71,7 @@ public struct MiniCPMThemePalette: Sendable {
 }
 
 extension EnvironmentValues {
-    @Entry public var minicpmTheme = MiniCPMThemePalette(theme: ThemeCatalog.resolve(nil))
-    @Entry public var minicpmUsesThemeTint = true
+    @Entry public var minicpmTheme = MiniCPMThemePalette.palette(for: nil)
 }
 
 private struct ThemeModifier: ViewModifier {
@@ -82,10 +93,9 @@ private struct ThemeModifier: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let palette = MiniCPMThemePalette(theme: ThemeCatalog.resolve(themeID))
+        let palette = MiniCPMThemePalette.palette(for: themeID)
         content
             .environment(\.minicpmTheme, palette)
-            .environment(\.minicpmUsesThemeTint, usesThemeTint)
             .preferredColorScheme(scheme)
             .tint(usesThemeTint ? palette.jade : nil)
             .onReceive(NotificationCenter.default.publisher(for: NSColor.systemColorsDidChangeNotification)) { _ in

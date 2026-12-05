@@ -22,16 +22,17 @@ struct InspectorTuningControls: View {
                 .accessibilityLabel("开口倾向")
                 .accessibilityValue(InstrumentText.number(store.params.listenProbScale))
 
+            let unitLabel = store.showsTechInfo ? "单元" : "秒"
             boundary("开局先听", "下次会话生效")
             Stepper(value: $store.params.startupListenUnits, in: 0...10) {
-                Text("\(store.params.startupListenUnits) 单元").monospacedDigit()
+                Text("\(store.params.startupListenUnits) \(unitLabel)").monospacedDigit()
             }
-            .accessibilityLabel("开局先听单元数")
+            .accessibilityLabel("开局先听")
 
-            boundary("记忆长度 n_ctx", "需重载")
-            Picker("记忆长度 n_ctx", selection: Binding(get: { store.params.nCtx }, set: store.updateContextLength)) {
+            boundary(store.showsTechInfo ? "记忆长度 n_ctx" : "对话记忆范围", "需重载")
+            Picker("对话记忆", selection: Binding(get: { store.params.nCtx }, set: store.updateContextLength)) {
                 ForEach(contextLengths, id: \.self) { length in
-                    Text("\(length.formatted()) token").tag(length)
+                    Text(store.showsTechInfo ? "\(length.formatted()) token" : "\(length.formatted()) 字").tag(length)
                 }
             }
             .labelsHidden()
@@ -39,7 +40,7 @@ struct InspectorTuningControls: View {
             MemoryFitBadge(fit: fit)
             Text(fit.summaryText).foregroundStyle(theme.ink2)
             if store.pendingReloadRequired {
-                Text("记忆长度将在重新载入模型后生效。").foregroundStyle(theme.amber)
+                Text("新设置将在重新载入模型后生效。").foregroundStyle(theme.amber)
             }
         }
         .font(.caption)
@@ -59,15 +60,8 @@ struct InspectorTuningControls: View {
     }
 
     private func applyPreset(_ preset: RunPreset) {
-        let values = DuplexTuningParams.forPreset(preset)
-        store.preset = preset
-        store.params.startupListenUnits = values.startupListenUnits
-        store.params.maxSpeakTokensPerChunk = values.maxSpeakTokensPerChunk
-        store.params.llmTemperature = values.llmTemperature
-        store.params.ttsTemperature = values.ttsTemperature
-        store.params.overlapEncode = values.overlapEncode
-        store.updateContextLength(values.nCtx)
-        updateListen(values.listenProbScale)
+        store.applyPreset(preset)
+        updateListen(store.params.listenProbScale)
     }
 
     private func updateListen(_ value: Double) {

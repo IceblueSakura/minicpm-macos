@@ -32,13 +32,11 @@ public struct ModelProfile: Identifiable, Codable, Sendable, Equatable {
     public let estimatedVisionEncoderBytes: UInt64
     public let contextLengthMax: Int
     public let capabilities: Set<RuntimeCapability>
-    public let minimumRecommendedMemoryGiB: Int
 
     public init(
         id: String, displayName: String, shortName: String, family: ModelFamily, summary: String,
         parameterLabel: String, quantizationLabel: String, estimatedWeightBytes: UInt64,
-        estimatedVisionEncoderBytes: UInt64, contextLengthMax: Int, capabilities: Set<RuntimeCapability>,
-        minimumRecommendedMemoryGiB: Int
+        estimatedVisionEncoderBytes: UInt64, contextLengthMax: Int, capabilities: Set<RuntimeCapability>
     ) {
         self.id = id
         self.displayName = displayName
@@ -51,38 +49,37 @@ public struct ModelProfile: Identifiable, Codable, Sendable, Equatable {
         self.estimatedVisionEncoderBytes = estimatedVisionEncoderBytes
         self.contextLengthMax = contextLengthMax
         self.capabilities = capabilities
-        self.minimumRecommendedMemoryGiB = minimumRecommendedMemoryGiB
     }
 }
 
 public enum ModelCatalog {
     public static let omni45 = ModelProfile(
         id: "minicpm-o-4.5", displayName: "MiniCPM-o 4.5", shortName: "o 4.5", family: .omniDuplex,
-        summary: "全双工实时语音、看屏幕与多模态伴侣。", parameterLabel: "9.4B 全模态", quantizationLabel: "Q4_K_M",
+        summary: "能听、能看、能随时插话的实时语音助手。", parameterLabel: "9.4B 全模态", quantizationLabel: "Q4_K_M",
         estimatedWeightBytes: 3_650_000_000, estimatedVisionEncoderBytes: 1_180_000_000, contextLengthMax: 8192,
         capabilities: [.liveVoice, .visionStillFrame, .screenSharing, .duplexTextInject, .voiceCloning,
-                       .turnBasedText, .turnBasedVisionDocs, .localDirectoryImport],
-        minimumRecommendedMemoryGiB: 16
+                       .turnBasedText, .turnBasedVisionDocs, .localDirectoryImport]
     )
     public static let text15B = ModelProfile(
         id: "minicpm5-15b-a2.5b", displayName: "MiniCPM5 15B-A2.5B", shortName: "CPM5 15B", family: .textCode,
-        summary: "文字、脚本与长上下文。", parameterLabel: "15B MoE · 2.5B 激活", quantizationLabel: "Q4_K_M",
+        summary: "适合写文案、写代码与阅读长文本。", parameterLabel: "15B MoE · 2.5B 激活", quantizationLabel: "Q4_K_M",
         estimatedWeightBytes: 9_400_000_000, estimatedVisionEncoderBytes: 0, contextLengthMax: 131072,
-        capabilities: [.turnBasedText, .localDirectoryImport], minimumRecommendedMemoryGiB: 16
+        capabilities: [.turnBasedText, .localDirectoryImport]
     )
     public static let vision1B = ModelProfile(
         id: "minicpm-v-4.7-1b", displayName: "MiniCPM-V 4.7 1B", shortName: "V 4.7 1B", family: .visionDocs,
-        summary: "轻量级极速识图、截屏与 OCR。", parameterLabel: "1.5B 轻量视觉", quantizationLabel: "Q4_K_M",
+        summary: "轻量快速识图、看截图与文字提取。", parameterLabel: "1.5B 轻量视觉", quantizationLabel: "Q4_K_M",
         estimatedWeightBytes: 1_550_000_000, estimatedVisionEncoderBytes: 450_000_000, contextLengthMax: 32768,
-        capabilities: [.turnBasedText, .turnBasedVisionDocs, .localDirectoryImport], minimumRecommendedMemoryGiB: 16
+        capabilities: [.turnBasedText, .turnBasedVisionDocs, .localDirectoryImport]
     )
     public static let vision35B = ModelProfile(
         id: "minicpm-v-4.7-35b-a3b", displayName: "MiniCPM-V 4.7 35B-A3B", shortName: "V 4.7 35B", family: .visionDocs,
-        summary: "复杂文档、图表和细节密集的高精视觉任务。", parameterLabel: "35B MoE · 3B 激活", quantizationLabel: "MXFP4",
+        summary: "适合复杂图表、文档和细节丰富的图片。", parameterLabel: "35B MoE · 3B 激活", quantizationLabel: "MXFP4",
         estimatedWeightBytes: 22_600_000_000, estimatedVisionEncoderBytes: 1_200_000_000, contextLengthMax: 32768,
-        capabilities: [.turnBasedText, .turnBasedVisionDocs, .localDirectoryImport], minimumRecommendedMemoryGiB: 32
+        capabilities: [.turnBasedText, .turnBasedVisionDocs, .localDirectoryImport]
     )
     public static let all = [omni45, text15B, vision1B, vision35B]
+    public static let allCapabilities: Set<RuntimeCapability> = Set(all.flatMap(\.capabilities))
 }
 
 public enum MemoryFitLevel: String, Sendable, Equatable {
@@ -96,6 +93,7 @@ public struct MemoryFitAssessment: Sendable, Equatable {
     public let deviceMemoryBytes: UInt64
     public let summaryText: String
     public let badgeLabel: String
+    public let breakdown: UnifiedMemoryBreakdown
 }
 
 /// Planning estimates, not process or system measurements. `totalBytes` is the effective device cap.
@@ -130,17 +128,17 @@ public enum UnifiedMemoryEstimator {
         let summary: String
         let badge: String
         if memory.baseBytes > memory.safeBudgetBytes {
-            (level, summary, badge) = (.modelTooLarge, "模型权重与编码器超出安全内存预算。", "超出预算")
+            (level, summary, badge) = (.modelTooLarge, "模型所需内存已超出当前设备的安全可用空间。", "内存不足")
         } else if nCtx <= 0 || nCtx > profile.contextLengthMax || memory.workloadBytes > memory.safeBudgetBytes {
-            (level, summary, badge) = (.contextTooLong, "请缩短上下文长度以满足模型限制与内存预算。", "上下文过长")
+            (level, summary, badge) = (.contextTooLong, "请调短对话记忆范围以适应当前内存。", "记忆偏长")
         } else if Double(memory.workloadBytes) >= Double(memory.safeBudgetBytes) * 0.85 {
-            (level, summary, badge) = (.tight, "模型可用，但安全内存余量较少。", "余量较少")
+            (level, summary, badge) = (.tight, "可以运行，但可用内存余量较少。", "余量较紧")
         } else {
-            (level, summary, badge) = (.fits, "模型与上下文位于安全内存预算内。", "可用")
+            (level, summary, badge) = (.fits, "可在当前设备上顺畅运行。", "可运行")
         }
         return MemoryFitAssessment(level: level, estimatedTotalBytes: memory.workloadBytes,
                                    safeBudgetBytes: memory.safeBudgetBytes, deviceMemoryBytes: memory.totalBytes,
-                                   summaryText: summary, badgeLabel: badge)
+                                   summaryText: summary, badgeLabel: badge, breakdown: memory)
     }
 
     public static func breakdown(

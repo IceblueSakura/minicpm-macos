@@ -187,9 +187,3 @@ public protocol MediaHost: AnyObject {
     func finalizeRecording() -> DualTrackRecordingRef?
     func reclaimRecording(_ ref: DualTrackRecordingRef)
 }
-
-public extension MediaHost {
-    func enqueueModelPlayback(_ pcm24k: Data) {
-        enqueueModelPlayback(pcm24k, unitSeq: 0, epoch: 0)
-    }
-}

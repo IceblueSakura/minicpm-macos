@@ -5,9 +5,10 @@ import SwiftUI
 /// Desktop Companion HUD (functional layer: `.ultraThinMaterial`, zero performance numbers, strict L1 cinnabar border).
 public struct CompanionHUDView: View {
     @Environment(\.minicpmTheme) private var theme
-    @Bindable private var store: DuplexSessionStore
+    private let store: DuplexSessionStore
     @Binding private var isExpanded: Bool
     @State private var quickText = ""
+    @State private var isSendingQuickText = false
 
     private let onOpenMainWindow: () -> Void
     private let onCloseHUD: (() -> Void)?
@@ -27,43 +28,6 @@ public struct CompanionHUDView: View {
         self.onQuickScreenshot = onQuickScreenshot
     }
 
-    private var waveBars: [WaveBarSample] {
-        let raw = store.waveSamples
-        if raw.isEmpty {
-            return (0..<96).map { _ in WaveBarSample(you: 0.06, model: 0.06) }
-        }
-        return raw.map { WaveBarSample(you: $0.you, model: $0.model, overlap: $0.overlap, frameTick: $0.frameTick) }
-    }
-
-    private var statusWord: String {
-        if !store.isLiveNonEnded { return "未在通话" }
-        if store.turnState == .listening && !store.micOn && !store.visionChannel.isSendingFrames {
-            return "麦克风已关"
-        }
-        switch store.turnState {
-        case .preparing: return "正在准备"
-        case .listening: return "聆听中"
-        case .userSpeaking: return "正在听你说"
-        case .responding: return "正在回应"
-        case .forceListen: return "先听你说"
-        case .overlap: return "听到你了，先停下"
-        case .paused: return "已暂停"
-        case .restarting: return "正在重启"
-        }
-    }
-
-    private var turnLightColor: Color {
-        switch store.turnState {
-        case .preparing, .paused, .restarting: theme.amber
-        case .userSpeaking, .overlap: theme.ink
-        case .listening, .responding, .forceListen: theme.jade
-        }
-    }
-
-    private var formattedElapsed: String {
-        String(format: "%02d:%02d", store.elapsedSeconds / 60, store.elapsedSeconds % 60)
-    }
-
     private var latestSubtitle: String {
         for entry in store.transcript.reversed() {
             if case .model(let text, _) = entry.kind { return text }
@@ -81,8 +45,8 @@ public struct CompanionHUDView: View {
 
     private var collapsedCapsule: some View {
         HStack(spacing: 10) {
-            turnBadge
-            DualTrackWaveformView(samples: waveBars, style: .compact, isPaused: store.lifecycle != .active)
+            CompanionTurnBadge(store: store)
+            CompanionWaveformStrip(store: store, style: .compact)
                 .frame(width: 82)
             Button { isExpanded = true } label: {
                 Image(systemName: "chevron.down").font(.caption.weight(.semibold)).frame(width: 22, height: 22)
@@ -107,7 +71,7 @@ public struct CompanionHUDView: View {
     private var expandedPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                turnBadge
+                CompanionTurnBadge(store: store)
                 Spacer(minLength: 8)
                 Button(action: onOpenMainWindow) {
                     Label("主窗", systemImage: "macwindow").font(.caption.weight(.medium))
@@ -128,7 +92,7 @@ public struct CompanionHUDView: View {
                 }
             }
 
-            DualTrackWaveformView(samples: waveBars, style: .regular, isPaused: store.lifecycle != .active)
+            CompanionWaveformStrip(store: store, style: .regular)
 
             if store.lifecycle == .paused {
                 HStack(spacing: 8) {
@@ -181,11 +145,11 @@ public struct CompanionHUDView: View {
                         Label("开始实时会话", systemImage: "waveform").font(.callout.weight(.semibold)).frame(maxWidth: .infinity)
                     }
                     .minicpmProminentPill()
-                    .disabled(!store.capabilities.allows(.liveVoice) || !isModelLoaded)
+                    .disabled(!store.capabilities.allows(.liveVoice) || !store.isModelLoaded)
                 }
             }
 
-            // Quick region screenshot + single-line input (capability-gated)
+            // Quick screenshot + single-line input (capability-gated)
             if store.capabilities.allows(.visionStillFrame) || store.capabilities.allows(.duplexTextInject) {
                 HStack(spacing: 6) {
                     if store.capabilities.allows(.visionStillFrame), let onQuickScreenshot {
@@ -196,15 +160,29 @@ public struct CompanionHUDView: View {
                                 .background(.primary.opacity(0.06), in: .circle)
                         }
                         .buttonStyle(.plain)
-                        .help("框选截屏一拍即问")
+                        .disabled(store.lifecycle != .active)
+                        .help("截屏让它看")
                     }
                     if store.capabilities.allows(.duplexTextInject) {
-                        TextField("补充一句，或让它看屏幕…", text: $quickText)
-                            .textFieldStyle(.plain)
-                            .font(.callout)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(.primary.opacity(0.06), in: .capsule)
+                        HStack(spacing: 4) {
+                            TextField("补充一句，或让它看屏幕…", text: $quickText)
+                                .textFieldStyle(.plain)
+                                .font(.callout)
+                                .onSubmit(submitQuickText)
+                            if canSubmitQuickText {
+                                Button(action: submitQuickText) {
+                                    Image(systemName: "arrow.up.circle.fill")
+                                        .font(.callout)
+                                        .foregroundStyle(theme.jade)
+                                }
+                                .buttonStyle(.plain)
+                                .help("发送文字补充")
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(.primary.opacity(0.06), in: .capsule)
+                        .disabled(store.lifecycle != .active || isSendingQuickText)
                     }
                 }
             }
@@ -219,9 +197,21 @@ public struct CompanionHUDView: View {
         }
     }
 
-    private var isModelLoaded: Bool {
-        if case .loaded = store.bundleState { return true }
-        return false
+    private var canSubmitQuickText: Bool {
+        store.lifecycle == .active && !isSendingQuickText &&
+            !quickText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func submitQuickText() {
+        let trimmed = quickText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard store.lifecycle == .active, !isSendingQuickText, !trimmed.isEmpty else { return }
+        let draft = quickText
+        isSendingQuickText = true
+        Task {
+            defer { isSendingQuickText = false }
+            try? await store.injectDuplexText(trimmed)
+            if quickText == draft { quickText = "" }
+        }
     }
 
     private var borderColor: Color {
@@ -234,19 +224,6 @@ public struct CompanionHUDView: View {
         (store.isActivelyCapturing || store.lifecycle == .paused) ? 1.25 : 0.75
     }
 
-    private var turnBadge: some View {
-        HStack(spacing: 6) {
-            if store.isActivelyCapturing {
-                Circle().fill(theme.cinnabar).frame(width: 7, height: 7)
-            }
-            Circle().fill(turnLightColor).frame(width: 7, height: 7)
-            Text(statusWord).font(.caption.weight(.medium)).foregroundStyle(.primary)
-            if store.isLiveNonEnded {
-                Text(formattedElapsed).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            }
-        }
-    }
-
     private func hudPill(_ title: String, systemName: String, highlighted: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: systemName)
@@ -257,5 +234,66 @@ public struct CompanionHUDView: View {
                 .foregroundStyle(highlighted ? theme.jade : Color.primary)
         }
         .buttonStyle(.plain)
+    }
+}
+
+private struct CompanionWaveformStrip: View {
+    private static let idleBars = Array(repeating: WaveBarSample(you: 0.06, model: 0.06), count: 96)
+    let store: DuplexSessionStore
+    let style: DualTrackWaveformView.Style
+
+    var body: some View {
+        let raw = store.waveSamples
+        let bars = raw.isEmpty
+            ? Self.idleBars
+            : raw.map { WaveBarSample(you: $0.you, model: $0.model, overlap: $0.overlap, frameTick: $0.frameTick) }
+        DualTrackWaveformView(samples: bars, style: style, isPaused: store.lifecycle != .active)
+    }
+}
+
+private struct CompanionTurnBadge: View {
+    @Environment(\.minicpmTheme) private var theme
+    let store: DuplexSessionStore
+
+    private var statusWord: String {
+        if !store.isLiveNonEnded { return "未在通话" }
+        if store.turnState == .listening && !store.micOn && !store.visionChannel.isSendingFrames {
+            return "麦克风已关"
+        }
+        switch store.turnState {
+        case .preparing: return "正在准备"
+        case .listening: return "聆听中"
+        case .userSpeaking: return "正在听你说"
+        case .responding: return "正在回应"
+        case .forceListen: return "先听你说"
+        case .overlap: return "听到你了，先停下"
+        case .paused: return "已暂停"
+        case .restarting: return "正在重启"
+        }
+    }
+
+    private var turnLightColor: Color {
+        switch store.turnState {
+        case .preparing, .paused, .restarting: theme.amber
+        case .userSpeaking, .overlap: theme.ink
+        case .listening, .responding, .forceListen: theme.jade
+        }
+    }
+
+    private var formattedElapsed: String {
+        String(format: "%02d:%02d", store.elapsedSeconds / 60, store.elapsedSeconds % 60)
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if store.isActivelyCapturing {
+                Circle().fill(theme.cinnabar).frame(width: 7, height: 7)
+            }
+            Circle().fill(turnLightColor).frame(width: 7, height: 7)
+            Text(statusWord).font(.caption.weight(.medium)).foregroundStyle(.primary)
+            if store.isLiveNonEnded {
+                Text(formattedElapsed).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+        }
     }
 }

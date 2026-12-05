@@ -17,8 +17,8 @@ public enum ScreenFrameCapture {
             case .displayUnavailable: "未找到可截取的显示器。请连接或唤醒显示器，解锁屏幕后重试。"
             case .permissionDenied: "未获屏幕录制权限。请在「系统设置 → 隐私与安全性 → 屏幕与系统音频录制」中允许 MiniCPM，然后重新打开应用。"
             case .captureFailed(let reason): "无法截取屏幕：\(reason)"
-            case .encodingFailed: "无法将画面编码为 JPEG，请重新截取。"
-            case .byteLimitTooSmall: "无法将画面压缩到要求的大小，请提高字节上限。"
+            case .encodingFailed: "无法处理截取的画面，请重新截取。"
+            case .byteLimitTooSmall: "画面体积超出限制，无法发送，请尝试缩小内容区域后重试。"
             }
         }
     }
@@ -26,6 +26,7 @@ public enum ScreenFrameCapture {
     private static let maxEdge = 1600
 
     /// Captures one display on demand, without creating a stream or saving a file.
+    @concurrent
     public static func captureDisplayJPEG(displayID: CGDirectDisplayID = CGMainDisplayID()) async throws -> Data {
         let image: CGImage
         do {

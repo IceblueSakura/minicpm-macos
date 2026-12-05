@@ -46,7 +46,7 @@ public struct CapabilityGapBanner: View {
         Task {
             defer { isSwitching = false }
             do { try await store.confirmCapabilityGapSwitch() } catch {
-                let message = storeActionMessage(error)
+                let message = error.localizedDescription
                 // A successful switch can clear the prompt before starting live, which can still fail.
                 if store.capabilityGapPrompt == nil { onFailure?(message) }
                 else { failure = message }

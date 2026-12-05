@@ -32,7 +32,7 @@ public struct ModelInlinePill: View {
         .keyboardShortcut("k", modifiers: .command)
         .disabled(store.isLiveNonEnded)
         .accessibilityLabel("切换模型：\(model.displayName)")
-        .accessibilityValue(resident ? "已驻留" : "未加载")
+        .accessibilityValue(resident ? "已就绪" : "未加载")
         .help(store.isLiveNonEnded ? "结束实时会话后才能切换模型" : "切换模型 (⌘K)")
     }
 }
@@ -58,7 +58,7 @@ public struct ModelSwitcherSheet: View {
                 Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
                     .disabled(switchingID != nil)
             }
-            Text("切换会保留对话、草稿和附件。内存为预算估算。")
+            Text("切换模型会保留当前对话、草稿和附件。内存占用为估算值。")
                 .font(.callout).foregroundStyle(theme.ink2)
             SimulationMemoryPicker(store: store, actualLabel: "实际内存")
                 .frame(maxWidth: 250, alignment: .leading).disabled(switchingID != nil)
@@ -78,7 +78,7 @@ public struct ModelSwitcherSheet: View {
                     .font(.callout).foregroundStyle(theme.ink).accessibilityAddTraits(.updatesFrequently)
             }
             if store.capabilities.allows(.localDirectoryImport), store.selectedModel.id == ModelCatalog.omni45.id {
-                Button("选择本地 Omni 模型目录…", systemImage: "folder") {
+                Button("选择本地模型目录…", systemImage: "folder") {
                     dismiss()
                     onChooseModelDirectory()
                 }
@@ -101,17 +101,20 @@ public struct ModelSwitcherSheet: View {
                 Image(systemName: profile.family.symbolName).foregroundStyle(theme.ink2).frame(width: 24)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(profile.displayName).font(.callout.weight(.semibold))
-                    Text("\(profile.parameterLabel) · \(profile.quantizationLabel)")
-                        .font(.caption).monospacedDigit().foregroundStyle(theme.ink2)
+                    Text(profile.summary).font(.caption).foregroundStyle(theme.ink2)
+                    if store.showsTechInfo {
+                        Text("\(profile.parameterLabel) · \(profile.quantizationLabel)")
+                            .font(.caption2).monospacedDigit().foregroundStyle(theme.ink3)
+                    }
                     HStack(spacing: 5) {
-                        if profile.capabilities.contains(.liveVoice) { chip("全双工语音") }
-                        if profile.capabilities.contains(.turnBasedVisionDocs) { chip("视觉/文档") }
-                        if profile.family == .textCode { chip("长上下文") }
+                        if profile.capabilities.contains(.liveVoice) { chip("实时语音") }
+                        if profile.capabilities.contains(.turnBasedVisionDocs) { chip("看图与文档") }
+                        if profile.family == .textCode { chip("长文本") }
                     }
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 5) {
-                    Label(resident ? "已驻留" : "未加载", systemImage: resident ? "circle.fill" : "circle")
+                    Label(resident ? "已就绪" : "未加载", systemImage: resident ? "circle.fill" : "circle")
                         .foregroundStyle(resident ? theme.jade : theme.ink2)
                     Text(InstrumentText.gib(fit.estimatedTotalBytes)).monospacedDigit()
                     MemoryFitBadge(fit: fit)
@@ -153,7 +156,7 @@ public struct ModelSwitcherSheet: View {
         // The directory-only Omni adapter has no catalog loader for a nonresident model.
         if profile.family == .omniDuplex, !store.capabilities.engine.contains(.turnBasedText),
            !store.residentModelIDs.contains(profile.id) {
-            failure = "请先选择本地 Omni 模型目录以载入模型。"
+            failure = "请先选择本地模型目录以载入模型。"
             return
         }
         failure = nil
@@ -163,7 +166,7 @@ public struct ModelSwitcherSheet: View {
             do {
                 try await store.switchModel(to: profile)
                 dismiss()
-            } catch { failure = storeActionMessage(error) }
+            } catch { failure = error.localizedDescription }
         }
     }
 }

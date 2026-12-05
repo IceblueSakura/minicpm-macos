@@ -16,9 +16,10 @@ final class MacCompanionPanelController {
     private var explicitlySummoned = false
 
     @ObservationIgnored private var panel: CompanionFloatingPanel?
-    @ObservationIgnored private var hostingView: NSHostingView<AnyView>?
+    @ObservationIgnored private var hostingView: NSHostingView<CompanionPanelRootView>?
     @ObservationIgnored private weak var store: DuplexSessionStore?
     @ObservationIgnored private var onOpenMainWindow: (@MainActor () -> Void)?
+    @ObservationIgnored private var onQuickScreenshot: (@MainActor () -> Void)?
 
     private var themeID = ThemeCatalog.defaultID
     private var appearance: AppAppearance = .system
@@ -29,21 +30,24 @@ final class MacCompanionPanelController {
         themeID: String,
         appearance: AppAppearance,
         accentPreference: AccentPreference,
-        onOpenMainWindow: @escaping @MainActor () -> Void
+        onOpenMainWindow: @escaping @MainActor () -> Void,
+        onQuickScreenshot: (@MainActor () -> Void)? = nil
     ) {
+        let storeChanged = self.store !== store
         self.store = store
         self.themeID = themeID
         self.appearance = appearance
         self.accentPreference = accentPreference
         self.onOpenMainWindow = onOpenMainWindow
-        refreshPanelContent()
+        self.onQuickScreenshot = onQuickScreenshot
+        refreshPanelContent(rebuildRoot: storeChanged)
     }
 
     func updateTheme(themeID: String, appearance: AppAppearance, accentPreference: AccentPreference) {
         self.themeID = themeID
         self.appearance = appearance
         self.accentPreference = accentPreference
-        refreshPanelContent()
+        panel?.appearance = appearance.nsAppearance
     }
 
     func toggle() {
@@ -54,8 +58,8 @@ final class MacCompanionPanelController {
         if let expanded { isExpanded = expanded }
         explicitlySummoned = summonedByUser
         let panel = ensurePanel()
-        updateSpaceBehavior(for: panel)
-        refreshPanelContent()
+        syncSpaceBehavior()
+        refreshPanelFrame()
         panel.orderFrontRegardless()
         isVisible = true
     }
@@ -64,6 +68,32 @@ final class MacCompanionPanelController {
         explicitlySummoned = false
         panel?.orderOut(nil)
         isVisible = false
+    }
+
+    func syncSpaceBehavior() {
+        guard let panel else { return }
+        let capturing = store?.isActivelyCapturing ?? false
+        if capturing || explicitlySummoned {
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        } else {
+            panel.collectionBehavior = [.moveToActiveSpace]
+        }
+    }
+
+    func refreshPanelFrame() {
+        guard let panel else { return }
+        let previous = panel.frame
+        Task { @MainActor [weak self, weak panel] in
+            guard let self, let panel else { return }
+            panel.layoutIfNeeded()
+            let fitting = self.hostingView?.fittingSize ?? previous.size
+            guard fitting.width > 10, fitting.height > 10 else { return }
+            panel.setFrame(
+                NSRect(x: previous.maxX - fitting.width, y: previous.maxY - fitting.height, width: fitting.width, height: fitting.height),
+                display: true,
+                animate: false
+            )
+        }
     }
 
     private func ensurePanel() -> CompanionFloatingPanel {
@@ -106,53 +136,55 @@ final class MacCompanionPanelController {
         )
     }
 
-    private func refreshPanelContent() {
+    private func refreshPanelContent(rebuildRoot: Bool) {
         guard let panel, let hostingView else { return }
-        let previous = panel.frame
         panel.appearance = appearance.nsAppearance
-        hostingView.rootView = makeRootView()
-        updateSpaceBehavior(for: panel)
-        Task { @MainActor [weak self, weak panel] in
-            guard let self, let panel else { return }
-            panel.layoutIfNeeded()
-            let fitting = self.hostingView?.fittingSize ?? previous.size
-            guard fitting.width > 10, fitting.height > 10 else { return }
-            panel.setFrame(
-                NSRect(x: previous.maxX - fitting.width, y: previous.maxY - fitting.height, width: fitting.width, height: fitting.height),
-                display: true,
-                animate: false
+        if rebuildRoot { hostingView.rootView = makeRootView() }
+        syncSpaceBehavior()
+        refreshPanelFrame()
+    }
+
+    private func makeRootView() -> CompanionPanelRootView {
+        CompanionPanelRootView(controller: self, store: store)
+    }
+
+    fileprivate var currentThemeID: String { themeID }
+    fileprivate var currentAppearance: AppAppearance { appearance }
+    fileprivate var currentAccentPreference: AccentPreference { accentPreference }
+    fileprivate func openMainWindow() { onOpenMainWindow?() }
+    fileprivate func invokeQuickScreenshot() { onQuickScreenshot?() }
+    fileprivate var hasQuickScreenshotHandler: Bool { onQuickScreenshot != nil }
+}
+
+private struct CompanionPanelRootView: View {
+    let controller: MacCompanionPanelController
+    let store: DuplexSessionStore?
+
+    var body: some View {
+        if let store {
+            CompanionHUDView(
+                store: store,
+                isExpanded: Binding(
+                    get: { controller.isExpanded },
+                    set: { next in
+                        controller.isExpanded = next
+                        controller.refreshPanelFrame()
+                    }
+                ),
+                onOpenMainWindow: { controller.openMainWindow() },
+                onCloseHUD: { controller.hide() },
+                onQuickScreenshot: controller.hasQuickScreenshotHandler ? { controller.invokeQuickScreenshot() } : nil
             )
-        }
-    }
-
-    private func updateSpaceBehavior(for panel: NSPanel) {
-        let capturing = store?.isActivelyCapturing ?? false
-        if capturing || explicitlySummoned {
-            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        } else {
-            panel.collectionBehavior = [.moveToActiveSpace]
-        }
-    }
-
-    private func makeRootView() -> AnyView {
-        guard let store else { return AnyView(EmptyView()) }
-        let controller = self
-        let expandedBinding = Binding<Bool>(
-            get: { controller.isExpanded },
-            set: { next in
-                controller.isExpanded = next
-                controller.refreshPanelContent()
+            .padding(14)
+            .minicpmTheme(
+                themeID: controller.currentThemeID,
+                appearance: controller.currentAppearance,
+                accentPreference: controller.currentAccentPreference
+            )
+            .onChange(of: store.isActivelyCapturing) { _, _ in
+                controller.syncSpaceBehavior()
             }
-        )
-        let view = CompanionHUDView(
-            store: store,
-            isExpanded: expandedBinding,
-            onOpenMainWindow: { controller.onOpenMainWindow?() },
-            onCloseHUD: { controller.hide() }
-        )
-        .padding(14)
-        .minicpmTheme(themeID: themeID, appearance: appearance, accentPreference: accentPreference)
-        return AnyView(view)
+        }
     }
 }
 

@@ -8,22 +8,25 @@ final class PlaybackRingBuffer: @unchecked Sendable {
         let unit: Unit
         let pcm16le: Data
         var cursorBytes = 0
-        var cumulativeUnitFrames: UInt64 = 0
     }
 
     private let lock = NSLock()
     private var segments: [Segment] = []
     private var head = 0
-    private var unitFrames: [Unit: UInt64] = [:]
+    private var currentUnit: Unit?
+    private var currentUnitFrames: UInt64 = 0
     private var pendingAdvances: [Advance] = []
     private var lastRendered: Advance?
     private var modelLevel = 0.0
     private var recordedPCM: Data?
-    private let silence = Data(repeating: 0, count: 4096)
+    private var recordedSilenceFrames = 0
 
     init(recordsPlayback: Bool = false) {
-        recordedPCM = recordsPlayback ? Data() : nil
-        recordedPCM?.reserveCapacity(8192)
+        if recordsPlayback {
+            var data = Data()
+            data.reserveCapacity(8192)
+            recordedPCM = data
+        }
     }
 
     func enqueue(_ pcm24k: Data, unitSeq: UInt64, epoch: UInt64) {
@@ -52,20 +55,22 @@ final class PlaybackRingBuffer: @unchecked Sendable {
                 let cursor = segments[head].cursorBytes
                 let frames = min(frameCount - written, (pcm.count - cursor) / 2)
                 pcm.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
-                    for i in 0..<frames {
-                        let bits = bytes.loadUnaligned(fromByteOffset: cursor + i * 2, as: Int16.self)
-                        let value = Float(Int16(littleEndian: bits)) / 32_768
-                        outSamples[written + i] = value
-                        squares += Double(value) * Double(value)
-                    }
+                    squares += PCM16Codec.decodeLE(bytes, byteOffset: cursor, into: outSamples.advanced(by: written), frameCount: frames)
                     if recordedPCM != nil {
+                        if recordedSilenceFrames > 0 {
+                            recordedPCM?.append(Data(count: recordedSilenceFrames * 2))
+                            recordedSilenceFrames = 0
+                        }
                         recordedPCM?.append(contentsOf: bytes[cursor..<(cursor + frames * 2)])
                     }
                 }
-                let cumulative = (unitFrames[unit] ?? 0) + UInt64(frames)
+                if currentUnit != unit {
+                    currentUnit = unit
+                    currentUnitFrames = 0
+                }
+                currentUnitFrames += UInt64(frames)
+                let cumulative = currentUnitFrames
                 segments[head].cursorBytes += frames * 2
-                segments[head].cumulativeUnitFrames = cumulative
-                unitFrames[unit] = segments[head].cumulativeUnitFrames
                 if segments[head].cursorBytes == pcm.count { head += 1 }
                 written += frames
 
@@ -80,14 +85,10 @@ final class PlaybackRingBuffer: @unchecked Sendable {
                 }
             }
             if written < frameCount {
-                outSamples.advanced(by: written).update(repeating: 0, count: frameCount - written)
+                let remainingFrames = frameCount - written
+                outSamples.advanced(by: written).update(repeating: 0, count: remainingFrames)
                 if recordedPCM != nil {
-                    var remaining = (frameCount - written) * 2
-                    while remaining > 0 {
-                        let count = min(remaining, silence.count)
-                        recordedPCM?.append(contentsOf: silence.prefix(count))
-                        remaining -= count
-                    }
+                    recordedSilenceFrames += remainingFrames
                 }
             }
             modelLevel = frameCount > 0 ? (squares / Double(frameCount)).squareRoot() : 0
@@ -100,6 +101,8 @@ final class PlaybackRingBuffer: @unchecked Sendable {
         lock.withLock {
             segments.removeAll(keepingCapacity: true)
             head = 0
+            currentUnit = nil
+            currentUnitFrames = 0
             modelLevel = 0
             defer { lastRendered = nil }
             return lastRendered
@@ -108,10 +111,19 @@ final class PlaybackRingBuffer: @unchecked Sendable {
 
     func drain() -> (rms: Double, advances: [Advance], recording: Data?) {
         lock.withLock {
-            let output = (modelLevel, pendingAdvances, recordedPCM)
-            pendingAdvances = []
-            if recordedPCM != nil { recordedPCM = Data() }
-            return output
+            let advances = pendingAdvances
+            pendingAdvances.removeAll(keepingCapacity: true)
+            var drainedPCM: Data?
+            if var pcm = recordedPCM {
+                if recordedSilenceFrames > 0 {
+                    pcm.append(Data(count: recordedSilenceFrames * 2))
+                    recordedSilenceFrames = 0
+                }
+                drainedPCM = pcm
+                pcm.removeAll(keepingCapacity: true)
+                recordedPCM = pcm
+            }
+            return (modelLevel, advances, drainedPCM)
         }
     }
 }

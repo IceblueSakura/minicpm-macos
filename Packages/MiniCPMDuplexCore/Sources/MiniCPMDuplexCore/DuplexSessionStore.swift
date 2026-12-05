@@ -1,13 +1,37 @@
 import Foundation
 import Observation
 
-public enum StoreActionRejection: Error, Sendable, Equatable {
+public enum StoreActionRejection: LocalizedError, Sendable, Equatable {
     case liveSessionBlocksGlobalSwitch // L4
     case waitingForHelperReap          // Quarantined recovery gate
     case manualResumeRequired          // L2
     case capabilityUnavailable(RuntimeCapability)
     case insufficientMemory(MemoryFitLevel)
     case invalidState
+
+    public var errorDescription: String? {
+        switch self {
+        case .liveSessionBlocksGlobalSwitch:
+            "正在实时通话中，请先结束后再切换设置或模型。"
+        case .waitingForHelperReap:
+            "后台服务正在重置，请稍候再试。"
+        case .manualResumeRequired:
+            "实时通话已暂停，请由你手动点击继续。"
+        case .capabilityUnavailable(let capability):
+            switch capability {
+            case .liveVoice: "当前模型不支持实时语音通话。"
+            case .visionStillFrame, .screenSharing, .turnBasedVisionDocs: "当前模型不支持看图或屏幕识别。"
+            case .voiceCloning: "当前模型不支持更换音色。"
+            case .duplexTextInject: "当前会话暂不支持插入文字。"
+            case .turnBasedText: "当前模型不支持文字对话。"
+            default: "当前模型暂不支持这项功能。"
+            }
+        case .insufficientMemory(let level):
+            level == .contextTooLong ? "对话记忆范围过长，请调小后再试。" : "当前设备可用内存不足，无法加载该模型。"
+        case .invalidState:
+            "当前状态暂时无法执行这项操作，请稍后重试。"
+        }
+    }
 }
 
 /// Core macOS full-duplex session & invariant store (UI-free, engine-agnostic).
@@ -52,7 +76,6 @@ public final class DuplexSessionStore {
     public private(set) var micOn: Bool = true
     public private(set) var visionChannel: LiveVisionChannel = .off
     public private(set) var forceListen: Bool = false
-    public private(set) var qualityTier: LiveQualityTier = .normal
     public private(set) var pauseReason: LivePauseReason?
     public private(set) var currentPressure: PressureLevel = .nominal
     public private(set) var visionState: VisionRuntimeState?
@@ -76,10 +99,10 @@ public final class DuplexSessionStore {
     public private(set) var benchmarks: [String: ModelBenchmarkRecord] = [:]
     public private(set) var lastRuntimeError: String?
 
-    public private(set) var nextCreditSeq: UInt64?
+    @ObservationIgnored public private(set) var nextCreditSeq: UInt64?
     public var hasInputCredit: Bool { nextCreditSeq != nil }
-    public private(set) var currentEpoch: UInt64 = 0
-    public private(set) var lastPlaybackAck: (unitSeq: UInt64, epoch: UInt64, playedFrames: UInt64)?
+    @ObservationIgnored public private(set) var currentEpoch: UInt64 = 0
+    @ObservationIgnored public private(set) var lastPlaybackAck: (unitSeq: UInt64, epoch: UInt64, playedFrames: UInt64)?
 
     private typealias PlaybackPosition = (unitSeq: UInt64, epoch: UInt64, playedFrames: UInt64)
     private struct DirectUnit {
@@ -96,6 +119,7 @@ public final class DuplexSessionStore {
     @ObservationIgnored private var currentMetricsUnit: UInt64?
     @ObservationIgnored private var inputTask: Task<Void, any Error>?
     @ObservationIgnored private var playbackAckTask: Task<Void, Never>?
+    @ObservationIgnored private var elapsedTimerTask: Task<Void, Never>?
     @ObservationIgnored private var pendingPlaybackAcks: [PlaybackPosition] = []
     @ObservationIgnored private var latestPlayedPosition: PlaybackPosition?
     @ObservationIgnored private var liveSessionID: String?
@@ -168,8 +192,26 @@ public final class DuplexSessionStore {
 
     public var isLiveNonEnded: Bool {
         switch lifecycle {
-        case .connecting, .active, .paused, .reconnecting: true
+        case .connecting, .active, .paused: true
         case .idle, .ended: false
+        }
+    }
+
+    public var isModelLoaded: Bool {
+        if case .loaded = bundleState { true } else { false }
+    }
+
+    public var canModifyLoadedModel: Bool {
+        isModelLoaded && !isLiveNonEnded && !modelOperationInProgress && !isGeneratingTurn
+    }
+
+    public var qualityTier: LiveQualityTier {
+        if lifecycle == .paused, pauseReason == .thermalCritical { return .suspended }
+        guard let visionState else { return .normal }
+        return switch visionState.effectiveTier {
+        case .audioOnly: .audioOnly
+        case .throttled: .throttled
+        case .full: .normal
         }
     }
 
@@ -220,6 +262,7 @@ public final class DuplexSessionStore {
         guard !isGeneratingTurn else { throw StoreActionRejection.invalidState }
         modelOperationInProgress = true
         defer { modelOperationInProgress = false }
+        lastRuntimeError = nil
         bundleState = .loading(stage: "validating", progress: nil)
         do {
             try await runtime.loadBundle(request)
@@ -261,11 +304,11 @@ public final class DuplexSessionStore {
               !playbackControlInProgress, !modelOperationInProgress, !isGeneratingTurn,
               currentPressure != .critical else { throw StoreActionRejection.invalidState }
 
+        lastRuntimeError = nil
         lifecycle = .connecting
-        turnState = .preparing
+        setTurnState(.preparing)
         pauseReason = nil
         forceListen = false
-        qualityTier = .normal
         lastRecording = nil
         elapsedSeconds = 0
         latestMetrics = nil
@@ -331,21 +374,24 @@ public final class DuplexSessionStore {
         if mustSuspend { await suspendAfterPausing() }
     }
 
+    private func stopLiveHardwareAndBuffers() {
+        mediaHost.stopAudioCapture()
+        mediaHost.flushPlaybackImmediately()
+        pendingDirectUnit = nil
+        pendingAudioUnit = nil
+        pendingImageJPEG = nil
+        currentVisionFrame = nil
+    }
+
     private func beginSystemPause(_ reason: LivePauseReason) -> Bool {
         guard lifecycle == .active, !liveClosing else { return false }
         isSuspending = true
         pauseReason = reason
         pauseStartedElapsed = elapsedSeconds
-        mediaHost.flushPlaybackImmediately()
         forceListen = false
         lifecycle = .paused
-        mediaHost.stopAudioCapture()
-        turnState = .paused
-        pendingDirectUnit = nil
-        pendingAudioUnit = nil
-        pendingImageJPEG = nil
-        currentVisionFrame = nil
-        if reason == .thermalCritical { qualityTier = .suspended }
+        stopLiveHardwareAndBuffers()
+        setTurnState(.paused)
         return true
     }
 
@@ -383,8 +429,8 @@ public final class DuplexSessionStore {
         pauseReason = nil
         pauseStartedElapsed = nil
         lifecycle = .active
-        turnState = .listening
-        updateQualityTier()
+        setTurnState(.listening)
+        syncElapsedTimer()
         if !isTemporary {
             transcript.append(LiveTranscriptEntry(elapsedSeconds: elapsedSeconds, kind: .gap(reason: reason, durationSeconds: gapDuration)))
         }
@@ -394,12 +440,9 @@ public final class DuplexSessionStore {
         guard isLiveNonEnded, !liveClosing else { return }
         liveClosing = true
         defer { liveClosing = false }
-        mediaHost.stopAudioCapture()
-        mediaHost.flushPlaybackImmediately()
+        stopLiveHardwareAndBuffers()
         lastRecording = isTemporary ? nil : mediaHost.finalizeRecording()
         if isTemporary { transcript.removeAll() }
-        pendingDirectUnit = nil
-        pendingAudioUnit = nil
         _ = await inputTask?.result
         if isLiveNonEnded {
             do { try await runtime.finish() } catch { lastRuntimeError = error.localizedDescription }
@@ -419,6 +462,7 @@ public final class DuplexSessionStore {
         }
         modelOperationInProgress = true
         loadingProfileID = profile.id
+        lastRuntimeError = nil
         defer {
             loadingProfileID = nil
             modelOperationInProgress = false
@@ -449,7 +493,7 @@ public final class DuplexSessionStore {
     }
 
     public func requestStartLiveOrPrompt() async throws {
-        if !selectedModel.capabilities.contains(.liveVoice) {
+        if !capabilities.model.contains(.liveVoice) {
             guard let prompt = makeCapabilityGap(.liveVoice, wantsLiveStart: true) else {
                 throw StoreActionRejection.capabilityUnavailable(.liveVoice)
             }
@@ -461,7 +505,7 @@ public final class DuplexSessionStore {
 
     public func attachDraftItemOrPrompt(_ attachment: TurnAttachment) {
         if !draftAttachments.contains(where: { $0.id == attachment.id }) { draftAttachments.append(attachment) }
-        if !selectedModel.capabilities.contains(.turnBasedVisionDocs) {
+        if !capabilities.model.contains(.turnBasedVisionDocs) {
             capabilityGapPrompt = makeCapabilityGap(.turnBasedVisionDocs, attachment: attachment)
         }
     }
@@ -469,7 +513,6 @@ public final class DuplexSessionStore {
     public func confirmCapabilityGapSwitch() async throws {
         guard let prompt = capabilityGapPrompt else { return }
         try await switchModel(to: prompt.suggestedModel)
-        if let attachment = prompt.pendingAttachment { attachDraftItemOrPrompt(attachment) }
         if prompt.wantsLiveStart { try await startLiveSession() }
     }
 
@@ -522,6 +565,7 @@ public final class DuplexSessionStore {
                                     text: text, attachments: attachments))
         messages.append(assistant)
         activeTurnID = assistant.id
+        lastRuntimeError = nil
         draftText = ""
         draftAttachments.removeAll()
         capabilityGapPrompt = nil
@@ -565,10 +609,20 @@ public final class DuplexSessionStore {
         }
     }
 
+    public func applyPreset(_ next: RunPreset) {
+        let updated = DuplexTuningParams.forPreset(next)
+        let needsReload = updated.nCtx != params.nCtx || updated.nGpuLayers != params.nGpuLayers
+        preset = next
+        params = updated
+        if needsReload, isModelLoaded {
+            pendingReloadRequired = true
+        }
+    }
+
     public func updateContextLength(_ nCtx: Int) {
         guard params.nCtx != nCtx else { return }
         params.nCtx = nCtx
-        if case .loaded = bundleState {
+        if isModelLoaded {
             pendingReloadRequired = true
         }
     }
@@ -629,7 +683,7 @@ public final class DuplexSessionStore {
         let needsVision = visionState?.visionLoaded != true || visionState?.effectiveTier == .audioOnly
         try await enqueueDirectUnit(.init(imageJPEG: jpeg, maxSliceNums: maxSliceNums, userText: cleanNote,
                                           requestingVisionTier: needsVision), label: "高清看图",
-                                    transcriptText: cleanNote ?? "已发送高清画面（最多 \(maxSliceNums) 切片）")
+                                    transcriptText: cleanNote ?? "已发送高清画面")
     }
 
     private func validateDirectText(_ text: String) throws {
@@ -710,18 +764,30 @@ public final class DuplexSessionStore {
         }
     }
 
-    private func updateQualityTier() {
-        if lifecycle == .paused, pauseReason == .thermalCritical {
-            qualityTier = .suspended
-        } else if let visionState {
-            qualityTier = switch visionState.effectiveTier {
-            case .audioOnly: .audioOnly
-            case .throttled: .throttled
-            case .full: .normal
-            }
-        } else {
-            qualityTier = .normal
+    private func setTurnState(_ next: LiveTurnState) {
+        guard turnState != next else { return }
+        turnState = next
+    }
+
+    private func syncElapsedTimer() {
+        guard lifecycle == .active || lifecycle == .paused else {
+            elapsedTimerTask?.cancel()
+            elapsedTimerTask = nil
+            return
         }
+        guard elapsedTimerTask == nil else { return }
+        elapsedTimerTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard let self else { return }
+                guard self.lifecycle == .active || self.lifecycle == .paused else { return }
+                self.advanceElapsedSecond()
+            }
+        }
+    }
+
+    isolated deinit {
+        elapsedTimerTask?.cancel()
     }
 
     private func resetLivePipeline(epoch: UInt64) {
@@ -739,8 +805,8 @@ public final class DuplexSessionStore {
 
     private func closeLivePipeline() {
         lifecycle = .ended
-        mediaHost.stopAudioCapture()
-        mediaHost.flushPlaybackImmediately()
+        syncElapsedTimer()
+        stopLiveHardwareAndBuffers()
         forceListen = false
         pauseReason = nil
         liveSessionID = nil
@@ -780,31 +846,29 @@ public final class DuplexSessionStore {
     }
 
     private func pushNextInput() async throws {
-        defer {
-            inputTask = nil
-            scheduleInputPush()
-        }
-        guard lifecycle == .active, !liveClosing, !playbackControlInProgress, let seq = nextCreditSeq else { return }
-        let direct = readyDirectUnit
-        let pcm = direct == nil ? readyCapturedAudio : nil
-        guard direct != nil || pcm != nil else { return }
-        nextCreditSeq = nil
-        lastConsumedCredit = seq
-        do {
-            if let direct {
-                pendingDirectUnit = nil
-                try await runtime.pushMediaUnit(pcm16k: nil, imageJPEG: direct.imageJPEG, maxSliceNums: direct.maxSliceNums,
-                                                userText: direct.userText, forceListen: forceListen)
-            } else if let pcm {
-                let image = isSendingVisionFrames ? pendingImageJPEG : nil
-                pendingAudioUnit = nil
-                pendingImageJPEG = nil
-                try await runtime.pushAudioUnit(pcm, imageJPEG: image, forceListen: forceListen)
+        defer { inputTask = nil }
+        while lifecycle == .active, !liveClosing, !playbackControlInProgress, let seq = nextCreditSeq {
+            let direct = readyDirectUnit
+            let pcm = direct == nil ? readyCapturedAudio : nil
+            guard direct != nil || pcm != nil else { return }
+            nextCreditSeq = nil
+            lastConsumedCredit = seq
+            do {
+                if let direct {
+                    pendingDirectUnit = nil
+                    try await runtime.pushMediaUnit(pcm16k: nil, imageJPEG: direct.imageJPEG, maxSliceNums: direct.maxSliceNums,
+                                                    userText: direct.userText, forceListen: forceListen)
+                } else if let pcm {
+                    let image = isSendingVisionFrames ? pendingImageJPEG : nil
+                    pendingAudioUnit = nil
+                    pendingImageJPEG = nil
+                    try await runtime.pushAudioUnit(pcm, imageJPEG: image, forceListen: forceListen)
+                }
+            } catch {
+                // The engine may already have admitted this unit. Never replay it under the same credit.
+                lastRuntimeError = error.localizedDescription
+                throw error
             }
-        } catch {
-            // The engine may already have admitted this unit. Never replay it under the same credit.
-            lastRuntimeError = error.localizedDescription
-            throw error
         }
     }
 
@@ -881,25 +945,23 @@ public final class DuplexSessionStore {
 
     private func wireCallbacks() {
         mediaHost.onCaptureTruthChanged = { [weak self] truth in
-            self?.hardwareCapture = truth
-            if !truth.micCapturing { self?.pendingAudioUnit = nil }
-            if self?.isSendingVisionFrames == false { self?.pendingImageJPEG = nil }
+            guard let self else { return }
+            if self.hardwareCapture != truth { self.hardwareCapture = truth }
+            if !truth.micCapturing { self.pendingAudioUnit = nil }
+            if !self.isSendingVisionFrames { self.pendingImageJPEG = nil }
         }
 
         mediaHost.onRouteTransition = { [weak self] transition in
             guard let self else { return }
-            switch transition {
-            case .privateToPublic(_, let dest):
-                self.outputRoute = dest
+            let dest: AudioOutputRoute = switch transition {
+            case .privateToPublic(_, let d), .publicToPrivate(_, let d), .unchanged(let d): d
+            }
+            if self.outputRoute != dest { self.outputRoute = dest }
+            if case .privateToPublic = transition {
                 // Invariant L3: private -> speaker MUST pause immediately and wait for L2 manual resume.
                 if self.beginSystemPause(.headphoneUnplugged) {
                     Task { await self.suspendAfterPausing() }
                 }
-            case .publicToPrivate(_, let dest):
-                self.outputRoute = dest
-                // Invariant L3 converse: speaker -> headphones does NOT pause.
-            case .unchanged(let route):
-                self.outputRoute = route
             }
         }
 
@@ -928,7 +990,8 @@ public final class DuplexSessionStore {
     }
 
     private func updateFootprint(_ helperBytes: UInt64?) {
-        footprint = RuntimeFootprint(appBytes: ProcessFootprintSampler.currentProcessBytes(), helperBytes: helperBytes)
+        let next = RuntimeFootprint(appBytes: ProcessFootprintSampler.currentProcessBytes(), helperBytes: helperBytes)
+        if footprint != next { footprint = next }
         if isLiveNonEnded, let helperBytes { livePeakMemoryBytes = max(livePeakMemoryBytes ?? helperBytes, helperBytes) }
     }
 
@@ -949,6 +1012,19 @@ public final class DuplexSessionStore {
 
     private func handleRuntimeEvent(_ event: RuntimeEvent) {
         switch event {
+        case .bundleLoading, .bundleReady, .bundleUnloaded, .visionState, .voiceState, .processReaped, .faulted:
+            handleBundleOrDeviceEvent(event)
+        case .sessionReady, .suspended, .resumed, .closed, .interrupted:
+            handleSessionLifecycleEvent(event)
+        case .inputCredit, .decision, .unitMetrics, .audioPCM24k, .playbackAcked:
+            handleLiveUnitEvent(event)
+        case .turnTextDelta, .turnCompleted:
+            handleTurnEvent(event)
+        }
+    }
+
+    private func handleBundleOrDeviceEvent(_ event: RuntimeEvent) {
+        switch event {
         case .bundleLoading(let stage, let progress):
             bundleState = .loading(stage: stage, progress: progress)
 
@@ -964,13 +1040,53 @@ public final class DuplexSessionStore {
             voiceState = nil
             updateFootprint(bytes)
 
+        case .visionState(let state, let bytes):
+            if !state.visionLoaded || state.effectiveTier == .audioOnly { currentVisionFrame = nil }
+            if visionState != state { visionState = state }
+            updateFootprint(bytes)
+            scheduleInputPush()
+
+        case .voiceState(let state, let bytes):
+            guard case .loaded = bundleState else { return }
+            if voiceState != state { voiceState = state }
+            updateFootprint(bytes)
+
+        case .faulted(let quarantined, let reason):
+            // I2: hold the selected place. Quarantine blocks further operations until reaped.
+            lastRuntimeError = reason
+            if isLiveNonEnded { closeLivePipeline() }
+            if let id = activeTurnID, let index = activeTurnIndex(for: id) { messages[index].isStreaming = false }
+            activeTurnID = nil
+            residentModelIDs.removeAll()
+            visionState = nil
+            voiceState = nil
+            updateFootprint(nil)
+            if quarantined {
+                bundleState = .quarantined(reason: reason, waitingForReap: true)
+                setTurnState(.restarting)
+            } else {
+                bundleState = .failed(reason: reason)
+            }
+
+        case .processReaped:
+            voiceState = nil
+            if case .quarantined(let reason, _) = bundleState { bundleState = .failed(reason: reason) }
+
+        default:
+            break
+        }
+    }
+
+    private func handleSessionLifecycleEvent(_ event: RuntimeEvent) {
+        switch event {
         case .sessionReady(let id, let kv, let bytes, let epoch):
             guard lifecycle == .connecting, liveSessionID == id, !liveClosing else { return }
             if epoch != currentEpoch { resetLivePipeline(epoch: epoch) }
             latestKv = kv
             updateFootprint(bytes)
             lifecycle = .active
-            turnState = .listening
+            setTurnState(.listening)
+            syncElapsedTimer()
             if currentPressure == .critical {
                 if beginSystemPause(.thermalCritical) { Task { await self.suspendAfterPausing() } }
                 return
@@ -978,70 +1094,16 @@ public final class DuplexSessionStore {
             do {
                 try mediaHost.startAudioCapture(isTemporary: isTemporary)
                 mediaHost.setMicMuted(!micOn)
-                updateQualityTier()
             } catch {
                 lastRuntimeError = error.localizedDescription
                 if beginSystemPause(.appInterrupted) { Task { await self.suspendAfterPausing() } }
             }
 
-        case .inputCredit(let seq, _, let epoch):
-            guard isLiveNonEnded, !liveClosing, (epoch ?? currentEpoch) == currentEpoch,
-                  lastConsumedCredit.map({ seq > $0 }) ?? true,
-                  nextCreditSeq.map({ seq > $0 }) ?? true else { return }
-            nextCreditSeq = seq
-            scheduleInputPush()
-
-        case .decision(let kind, let text, let kv, let metrics, let seq, let epoch):
-            guard lifecycle == .active, !liveClosing, (epoch ?? currentEpoch) == currentEpoch else { return }
-            if let kv { latestKv = kv }
-            if acceptMetricsUnit(seq), let metrics {
-                latestMetrics = metrics
-                currentVisionFrame = metrics.visionFrame
-                footprint.appBytes = ProcessFootprintSampler.currentProcessBytes()
-            }
-            switch kind {
-            case .listen:
-                turnState = forceListen ? .forceListen : .listening
-            case .speak, .listenWithTail:
-                turnState = .responding
-                if !isTemporary, !text.isEmpty {
-                    transcript.append(LiveTranscriptEntry(elapsedSeconds: elapsedSeconds, kind: .model(text: text, interrupted: false)))
-                }
-            }
-
-        case .unitMetrics(let metrics, let bytes, let seq, let epoch):
-            guard lifecycle == .active, !liveClosing, (epoch ?? currentEpoch) == currentEpoch, acceptMetricsUnit(seq) else { return }
-            latestMetrics = metrics
-            currentVisionFrame = metrics.visionFrame
-            if let rtf = metrics.rtf { liveLastRTF = rtf }
-            updateFootprint(bytes)
-            recordTelemetry(rtf: metrics.rtf, msUnitWall: metrics.msUnitWall, memoryBytes: bytes)
-
-        case .visionState(let state, let bytes):
-            if !state.visionLoaded || state.effectiveTier == .audioOnly { currentVisionFrame = nil }
-            visionState = state
-            updateFootprint(bytes)
-            updateQualityTier()
-            scheduleInputPush()
-
-        case .voiceState(let state, let bytes):
-            guard case .loaded = bundleState else { return }
-            voiceState = state
-            updateFootprint(bytes)
-
-        case .audioPCM24k(let seq, let epoch, let data, _):
-            if lifecycle == .active, !liveClosing, !playbackControlInProgress, epoch == currentEpoch, !data.isEmpty {
-                mediaHost.enqueueModelPlayback(data, unitSeq: seq, epoch: epoch)
-            }
-
-        case .playbackAcked(let seq, let epoch, let frames):
-            recordPlaybackAck((seq, epoch, frames))
-
         case .interrupted(let epoch):
             guard isLiveNonEnded, !liveClosing, epoch > currentEpoch else { return }
             mediaHost.flushPlaybackImmediately()
             resetLivePipeline(epoch: epoch)
-            if lifecycle == .active { turnState = forceListen ? .forceListen : .listening }
+            if lifecycle == .active { setTurnState(forceListen ? .forceListen : .listening) }
 
         case .suspended(let kv, let epoch):
             guard lifecycle == .active || lifecycle == .paused, !liveClosing, (epoch ?? currentEpoch) >= currentEpoch else { return }
@@ -1072,6 +1134,63 @@ public final class DuplexSessionStore {
             }
             closeLivePipeline()
 
+        default:
+            break
+        }
+    }
+
+    private func handleLiveUnitEvent(_ event: RuntimeEvent) {
+        switch event {
+        case .inputCredit(let seq, _, let epoch):
+            guard isLiveNonEnded, !liveClosing, (epoch ?? currentEpoch) == currentEpoch,
+                  lastConsumedCredit.map({ seq > $0 }) ?? true,
+                  nextCreditSeq.map({ seq > $0 }) ?? true else { return }
+            nextCreditSeq = seq
+            scheduleInputPush()
+
+        case .decision(let kind, let text, let kv, let metrics, let seq, let epoch):
+            guard lifecycle == .active, !liveClosing, (epoch ?? currentEpoch) == currentEpoch else { return }
+            if let kv { latestKv = kv }
+            if acceptMetricsUnit(seq), let metrics {
+                latestMetrics = metrics
+                currentVisionFrame = metrics.visionFrame
+                if kind == .listen {
+                    updateFootprint(footprint.helperBytes)
+                }
+            }
+            switch kind {
+            case .listen:
+                setTurnState(forceListen ? .forceListen : .listening)
+            case .speak, .listenWithTail:
+                setTurnState(.responding)
+                if !isTemporary, !text.isEmpty {
+                    transcript.append(LiveTranscriptEntry(elapsedSeconds: elapsedSeconds, kind: .model(text: text, interrupted: false)))
+                }
+            }
+
+        case .unitMetrics(let metrics, let bytes, let seq, let epoch):
+            guard lifecycle == .active, !liveClosing, (epoch ?? currentEpoch) == currentEpoch, acceptMetricsUnit(seq) else { return }
+            latestMetrics = metrics
+            currentVisionFrame = metrics.visionFrame
+            if let rtf = metrics.rtf { liveLastRTF = rtf }
+            updateFootprint(bytes)
+            recordTelemetry(rtf: metrics.rtf, msUnitWall: metrics.msUnitWall, memoryBytes: bytes)
+
+        case .audioPCM24k(let seq, let epoch, let data, _):
+            if lifecycle == .active, !liveClosing, !playbackControlInProgress, epoch == currentEpoch, !data.isEmpty {
+                mediaHost.enqueueModelPlayback(data, unitSeq: seq, epoch: epoch)
+            }
+
+        case .playbackAcked(let seq, let epoch, let frames):
+            recordPlaybackAck((seq, epoch, frames))
+
+        default:
+            break
+        }
+    }
+
+    private func handleTurnEvent(_ event: RuntimeEvent) {
+        switch event {
         case .turnTextDelta(let id, let delta, let isThinking):
             guard let index = activeTurnIndex(for: id) else { return }
             if isThinking { messages[index].thinkingText = (messages[index].thinkingText ?? "") + delta }
@@ -1092,26 +1211,8 @@ public final class DuplexSessionStore {
                 firstAudioMs: previous?.firstAudioMs, rtf: previous?.rtf, peakMemoryBytes: metrics.peakMemoryBytes
             )
 
-        case .faulted(let quarantined, let reason):
-            // I2: hold the selected place. Quarantine blocks further operations until reaped.
-            lastRuntimeError = reason
-            if isLiveNonEnded { closeLivePipeline() }
-            if let id = activeTurnID, let index = activeTurnIndex(for: id) { messages[index].isStreaming = false }
-            activeTurnID = nil
-            residentModelIDs.removeAll()
-            visionState = nil
-            voiceState = nil
-            updateFootprint(nil)
-            if quarantined {
-                bundleState = .quarantined(reason: reason, waitingForReap: true)
-                turnState = .restarting
-            } else {
-                bundleState = .failed(reason: reason)
-            }
-
-        case .processReaped:
-            voiceState = nil
-            if case .quarantined(let reason, _) = bundleState { bundleState = .failed(reason: reason) }
+        default:
+            break
         }
     }
 }

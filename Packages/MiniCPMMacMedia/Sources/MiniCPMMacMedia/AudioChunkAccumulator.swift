@@ -7,21 +7,32 @@ struct AudioChunkAccumulator {
 
     private var partial = Data()
     private(set) var rms: Double = 0
+    private let computesRMS: Bool
     var isMuted = false {
         didSet {
             if isMuted { reset() }
         }
     }
 
+    init(computesRMS: Bool = true) {
+        self.computesRMS = computesRMS
+        partial.reserveCapacity(Self.bytesPerUnit)
+    }
+
     mutating func append(_ samples: UnsafeBufferPointer<Int16>) -> [Data] {
-        append(count: samples.count) { samples[$0] }
+        guard !isMuted, samples.baseAddress != nil, !samples.isEmpty else { return [] }
+        if computesRMS { rms = PCM16Codec.rms(samples) }
+        return appendRawInt16(UnsafeRawBufferPointer(samples))
     }
 
     mutating func append(_ samples: UnsafeBufferPointer<Float>) -> [Data] {
-        append(count: samples.count) {
-            let sample = samples[$0]
-            let normalized = sample.isFinite ? min(1, max(-1, sample)) : 0
-            return Int16(clamping: Int((normalized * 32_768).rounded()))
+        guard !isMuted, !samples.isEmpty else { return [] }
+        return withUnsafeTemporaryAllocation(of: Int16.self, capacity: samples.count) { int16Buf in
+            guard let dst = int16Buf.baseAddress else { return [] }
+            PCM16Codec.quantize(samples, into: dst)
+            let buffer = UnsafeBufferPointer(int16Buf)
+            if computesRMS { rms = PCM16Codec.rms(buffer) }
+            return appendRawInt16(UnsafeRawBufferPointer(buffer))
         }
     }
 
@@ -30,28 +41,39 @@ struct AudioChunkAccumulator {
         rms = 0
     }
 
-    /// The recording can end between units; this tail must never be sent to the Helper.
-    mutating func takeTail() -> Data {
-        defer { partial = Data() }
-        return partial
+    /// Seeds partial PCM16LE bytes (used when unmuted live recording splits off at a mute boundary).
+    mutating func seedPartial(_ data: Data) {
+        guard !data.isEmpty else { return }
+        partial.append(data)
     }
 
-    private mutating func append(count: Int, sampleAt: (Int) -> Int16) -> [Data] {
-        guard !isMuted, count > 0 else { return [] }
+    func peekPartial() -> Data { partial }
+
+    /// The recording can end between units; this tail must never be sent to the Helper.
+    mutating func takeTail() -> Data {
+        var tail = Data()
+        swap(&tail, &partial)
+        partial.reserveCapacity(Self.bytesPerUnit)
+        return tail
+    }
+
+    private mutating func appendRawInt16(_ raw: UnsafeRawBufferPointer) -> [Data] {
         var chunks: [Data] = []
-        var squares = 0.0
-        for index in 0..<count {
-            let sample = sampleAt(index)
-            let normalized = Double(sample) / 32_768
-            squares += normalized * normalized
-            var littleEndian = sample.littleEndian
-            withUnsafeBytes(of: &littleEndian) { partial.append(contentsOf: $0) }
+        var offset = 0
+        let totalBytes = raw.count
+        while offset < totalBytes {
+            let needed = Self.bytesPerUnit - partial.count
+            let take = min(needed, totalBytes - offset)
+            if let base = raw.baseAddress {
+                partial.append(base.advanced(by: offset).assumingMemoryBound(to: UInt8.self), count: take)
+            }
+            offset += take
             if partial.count == Self.bytesPerUnit {
                 chunks.append(partial)
                 partial = Data()
+                partial.reserveCapacity(Self.bytesPerUnit)
             }
         }
-        rms = (squares / Double(count)).squareRoot()
         return chunks
     }
 }

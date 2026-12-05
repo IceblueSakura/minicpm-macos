@@ -86,7 +86,7 @@ public struct DualTrackWaveformView: View {
             let barWidth: CGFloat = isCompact ? 2.5 : 3
             let step: CGFloat = isCompact ? 4.5 : 5
             let count = max(1, Int(floor(size.width / step)))
-            let visible = Array(samples.suffix(count))
+            let visible = samples.suffix(count)
             let xOffset = max(0, size.width - CGFloat(visible.count) * step)
 
             var axis = Path()
@@ -94,44 +94,68 @@ public struct DualTrackWaveformView: View {
             axis.addLine(to: CGPoint(x: size.width, y: midY))
             context.stroke(axis, with: .color(axisColor), lineWidth: 0.75)
 
-            let playedIndex: Int? = if case .replay(let progress) = style {
-                Int((Double(visible.count) * min(1, max(0, progress))).rounded(.down))
+            let replayProgress: Double? = if case .replay(let progress) = style {
+                min(1, max(0, progress))
             } else {
                 nil
             }
+            let playedIndex = replayProgress.map { Int((Double(visible.count) * $0).rounded(.down)) }
+
+            var overlapPlayed = Path(), overlapUnplayed = Path()
+            var ticksPlayed = Path(), ticksUnplayed = Path()
+            var upperPlayed = Path(), upperUnplayed = Path()
+            var lowerPlayed = Path(), lowerUnplayed = Path()
 
             for (index, sample) in visible.enumerated() {
                 let x = xOffset + CGFloat(index) * step + step / 2
                 let isPlayed = playedIndex.map { index <= $0 } ?? true
-                let alpha: Double = isPlayed ? 1.0 : 0.34
 
                 if sample.overlap {
                     let rect = CGRect(x: x - step / 2, y: 1, width: step, height: size.height - 2)
-                    context.fill(Path(rect), with: .color(overlapColor.opacity(alpha)))
+                    if isPlayed { overlapPlayed.addRect(rect) } else { overlapUnplayed.addRect(rect) }
                 }
 
                 if sample.frameTick && !isCompact {
-                    var tick = Path()
-                    tick.move(to: CGPoint(x: x, y: 1))
-                    tick.addLine(to: CGPoint(x: x, y: 4.5))
-                    context.stroke(tick, with: .color(tickColor.opacity(0.75 * alpha)), lineWidth: 1.5)
+                    let top = CGPoint(x: x, y: 1)
+                    let bottom = CGPoint(x: x, y: 4.5)
+                    if isPlayed {
+                        ticksPlayed.move(to: top); ticksPlayed.addLine(to: bottom)
+                    } else {
+                        ticksUnplayed.move(to: top); ticksUnplayed.addLine(to: bottom)
+                    }
                 }
 
                 let upperHeight = max(2, CGFloat(min(1, max(0, sample.you))) * maxAmp)
-                var upper = Path()
-                upper.move(to: CGPoint(x: x, y: midY - gap))
-                upper.addLine(to: CGPoint(x: x, y: midY - gap - upperHeight))
-                context.stroke(upper, with: .color(youColor.opacity(alpha)), style: StrokeStyle(lineWidth: barWidth, lineCap: .butt))
+                let upperStart = CGPoint(x: x, y: midY - gap)
+                let upperEnd = CGPoint(x: x, y: midY - gap - upperHeight)
+                if isPlayed {
+                    upperPlayed.move(to: upperStart); upperPlayed.addLine(to: upperEnd)
+                } else {
+                    upperUnplayed.move(to: upperStart); upperUnplayed.addLine(to: upperEnd)
+                }
 
                 let lowerHeight = max(2, CGFloat(min(1, max(0, sample.model))) * maxAmp)
-                var lower = Path()
-                lower.move(to: CGPoint(x: x, y: midY + gap))
-                lower.addLine(to: CGPoint(x: x, y: midY + gap + lowerHeight))
-                context.stroke(lower, with: .color(modelColor.opacity(alpha)), style: StrokeStyle(lineWidth: barWidth, lineCap: .butt))
+                let lowerStart = CGPoint(x: x, y: midY + gap)
+                let lowerEnd = CGPoint(x: x, y: midY + gap + lowerHeight)
+                if isPlayed {
+                    lowerPlayed.move(to: lowerStart); lowerPlayed.addLine(to: lowerEnd)
+                } else {
+                    lowerUnplayed.move(to: lowerStart); lowerUnplayed.addLine(to: lowerEnd)
+                }
             }
 
-            if case .replay(let progress) = style {
-                let cursorX = min(size.width - 1, max(1, size.width * min(1, max(0, progress))))
+            if !overlapPlayed.isEmpty { context.fill(overlapPlayed, with: .color(overlapColor)) }
+            if !overlapUnplayed.isEmpty { context.fill(overlapUnplayed, with: .color(overlapColor.opacity(0.34))) }
+            if !ticksPlayed.isEmpty { context.stroke(ticksPlayed, with: .color(tickColor.opacity(0.75)), lineWidth: 1.5) }
+            if !ticksUnplayed.isEmpty { context.stroke(ticksUnplayed, with: .color(tickColor.opacity(0.255)), lineWidth: 1.5) }
+            let barStyle = StrokeStyle(lineWidth: barWidth, lineCap: .butt)
+            if !upperPlayed.isEmpty { context.stroke(upperPlayed, with: .color(youColor), style: barStyle) }
+            if !upperUnplayed.isEmpty { context.stroke(upperUnplayed, with: .color(youColor.opacity(0.34)), style: barStyle) }
+            if !lowerPlayed.isEmpty { context.stroke(lowerPlayed, with: .color(modelColor), style: barStyle) }
+            if !lowerUnplayed.isEmpty { context.stroke(lowerUnplayed, with: .color(modelColor.opacity(0.34)), style: barStyle) }
+
+            if let replayProgress {
+                let cursorX = min(size.width - 1, max(1, size.width * replayProgress))
                 var playhead = Path()
                 playhead.move(to: CGPoint(x: cursorX, y: 0))
                 playhead.addLine(to: CGPoint(x: cursorX, y: size.height))
@@ -141,6 +165,6 @@ public struct DualTrackWaveformView: View {
         .frame(height: defaultHeight)
         .opacity(isPaused ? 0.45 : 1.0)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(isPaused ? L("双轨波形（已暂停）") : L("双轨实时波形")))
+        .accessibilityLabel(Text(isPaused ? L("对话波形（已暂停）") : L("实时对话波形")))
     }
 }

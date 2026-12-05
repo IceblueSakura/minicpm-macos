@@ -8,7 +8,6 @@ public enum LiveLifecycle: String, Sendable, Equatable {
     case connecting
     case active
     case paused
-    case reconnecting
     case ended
 }
 
@@ -386,17 +385,11 @@ public enum ProcessFootprintSampler {
     }
 }
 
-// MARK: - Presets & Three-Boundary Parameter Controls
+// MARK: - Presets & Parameter Controls
 
 public enum RunPreset: String, CaseIterable, Identifiable, Codable, Sendable {
     case powerSave, balanced, detailed
     public var id: String { rawValue }
-}
-
-public enum ParameterEffectBoundary: String, Sendable, Equatable {
-    case live
-    case nextSession
-    case reloadBundle
 }
 
 public struct DuplexTuningParams: Codable, Sendable, Equatable {

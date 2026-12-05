@@ -95,17 +95,3 @@ extension PressureLevel {
         }
     }
 }
-
-func storeActionMessage(_ error: any Error) -> String {
-    guard let rejection = error as? StoreActionRejection else { return error.localizedDescription }
-    return switch rejection {
-    case .liveSessionBlocksGlobalSwitch: "请先结束实时会话。"
-    case .waitingForHelperReap: "本机推理进程正在回收，请稍后重试。"
-    case .manualResumeRequired: "请手动恢复会话。"
-    case .capabilityUnavailable: "当前模型、推理引擎或设备不支持此操作。"
-    case .insufficientMemory(.modelTooLarge): "模型权重与编码器超出安全内存预算。"
-    case .insufficientMemory(.contextTooLong): "请缩短上下文长度以满足模型限制与内存预算。"
-    case .insufficientMemory: "当前模型超出安全内存预算。"
-    case .invalidState: "当前运行状态不允许此操作，请检查模型是否已就绪。"
-    }
-}

@@ -9,6 +9,7 @@ final class MicrophoneTap: @unchecked Sendable {
     private var converted: AVAudioPCMBuffer?
     private var live = AudioChunkAccumulator()
     private var ordinaryRecording: AudioChunkAccumulator?
+    private var recordingMirrorsLive = false
     private var liveUnits: [Data] = []
     private var recordingUnits: [Data] = []
 
@@ -19,7 +20,10 @@ final class MicrophoneTap: @unchecked Sendable {
         converter.downmix = true
         converter.primeMethod = .none
         live.isMuted = muted
-        if recordsMicrophone { ordinaryRecording = AudioChunkAccumulator() }
+        if recordsMicrophone {
+            ordinaryRecording = AudioChunkAccumulator(computesRMS: false)
+            recordingMirrorsLive = !muted
+        }
     }
 
     func install(on input: AVAudioInputNode, format: AVAudioFormat) throws {
@@ -32,21 +36,27 @@ final class MicrophoneTap: @unchecked Sendable {
     func setMuted(_ muted: Bool) {
         lock.withLock {
             guard live.isMuted != muted else { return }
+            if muted, recordingMirrorsLive {
+                ordinaryRecording?.seedPartial(live.peekPartial())
+                recordingMirrorsLive = false
+            }
             converter.reset()
             live.isMuted = muted
-            liveUnits.removeAll()
+            liveUnits.removeAll(keepingCapacity: true)
         }
     }
 
     func drain(includeRecordingTail: Bool = false) -> (rms: Double, live: [Data], recording: [Data]) {
         lock.withLock {
-            if includeRecordingTail, let tail = ordinaryRecording?.takeTail(), !tail.isEmpty {
-                recordingUnits.append(tail)
+            if includeRecordingTail {
+                let tail = recordingMirrorsLive ? live.takeTail() : (ordinaryRecording?.takeTail() ?? Data())
+                if !tail.isEmpty { recordingUnits.append(tail) }
             }
-            let snapshot = (live.rms, liveUnits, recordingUnits)
-            liveUnits = []
-            recordingUnits = []
-            return snapshot
+            let drainedLive = liveUnits
+            let drainedRecording = recordingUnits
+            liveUnits.removeAll(keepingCapacity: true)
+            recordingUnits.removeAll(keepingCapacity: true)
+            return (live.rms, drainedLive, drainedRecording)
         }
     }
 
@@ -73,8 +83,14 @@ final class MicrophoneTap: @unchecked Sendable {
             let count = Int(output.frameLength)
             if live.isMuted { channel.update(repeating: 0, count: count) }
             let samples = UnsafeBufferPointer(start: channel, count: count)
-            liveUnits.append(contentsOf: live.append(samples))
-            if let chunks = ordinaryRecording?.append(samples) { recordingUnits.append(contentsOf: chunks) }
+            let chunks = live.append(samples)
+            liveUnits.append(contentsOf: chunks)
+            if recordingMirrorsLive {
+                recordingUnits.append(contentsOf: chunks)
+            } else if var recording = ordinaryRecording {
+                recordingUnits.append(contentsOf: recording.append(samples))
+                ordinaryRecording = recording
+            }
         }
     }
 }

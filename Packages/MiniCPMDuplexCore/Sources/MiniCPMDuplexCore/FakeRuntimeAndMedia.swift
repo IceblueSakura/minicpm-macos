@@ -102,10 +102,6 @@ public final class FakeAssistantRuntime: AssistantRuntime {
         onEvent?(.playbackAcked(unitSeq: unitSeq, epoch: epoch, playedFrames: playedFrames))
     }
 
-    public func setVisionEnabled(_ enabled: Bool) async throws {
-        try await setVisionTier(enabled ? .full : .audioOnly, stride: nil)
-    }
-
     public func setVisionTier(_ tier: VisionTier, stride: Int?) async throws {
         visionTiers.append((tier, stride))
         await onVisionTier?()

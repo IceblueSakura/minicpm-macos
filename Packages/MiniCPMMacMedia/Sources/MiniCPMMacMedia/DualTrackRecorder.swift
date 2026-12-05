@@ -1,19 +1,82 @@
 import Darwin
+import Dispatch
 import Foundation
 import MiniCPMDuplexCore
 
-public enum RecordingStorageError: Error, Sendable, Equatable {
+public enum RecordingStorageError: LocalizedError, Sendable, Equatable {
     case invalidFilename
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidFilename: "录音文件路径无效，已拒绝访问。"
+        }
+    }
 }
 
 /// Manages ordinary-session dual-track audio files (I9) and physically bypasses all disk I/O for temporary chats (I5).
 @MainActor
 public final class DualTrackRecorder {
+    private final class TrackWriter: @unchecked Sendable {
+        private let queue = DispatchQueue(label: "com.minicpm.dual-track-recorder", qos: .utility)
+        private var userFD: Int32 = -1
+        private var modelFD: Int32 = -1
+
+        func openTracks(userFD: Int32, modelFD: Int32) {
+            queue.sync {
+                closeLocked()
+                self.userFD = userFD
+                self.modelFD = modelFD
+            }
+        }
+
+        func writeUser(_ data: Data) {
+            guard !data.isEmpty else { return }
+            queue.async { Self.writeAll(data, to: self.userFD) }
+        }
+
+        func writeModel(_ data: Data) {
+            guard !data.isEmpty else { return }
+            queue.async { Self.writeAll(data, to: self.modelFD) }
+        }
+
+        func flushAndClose() {
+            queue.sync { closeLocked() }
+        }
+
+        private func closeLocked() {
+            if userFD >= 0 {
+                _ = close(userFD)
+                userFD = -1
+            }
+            if modelFD >= 0 {
+                _ = close(modelFD)
+                modelFD = -1
+            }
+        }
+
+        private static func writeAll(_ data: Data, to fd: Int32) {
+            guard fd >= 0 else { return }
+            data.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                var written = 0
+                while written < raw.count {
+                    let n = Darwin.write(fd, base.advanced(by: written), raw.count - written)
+                    if n > 0 {
+                        written += n
+                    } else if n < 0 && errno == EINTR {
+                        continue
+                    } else {
+                        break
+                    }
+                }
+            }
+        }
+    }
+
     private let baseDirectory: URL
+    private let writer = TrackWriter()
     private var activeSessionID: UUID?
     private var activeIsTemporary: Bool = true
-    private var userHandle: FileHandle?
-    private var modelHandle: FileHandle?
     private var startedAt: Date?
 
     public init(baseDirectory: URL) {
@@ -47,28 +110,29 @@ public final class DualTrackRecorder {
         let (userFile, modelFile) = Self.trackNames(id)
         let userURL = baseDirectory.appendingPathComponent(userFile)
         let modelURL = baseDirectory.appendingPathComponent(modelFile)
-        let user = try Self.createTrack(at: userURL)
+        let userFD = try Self.createTrackFD(at: userURL)
+        let modelFD: Int32
         do {
-            modelHandle = try Self.createTrack(at: modelURL)
+            modelFD = try Self.createTrackFD(at: modelURL)
         } catch {
-            try? user.close()
+            _ = close(userFD)
             try? FileManager.default.removeItem(at: userURL)
             throw error
         }
-        userHandle = user
+        writer.openTracks(userFD: userFD, modelFD: modelFD)
         activeSessionID = id
         activeIsTemporary = false
         startedAt = Date()
     }
 
     public func appendUserPCM16k(_ data: Data) {
-        guard !activeIsTemporary, let userHandle else { return }
-        try? userHandle.write(contentsOf: data)
+        guard !activeIsTemporary, activeSessionID != nil else { return }
+        writer.writeUser(data)
     }
 
     public func appendModelPCM24k(_ data: Data) {
-        guard !activeIsTemporary, let modelHandle else { return }
-        try? modelHandle.write(contentsOf: data)
+        guard !activeIsTemporary, activeSessionID != nil else { return }
+        writer.writeModel(data)
     }
 
     public func finalize() -> DualTrackRecordingRef? {
@@ -85,9 +149,7 @@ public final class DualTrackRecorder {
     }
 
     public func reclaim(_ ref: DualTrackRecordingRef) {
-        guard (try? Self.validateRelativeFilename(ref.userTrackFilename)) != nil,
-              (try? Self.validateRelativeFilename(ref.modelTrackFilename)) != nil,
-              Self.trackNames(ref.id) == (ref.userTrackFilename, ref.modelTrackFilename),
+        guard Self.trackNames(ref.id) == (ref.userTrackFilename, ref.modelTrackFilename),
               ref.id != activeSessionID
         else { return }
         unlinkTrack(ref.userTrackFilename)
@@ -99,10 +161,10 @@ public final class DualTrackRecorder {
         return ("\(stem)-user-16k.pcm", "\(stem)-model-24k.pcm")
     }
 
-    private static func createTrack(at url: URL) throws -> FileHandle {
+    private static func createTrackFD(at url: URL) throws -> Int32 {
         let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR)
         guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
-        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        return fd
     }
 
     private func discardUnfinalized() {
@@ -121,10 +183,7 @@ public final class DualTrackRecorder {
     }
 
     private func endAndDiscardHandles() {
-        try? userHandle?.close()
-        try? modelHandle?.close()
-        userHandle = nil
-        modelHandle = nil
+        writer.flushAndClose()
         activeSessionID = nil
         startedAt = nil
     }

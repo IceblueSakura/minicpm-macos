@@ -26,17 +26,22 @@ public struct DuplexInspectorView: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                overview
-                InstrumentSection(title: "阶段耗时") { waterfall }
+                InspectorOverviewSection(store: store, onOpenPerformanceMonitor: onOpenPerformanceMonitor)
+                InstrumentSection(title: "阶段耗时") { InspectorWaterfallSection(store: store) }
                 if let kv = store.latestKv {
-                    InstrumentSection(title: "KV 上下文") { contextTape(kv) }
+                    InstrumentSection(title: store.showsTechInfo ? "KV 上下文" : "对话记忆") {
+                        InspectorContextSection(kv: kv, showsTechInfo: store.showsTechInfo)
+                    }
                 }
-                InstrumentSection(title: "会话节奏") { pace }
+                InstrumentSection(title: "会话节奏") { InspectorPaceSection(store: store) }
                 if store.l1VisionStatus != nil || store.visionState != nil || store.latestMetrics?.visionSlices != nil {
-                    InstrumentSection(title: "视觉与压力") { vision }
+                    InstrumentSection(title: "视觉与压力") { InspectorVisionSection(store: store) }
                 }
                 if store.capabilities.allows(.voiceCloning) {
-                    InstrumentSection(title: "参考音色") { voice }
+                    InstrumentSection(title: "参考音色") {
+                        InspectorVoiceSection(store: store, onChooseVoiceFile: onChooseVoiceFile,
+                                              onResetDefaultVoice: onResetDefaultVoice)
+                    }
                 }
                 InstrumentSection(title: "运行参数") { InspectorTuningControls(store: store) }
             }
@@ -44,8 +49,14 @@ public struct DuplexInspectorView: View {
         }
         .foregroundStyle(theme.ink).minicpmPaperBackground()
     }
+}
 
-    private var overview: some View {
+private struct InspectorOverviewSection: View {
+    @Environment(\.minicpmTheme) private var theme
+    let store: DuplexSessionStore
+    let onOpenPerformanceMonitor: (() -> Void)?
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("运行详情").font(.headline).accessibilityAddTraits(.isHeader)
             Label(store.selectedModel.displayName, systemImage: store.selectedModel.family.symbolName)
@@ -53,13 +64,17 @@ public struct DuplexInspectorView: View {
             Text(store.place == .local ? "这台设备" : (store.remoteURL.isEmpty ? "远程地址未设置" : "远程 · \(store.remoteURL)"))
                 .font(.caption).foregroundStyle(theme.ink2)
             if store.runtime is SimulationRuntime {
-                Text("模拟运行 · 推理样本非硬件实测").font(.caption).foregroundStyle(theme.ink2)
+                Text("模拟运行 · 非真实硬件测量").font(.caption).foregroundStyle(theme.ink2)
             }
             if store.footprint.appBytes != nil || store.footprint.helperBytes != nil {
-                Text("进程足迹 · phys_footprint").font(.caption).foregroundStyle(theme.ink2)
+                Text(store.showsTechInfo ? "内存占用 · phys_footprint" : "内存占用").font(.caption).foregroundStyle(theme.ink2)
                 HStack(alignment: .top, spacing: 16) {
-                    if let bytes = store.footprint.appBytes { footprint("App", bytes: bytes) }
-                    if let bytes = store.footprint.helperBytes { footprint("Helper", bytes: bytes) }
+                    if let bytes = store.footprint.appBytes {
+                        footprint(store.showsTechInfo ? "App" : "界面", bytes: bytes)
+                    }
+                    if let bytes = store.footprint.helperBytes {
+                        footprint(store.showsTechInfo ? "Helper" : "引擎", bytes: bytes)
+                    }
                 }
             }
             if let onOpenPerformanceMonitor {
@@ -76,98 +91,132 @@ public struct DuplexInspectorView: View {
         }
         .font(.caption).accessibilityElement(children: .combine)
     }
+}
 
-    @ViewBuilder
-    private var waterfall: some View {
-        let live = liveStages
-        let turn = turnStages
+private struct InspectorWaterfallSection: View {
+    @Environment(\.minicpmTheme) private var theme
+    let store: DuplexSessionStore
+
+    var body: some View {
+        let tech = store.showsTechInfo
+        let live = liveStages(technical: tech)
+        let turn = turnStages(technical: tech)
         if !live.isEmpty {
-            Text("最近实时单元 · 分阶段实测").font(.caption).foregroundStyle(theme.ink2)
-            InstrumentStackChart(title: "实时单元耗时", unit: "ms", segments: live)
+            Text(tech ? "最近实时单元 · 分阶段实测" : "最近一次实时响应耗时").font(.caption).foregroundStyle(theme.ink2)
+            InstrumentStackChart(title: "实时耗时", unit: "ms", segments: live)
         } else if !turn.isEmpty || store.latestTurnMetrics?.ttftMs != nil || store.latestTurnMetrics?.tokensPerSec != nil {
-            Text("最近文字回合").font(.caption).foregroundStyle(theme.ink2)
-            if !turn.isEmpty { InstrumentStackChart(title: "回合耗时", unit: "ms", segments: turn) }
-            if let first = store.latestTurnMetrics?.ttftMs { reading("首字", InstrumentText.ms(first)) }
-            if let rate = store.latestTurnMetrics?.tokensPerSec { reading("生成速率", InstrumentText.rate(rate)) }
+            Text("最近文字回复").font(.caption).foregroundStyle(theme.ink2)
+            if !turn.isEmpty { InstrumentStackChart(title: "回复耗时", unit: "ms", segments: turn) }
+            if let first = store.latestTurnMetrics?.ttftMs { inspectorReading("首字等待", InstrumentText.ms(first), theme: theme) }
+            if let rate = store.latestTurnMetrics?.tokensPerSec {
+                inspectorReading("生成速度", tech ? InstrumentText.rate(rate) : "\(InstrumentText.number(rate, digits: 1)) 字/秒", theme: theme)
+            }
         } else {
-            Text("开始对话或实时会话后显示实测瀑布耗时").font(.caption).foregroundStyle(theme.ink2)
+            Text("开始对话或实时通话后显示耗时详情").font(.caption).foregroundStyle(theme.ink2)
         }
     }
 
-    private var liveStages: [InstrumentSegment] {
+    private func liveStages(technical: Bool) -> [InstrumentSegment] {
         guard let m = store.latestMetrics else { return [] }
-        return [InstrumentSegment("APM", m.msApm, theme.chartViolet),
-                InstrumentSegment("VPM", m.msVpm, theme.chartViolet.opacity(0.75)),
-                InstrumentSegment("Prefill", m.msLlmPrefill, theme.chartBlue),
-                InstrumentSegment("Decode", m.msLlmDecode, theme.jade),
-                InstrumentSegment("TTS", m.msTts, theme.chartSage),
-                InstrumentSegment("T2W Mel", m.msT2wMel, theme.amber),
-                InstrumentSegment("Vocoder", m.msT2wVocoder, theme.chartSlate)].compactMap { $0 }
+        return [
+            InstrumentSegment(technical ? "APM" : "听觉理解", m.msApm, theme.chartViolet),
+            InstrumentSegment(technical ? "VPM" : "画面理解", m.msVpm, theme.chartViolet.opacity(0.75)),
+            InstrumentSegment(technical ? "Prefill" : "上下文读取", m.msLlmPrefill, theme.chartBlue),
+            InstrumentSegment(technical ? "Decode" : "思考生成", m.msLlmDecode, theme.jade),
+            InstrumentSegment(technical ? "TTS" : "语音规划", m.msTts, theme.chartSage),
+            InstrumentSegment(technical ? "T2W Mel" : "声音生成", m.msT2wMel, theme.amber),
+            InstrumentSegment(technical ? "Vocoder" : "波形合成", m.msT2wVocoder, theme.chartSlate)
+        ].compactMap { $0 }
     }
 
-    private var turnStages: [InstrumentSegment] {
+    private func turnStages(technical: Bool) -> [InstrumentSegment] {
         guard let m = store.latestTurnMetrics else { return [] }
-        return [InstrumentSegment("视觉编码", m.visionEncodeMs, theme.chartViolet.opacity(0.75)),
-                InstrumentSegment("Prefill", m.prefillMs, theme.chartBlue),
-                InstrumentSegment("Decode", m.decodeMs, theme.jade)].compactMap { $0 }
+        return [
+            InstrumentSegment("图像理解", m.visionEncodeMs, theme.chartViolet.opacity(0.75)),
+            InstrumentSegment(technical ? "Prefill" : "理解提问", m.prefillMs, theme.chartBlue),
+            InstrumentSegment(technical ? "Decode" : "生成回答", m.decodeMs, theme.jade)
+        ].compactMap { $0 }
     }
+}
 
-    private func contextTape(_ kv: LiveKvTelemetry) -> some View {
+private struct InspectorContextSection: View {
+    @Environment(\.minicpmTheme) private var theme
+    let kv: LiveKvTelemetry
+    let showsTechInfo: Bool
+
+    var body: some View {
         let system = min(max(kv.systemPreserved, 0), max(kv.used, 0))
         let used = max(kv.used, 0)
         let remaining = max(kv.capacity, 0) - min(used, max(kv.capacity, 0))
-        let segments = [InstrumentSegment("系统保留", Double(system), theme.chartSlate),
-                        InstrumentSegment("对话历史", Double(used - system), theme.chartBlue),
-                        InstrumentSegment("剩余容量", Double(remaining), theme.sunken)].compactMap { $0 }
-        return VStack(alignment: .leading, spacing: 7) {
-            reading("已用 / 容量", "\(kv.used.formatted()) / \(kv.capacity.formatted())")
-            InstrumentStackChart(title: "KV 上下文分配", unit: "token", segments: segments)
-            if kv.droppedTurns > 0 { reading("滑窗移除轮数", kv.droppedTurns.formatted()) }
-            if let units = kv.rolledBackUnits, units > 0 { reading("回滚单元", units.formatted()) }
-            if let revision = kv.revision, revision > 0 { reading("修订号", revision.formatted()) }
+        let segments = [
+            InstrumentSegment("系统设定", Double(system), theme.chartSlate),
+            InstrumentSegment("对话历史", Double(used - system), theme.chartBlue),
+            InstrumentSegment("剩余空间", Double(remaining), theme.sunken)
+        ].compactMap { $0 }
+        VStack(alignment: .leading, spacing: 7) {
+            inspectorReading("已用 / 总容量", "\(kv.used.formatted()) / \(kv.capacity.formatted())", theme: theme)
+            InstrumentStackChart(title: showsTechInfo ? "KV 上下文分配" : "对话记忆分配",
+                                 unit: showsTechInfo ? "token" : "字", segments: segments)
+            if kv.droppedTurns > 0 { inspectorReading("自动遗忘轮数", kv.droppedTurns.formatted(), theme: theme) }
+            if let units = kv.rolledBackUnits, units > 0 { inspectorReading("打断回退", units.formatted(), theme: theme) }
+            if showsTechInfo, let revision = kv.revision, revision > 0 { inspectorReading("修订号", revision.formatted(), theme: theme) }
         }
     }
+}
 
-    private var pace: some View {
+private struct InspectorPaceSection: View {
+    let store: DuplexSessionStore
+
+    var body: some View {
         let history = store.telemetryHistory
         let recent = history.last { $0.rtf != nil || $0.tokensPerSec != nil }
         let hasLivePace = history.contains { $0.rtf != nil }
         let preferRTF = store.isLiveNonEnded ? (hasLivePace || recent == nil) : recent?.rtf != nil
-        return TelemetryTimelineChart(history: history, metric: preferRTF ? .rtf : .throughput)
+        TelemetryTimelineChart(history: history, metric: preferRTF ? .rtf : .throughput, showsTechInfo: store.showsTechInfo)
     }
+}
 
-    @ViewBuilder
-    private var vision: some View {
+private struct InspectorVisionSection: View {
+    @Environment(\.minicpmTheme) private var theme
+    let store: DuplexSessionStore
+
+    var body: some View {
         if let status = store.l1VisionStatus {
-            reading("本地预览", status.isPreviewActive ? "开启" : "关闭", numeric: false)
-            reading("模型实际收帧", status.isModelSeeingFrames ? "已确认收帧" : "未确认收帧", numeric: false)
+            inspectorReading("本地画面预览", status.isPreviewActive ? "开启" : "关闭", numeric: false, theme: theme)
+            inspectorReading("模型实际收看", status.isModelSeeingFrames ? "已收到画面" : "未发送画面", numeric: false, theme: theme)
         }
         if let state = store.visionState {
             let tier: String = switch state.effectiveTier {
-            case .audioOnly: "仅音频"
-            case .throttled: "降频"
-            case .full: "完整视觉"
+            case .audioOnly: "仅语音"
+            case .throttled: "省电降频"
+            case .full: "高清视觉"
             }
-            reading("生效档位", tier, numeric: false)
+            inspectorReading("当前视觉档位", tier, numeric: false, theme: theme)
         }
         if let slices = store.latestMetrics?.visionSlices {
-            reading("视觉切片", "\(slices) 块")
+            inspectorReading(store.showsTechInfo ? "视觉切片" : "图片分块", "\(slices) 块", theme: theme)
         }
         let pressure = store.visionState?.pressure ?? store.currentPressure
-        reading("压力等级", pressure.instrumentLabel, numeric: false)
+        inspectorReading("系统负载压力", pressure.instrumentLabel, numeric: false, theme: theme)
             .foregroundStyle(pressure.instrumentColor(theme))
     }
+}
 
-    @ViewBuilder
-    private var voice: some View {
-        reading("当前音色", store.voiceState?.displayName ?? "默认参考音色", numeric: false)
+private struct InspectorVoiceSection: View {
+    @Environment(\.minicpmTheme) private var theme
+    let store: DuplexSessionStore
+    let onChooseVoiceFile: (() -> Void)?
+    let onResetDefaultVoice: (() -> Void)?
+
+    var body: some View {
+        inspectorReading("当前音色", store.voiceState?.displayName ?? "默认音色", numeric: false, theme: theme)
         if let ms = store.voiceState?.lastTransitionMs {
-            reading("切换耗时", InstrumentText.ms(ms))
+            inspectorReading("切换耗时", InstrumentText.ms(ms), theme: theme)
         }
         if onChooseVoiceFile != nil || (store.voiceState != nil && onResetDefaultVoice != nil) {
             HStack(spacing: 8) {
                 if let onChooseVoiceFile {
-                    Button("切换参考音色…", action: onChooseVoiceFile)
+                    Button("更换音色…", action: onChooseVoiceFile)
                 }
                 if store.voiceState != nil, let onResetDefaultVoice {
                     Button("恢复默认", action: onResetDefaultVoice)
@@ -175,22 +224,17 @@ public struct DuplexInspectorView: View {
             }
             .controlSize(.small)
             .buttonStyle(.bordered)
-            .disabled(!canSwitchVoice)
+            .disabled(!store.canModifyLoadedModel)
         }
-        Text("免重载权重切换参考音色；实时会话期间不可切换")
+        Text("更换音色无需重新加载模型；实时通话期间不可更改")
             .font(.caption).foregroundStyle(theme.ink2)
     }
+}
 
-    private var canSwitchVoice: Bool {
-        guard case .loaded = store.bundleState else { return false }
-        return store.canReloadOrStartModel && !store.isGeneratingTurn
-    }
-
-    private func reading(_ label: String, _ value: String, numeric: Bool = true) -> some View {
-        LabeledContent {
-            Text(value).font(numeric ? .caption.monospaced() : .caption).monospacedDigit()
-        } label: {
-            Text(label).font(.caption).foregroundStyle(theme.ink2)
-        }
+private func inspectorReading(_ label: String, _ value: String, numeric: Bool = true, theme: MiniCPMThemePalette) -> some View {
+    LabeledContent {
+        Text(value).font(numeric ? .caption.monospaced() : .caption).monospacedDigit()
+    } label: {
+        Text(label).font(.caption).foregroundStyle(theme.ink2)
     }
 }

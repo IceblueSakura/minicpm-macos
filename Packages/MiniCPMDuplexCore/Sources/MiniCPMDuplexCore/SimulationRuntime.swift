@@ -5,7 +5,7 @@ import Foundation
 public final class SimulationRuntime: AssistantRuntime {
     public var selectedModel = ModelCatalog.omni45
     public var simulatedMemoryCapGiB: Int?
-    public var capabilities: Set<RuntimeCapability> { Set(ModelCatalog.all.flatMap(\.capabilities)) }
+    public var capabilities: Set<RuntimeCapability> { ModelCatalog.allCapabilities }
     public var onEvent: (@MainActor (RuntimeEvent) -> Void)?
     public init() {}
 

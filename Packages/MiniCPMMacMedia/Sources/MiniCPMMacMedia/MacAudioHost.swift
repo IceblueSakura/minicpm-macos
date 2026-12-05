@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import MiniCPMDuplexCore
+import OSLog
 
 /// Owns the capture graph, hardware route policy boundary, and ordinary-session recording.
 @MainActor
@@ -19,7 +20,9 @@ public final class MacAudioHost: MediaHost {
     private var captureGeneration: UInt64 = 0
     private var isMicMuted = false
     private var isTemporary = true
+    private var micAuthorized = false
     private var lastKnownRoute: AudioOutputRoute
+    private static let logger = Logger(subsystem: "com.openbmb.minicpm", category: "MacAudioHost")
     private lazy var routeObserver = CoreAudioRouteObserver { [weak self] snapshot in
         self?.applyRoute(snapshot.route)
     }
@@ -32,7 +35,7 @@ public final class MacAudioHost: MediaHost {
         routeObserver.startObserving()
     }
 
-    public func refreshRoute() { applyRoute(CoreAudioRouteInspector.currentDefaultOutput().route) }
+    private func refreshRoute() { applyRoute(CoreAudioRouteInspector.currentDefaultOutput().route) }
 
     private func applyRoute(_ next: AudioOutputRoute) {
         guard next != currentOutputRoute else { return }
@@ -49,12 +52,16 @@ public final class MacAudioHost: MediaHost {
         stopAudioCapture()
         let generation = captureGeneration
         let status = routeObserver.startObserving()
-        guard status == 0 else { throw CaptureError.routeObserver(status) }
+        guard status == 0 else {
+            Self.logger.error("CoreAudio route observer failed with OSStatus \(status, privacy: .public)")
+            throw CaptureError.routeObserver
+        }
         refreshRoute()
         // A private-to-public refresh can synchronously stop capture through the Core callback.
         guard captureGeneration == generation else { throw CaptureError.routeInterruptedCapture }
         let permission = AVCaptureDevice.authorizationStatus(for: .audio)
         guard permission != .denied, permission != .restricted else { throw CaptureError.microphonePermission }
+        micAuthorized = permission == .authorized
         let graph = try AudioEngineGraph.start(muted: isMicMuted, records: !isTemporary)
         do {
             if !isTemporary { try recorder.begin(isTemporary: false) }
@@ -77,6 +84,7 @@ public final class MacAudioHost: MediaHost {
         captureGeneration &+= 1
         meter?.cancel()
         meter = nil
+        micAuthorized = false
         if let graph {
             graph.stop()
             flushPlaybackImmediately()
@@ -120,7 +128,10 @@ public final class MacAudioHost: MediaHost {
     private var lastUserLevel = 0.0
 
     private func updateCaptureTruth() {
-        let micCapturing = graph?.isRunning == true && !isMicMuted && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        if !micAuthorized, graph?.isRunning == true {
+            micAuthorized = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        }
+        let micCapturing = graph?.isRunning == true && !isMicMuted && micAuthorized
         guard captureTruth.micCapturing != micCapturing else { return }
         captureTruth.micCapturing = micCapturing
         if !micCapturing { lastUserLevel = 0 }
@@ -152,11 +163,11 @@ public final class MacAudioHost: MediaHost {
     }
 
     private enum CaptureError: LocalizedError {
-        case routeObserver(Int32), routeInterruptedCapture, microphonePermission
+        case routeObserver, routeInterruptedCapture, microphonePermission
 
         var errorDescription: String? {
             switch self {
-            case .routeObserver(let status): "无法监听 macOS 音频输出切换（CoreAudio \(status)）。"
+            case .routeObserver: "无法监听音频输出设备切换，请重新启动应用。"
             case .routeInterruptedCapture: "音频输出已切换到扬声器，麦克风保持暂停。"
             case .microphonePermission: "无法访问麦克风，请在「系统设置 → 隐私与安全性 → 麦克风」中授权。"
             }

@@ -15,7 +15,7 @@ struct LiveConversationTimeline: View {
             if store.messages.isEmpty, store.transcript.isEmpty, !store.isLiveNonEnded { modelStatusHero }
             if store.pendingDeletionRecording != nil {
                 HStack {
-                    Text("已删除双轨通话记录").foregroundStyle(theme.ink2)
+                    Text("已删除通话录音").foregroundStyle(theme.ink2)
                     Spacer()
                     Button("撤销") { store.undoRecordingDeletion() }.buttonStyle(.link)
                 }
@@ -24,12 +24,7 @@ struct LiveConversationTimeline: View {
             if let recording = store.lastRecording, !store.isLiveNonEnded { replaySummaryCard(recording) }
             ForEach(store.messages) { message in messageRow(message) }
             ForEach(store.transcript) { entry in transcriptRow(entry) }
-            if store.showsTechInfo, store.isLiveNonEnded || store.latestMetrics != nil || store.lastSummary != nil {
-                let readout = liveReadout
-                if !readout.isEmpty {
-                    Text(readout).font(.caption.monospaced()).monospacedDigit().foregroundStyle(theme.ink2)
-                }
-            }
+            LiveReadoutBar(store: store)
         }
     }
 
@@ -40,25 +35,29 @@ struct LiveConversationTimeline: View {
             case .unloaded, .failed:
                 Text("载入本机模型").font(.title3.weight(.semibold))
                 if case .failed(let reason) = store.bundleState {
-                    Text(reason).font(.callout).foregroundStyle(theme.cinnabar)
+                    Text(RuntimeCopy.faultReason(reason, technical: store.showsTechInfo))
+                        .font(.callout).foregroundStyle(theme.cinnabar)
                 } else {
                     Text("模型就绪后即可开始。").font(.callout).foregroundStyle(theme.ink2)
                 }
                 modelLoadButton
             case .loading(let stage, let progress):
                 ProgressView(value: progress).frame(maxWidth: 260)
-                Text("正在载入本机模型（\(stage)）…").font(.callout).foregroundStyle(theme.ink2)
+                Text("\(RuntimeCopy.loadingStage(stage, technical: store.showsTechInfo))…")
+                    .font(.callout).foregroundStyle(theme.ink2)
             case .unloading:
                 ProgressView("正在释放模型内存…")
             case .quarantined(let reason, let waiting):
-                Text(waiting ? "本机推理进程正在回收（\(reason)）…" : "本机推理进程已退出，请重新载入模型。")
+                Text(waiting
+                     ? "后台推理服务正在重置（\(RuntimeCopy.faultReason(reason, technical: store.showsTechInfo))）…"
+                     : "后台推理服务已重置，请重新载入模型。")
                     .font(.callout).foregroundStyle(theme.cinnabar)
                 if !waiting { modelLoadButton }
             case .loaded:
-                Text(store.isTemporary ? "这段对话不会留下" : "想一起做点什么？").font(.title2.weight(.semibold))
-                Text("\(store.selectedModel.displayName) 已驻留").font(.footnote).foregroundStyle(theme.ink2)
+                Text(store.isTemporary ? "这段对话不会留下记录" : "想一起做点什么？").font(.title2.weight(.semibold))
+                Text("\(store.selectedModel.displayName) 已就绪").font(.footnote).foregroundStyle(theme.ink2)
                 if store.capabilities.allows(.liveVoice) {
-                    Button("弹出桌面伴侣", systemImage: "macwindow.on.rectangle", action: onToggleCompanionHUD)
+                    Button("打开桌面伴侣", systemImage: "macwindow.on.rectangle", action: onToggleCompanionHUD)
                         .buttonStyle(.bordered)
                 }
             }
@@ -69,7 +68,7 @@ struct LiveConversationTimeline: View {
     private var modelLoadButton: some View {
         let importsOmni = store.selectedModel.id == ModelCatalog.omni45.id &&
             store.capabilities.allows(.localDirectoryImport) && !(store.runtime is SimulationRuntime)
-        return Button(importsOmni ? "选择本地 Omni 模型目录…" : "选择模型…",
+        return Button(importsOmni ? "选择本地模型目录…" : "选择模型…",
                       action: importsOmni ? onChooseModelDirectory : onOpenModelSwitcher)
             .font(.callout.weight(.semibold)).minicpmProminentPill()
             .disabled(!store.canReloadOrStartModel || store.isGeneratingTurn)
@@ -77,7 +76,7 @@ struct LiveConversationTimeline: View {
 
     private func replaySummaryCard(_ ref: DualTrackRecordingRef) -> some View {
         HStack {
-            Label("双轨通话记录 · \(ref.durationSeconds) 秒", systemImage: "waveform")
+            Label("通话录音 · \(ref.durationSeconds) 秒", systemImage: "waveform")
                 .font(.subheadline.weight(.medium)).monospacedDigit().foregroundStyle(theme.ink)
             Spacer()
             Button("删除记录", action: deleteRecording).buttonStyle(.link)
@@ -166,13 +165,6 @@ struct LiveConversationTimeline: View {
         }
     }
 
-    private var liveReadout: String {
-        [store.lastSummary?.firstAudioMs.map { "首音 \(InstrumentText.ms($0))" },
-         store.latestMetrics?.rtf.map { "实时率 \(InstrumentText.rtf($0))" },
-         (store.isLiveNonEnded ? store.footprint.helperBytes : nil).map { "Helper \(InstrumentText.gib($0))" }]
-            .compactMap { $0 }.joined(separator: " · ")
-    }
-
     private func pauseLabel(_ reason: LivePauseReason) -> String {
         switch reason {
         case .headphoneUnplugged: "耳机已拔出"
@@ -182,6 +174,24 @@ struct LiveConversationTimeline: View {
         case .screenLocked: "屏幕已锁定"
         case .appInterrupted: "会话被中断"
         case .userPaused: "手动暂停"
+        }
+    }
+}
+
+private struct LiveReadoutBar: View {
+    @Environment(\.minicpmTheme) private var theme
+    let store: DuplexSessionStore
+
+    var body: some View {
+        if store.showsTechInfo, store.isLiveNonEnded || store.latestMetrics != nil || store.lastSummary != nil {
+            let readout = [
+                store.lastSummary?.firstAudioMs.map { "首音 \(InstrumentText.ms($0))" },
+                store.latestMetrics?.rtf.map { "实时率 \(InstrumentText.rtf($0))" },
+                (store.isLiveNonEnded ? store.footprint.helperBytes : nil).map { "Helper \(InstrumentText.gib($0))" }
+            ].compactMap { $0 }.joined(separator: " · ")
+            if !readout.isEmpty {
+                Text(readout).font(.caption.monospaced()).monospacedDigit().foregroundStyle(theme.ink2)
+            }
         }
     }
 }

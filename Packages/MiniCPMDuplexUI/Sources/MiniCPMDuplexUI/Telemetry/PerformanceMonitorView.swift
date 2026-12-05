@@ -4,12 +4,12 @@ import MiniCPMDesign
 import MiniCPMDuplexCore
 import SwiftUI
 
+private enum PerformanceTimelineMode { case pace, memory }
+
 /// Content for the app shell's on-demand performance window.
 public struct PerformanceMonitorView: View {
-    private enum TimelineMode { case pace, memory }
-
     @Environment(\.minicpmTheme) private var theme
-    @State private var timelineMode = TimelineMode.pace
+    @State private var timelineMode = PerformanceTimelineMode.pace
     @State private var isUnloading = false
     @State private var failure: String?
     private let store: DuplexSessionStore
@@ -20,9 +20,11 @@ public struct PerformanceMonitorView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 topStrip
-                InstrumentSection(title: "Apple Silicon 统一内存地图") { memoryMap }
-                InstrumentSection(title: "性能时序") { timeline }
-                InstrumentSection(title: "本机模型对照") { benchmarkTable }
+                InstrumentSection(title: "设备内存估算") { PerformanceMemoryMapSection(store: store) }
+                InstrumentSection(title: "运行速度与内存趋势") {
+                    PerformanceTimelineSection(store: store, timelineMode: $timelineMode)
+                }
+                InstrumentSection(title: "各模型实测对比") { PerformanceBenchmarkSection(store: store) }
             }
             .padding(20).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -36,7 +38,7 @@ public struct PerformanceMonitorView: View {
                 Text("性能监测").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
                 Spacer()
                 let pressure = store.currentPressure
-                Label("压力：\(pressure.instrumentLabel)", systemImage: "circle.fill")
+                Label("系统负载：\(pressure.instrumentLabel)", systemImage: "circle.fill")
                     .font(.caption.weight(.medium)).foregroundStyle(pressure.instrumentColor(theme))
                 Button(isUnloading ? "正在释放…" : "释放模型内存", action: unload)
                     .buttonStyle(.bordered).disabled(!canUnload)
@@ -47,15 +49,14 @@ public struct PerformanceMonitorView: View {
                 SimulationMemoryPicker(store: store, actualLabel: "本机实际").frame(maxWidth: 200, alignment: .leading)
             }
             if store.runtime is SimulationRuntime {
-                Text("模拟运行 · 推理样本和模型对照非硬件实测").font(.caption).foregroundStyle(theme.ink2)
+                Text("模拟运行 · 样本与数值非真实硬件测量").font(.caption).foregroundStyle(theme.ink2)
             }
             if let failure { Text(failure).font(.callout).foregroundStyle(theme.ink2) }
         }
     }
 
     private var canUnload: Bool {
-        guard case .loaded = store.bundleState else { return false }
-        return !isUnloading && store.canReloadOrStartModel && !store.isGeneratingTurn
+        !isUnloading && store.canModifyLoadedModel
     }
 
     private func unload() {
@@ -63,20 +64,28 @@ public struct PerformanceMonitorView: View {
         failure = nil
         Task {
             defer { isUnloading = false }
-            do { try await store.unloadModel() } catch { failure = storeActionMessage(error) }
+            do { try await store.unloadModel() } catch { failure = error.localizedDescription }
         }
     }
+}
 
-    private var memoryMap: some View {
-        let memory = store.memoryBreakdown
+private struct PerformanceMemoryMapSection: View {
+    @Environment(\.minicpmTheme) private var theme
+    let store: DuplexSessionStore
+
+    var body: some View {
         let fit = store.memoryFit(for: store.selectedModel)
-        let segments = [segment("模型权重", memory.weightsBytes, theme.jade),
-                        segment("KV Cache", memory.kvCacheBytes, theme.chartBlue),
-                        memory.multimodalEncodersBytes == 0 ? nil : segment("多模态编码器", memory.multimodalEncodersBytes, theme.chartViolet),
-                        segment("App 外壳", memory.appShellBytes, theme.chartSage),
-                        segment("安全余量", memory.freeHeadroomBytes, theme.sunken),
-                        segment("系统预留", memory.systemOtherBytes, theme.chartSlate)].compactMap { $0 }
-        return VStack(alignment: .leading, spacing: 9) {
+        let memory = fit.breakdown
+        let tech = store.showsTechInfo
+        let segments = [
+            segment("模型体积", memory.weightsBytes, theme.jade),
+            segment(tech ? "KV Cache" : "对话记忆", memory.kvCacheBytes, theme.chartBlue),
+            memory.multimodalEncodersBytes == 0 ? nil : segment(tech ? "多模态编码器" : "视觉/语音组件", memory.multimodalEncodersBytes, theme.chartViolet),
+            segment(tech ? "App 外壳" : "应用界面", memory.appShellBytes, theme.chartSage),
+            segment("安全余量", memory.freeHeadroomBytes, theme.sunken),
+            segment("系统保留", memory.systemOtherBytes, theme.chartSlate)
+        ].compactMap { $0 }
+        VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
                 Text(store.selectedModel.displayName).font(.callout.weight(.medium))
                 MemoryFitBadge(fit: fit)
@@ -84,12 +93,12 @@ public struct PerformanceMonitorView: View {
                 Text(memory.isSimulatedCap ? "模拟上限 \(InstrumentText.gib(memory.totalBytes))" : "物理内存 \(InstrumentText.gib(memory.totalBytes))")
                     .font(.caption.monospaced()).monospacedDigit()
             }
-            InstrumentStackChart(title: "估算的统一内存分配", unit: "GiB", segments: segments,
+            InstrumentStackChart(title: "内存估算分配", unit: "GiB", segments: segments,
                                  safeBudget: InstrumentText.inGiB(memory.safeBudgetBytes))
-            Text("虚线 = 安全预算 \(InstrumentText.gib(memory.safeBudgetBytes)) · 规划估算，非实时占用")
+            Text("虚线 = 安全上限 \(InstrumentText.gib(memory.safeBudgetBytes)) · 此处为估算占用")
                 .font(.caption).monospacedDigit().foregroundStyle(theme.ink2)
             if fit.estimatedTotalBytes > memory.safeBudgetBytes {
-                Text("估算工作集越过安全预算线。\(fit.summaryText)").font(.caption).foregroundStyle(theme.cinnabar)
+                Text("预计所需内存已超出安全上限。\(fit.summaryText)").font(.caption).foregroundStyle(theme.cinnabar)
             }
         }
     }
@@ -97,20 +106,27 @@ public struct PerformanceMonitorView: View {
     private func segment(_ label: String, _ bytes: UInt64, _ color: Color) -> InstrumentSegment? {
         InstrumentSegment(label, InstrumentText.inGiB(bytes), color)
     }
+}
 
-    private var timeline: some View {
+private struct PerformanceTimelineSection: View {
+    @Environment(\.minicpmTheme) private var theme
+    let store: DuplexSessionStore
+    @Binding var timelineMode: PerformanceTimelineMode
+
+    var body: some View {
+        let tech = store.showsTechInfo
         VStack(alignment: .leading, spacing: 12) {
             Picker("时序指标", selection: $timelineMode) {
-                Text("生成速率 / RTF").tag(TimelineMode.pace)
-                Text("内存足迹").tag(TimelineMode.memory)
+                Text(tech ? "生成速率 / RTF" : "响应速度").tag(PerformanceTimelineMode.pace)
+                Text("内存占用").tag(PerformanceTimelineMode.memory)
             }
             .labelsHidden().pickerStyle(.segmented).frame(maxWidth: 280, alignment: .leading)
             switch timelineMode {
             case .pace:
-                TelemetryTimelineChart(history: store.telemetryHistory, metric: .throughput, showsPressure: true)
-                TelemetryTimelineChart(history: store.telemetryHistory, metric: .rtf, showsPressure: true)
+                TelemetryTimelineChart(history: store.telemetryHistory, metric: .throughput, showsTechInfo: tech, showsPressure: true)
+                TelemetryTimelineChart(history: store.telemetryHistory, metric: .rtf, showsTechInfo: tech, showsPressure: true)
             case .memory:
-                TelemetryTimelineChart(history: store.telemetryHistory, metric: .memory, showsPressure: true, height: 145)
+                TelemetryTimelineChart(history: store.telemetryHistory, metric: .memory, showsTechInfo: tech, showsPressure: true, height: 145)
             }
             if store.telemetryHistory.contains(where: { $0.pressure != .nominal }) {
                 HStack(spacing: 14) {
@@ -125,17 +141,22 @@ public struct PerformanceMonitorView: View {
             }
         }
     }
+}
 
-    @ViewBuilder
-    private var benchmarkTable: some View {
+private struct PerformanceBenchmarkSection: View {
+    @Environment(\.minicpmTheme) private var theme
+    let store: DuplexSessionStore
+
+    var body: some View {
         let records = benchmarkRecords
         if records.isEmpty {
-            Text("完成对话回合或实时会话后显示已有样本。")
+            Text("完成文字对话或实时通话后显示对比数据。")
                 .font(.caption).foregroundStyle(theme.ink2)
         } else {
+            let tech = store.showsTechInfo
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 7) {
                 GridRow {
-                    Text("模型"); Text("角色"); Text("首字 · 首音"); Text("速度 · RTF"); Text("峰值内存")
+                    Text("模型"); Text("用途"); Text("首字 · 首音"); Text(tech ? "速度 · RTF" : "速度 · 实时倍数"); Text("峰值内存")
                 }
                 .fontWeight(.medium).foregroundStyle(theme.ink2).accessibilityAddTraits(.isHeader)
                 ForEach(records) { record in
@@ -144,7 +165,8 @@ public struct PerformanceMonitorView: View {
                         Text(record.modelName).fontWeight(.medium)
                         Text(record.family.roleTitle).foregroundStyle(theme.ink2)
                         pair(record.ttftMs.map(InstrumentText.ms), record.firstAudioMs.map(InstrumentText.ms))
-                        pair(record.tokensPerSec.map(InstrumentText.rate), record.rtf.map(InstrumentText.rtf))
+                        pair(record.tokensPerSec.map { tech ? InstrumentText.rate($0) : "\(InstrumentText.number($0, digits: 1)) 字/秒" },
+                             record.rtf.map(InstrumentText.rtf))
                         Text(record.peakMemoryBytes.map(InstrumentText.gib) ?? "—").monospaced().monospacedDigit()
                     }
                     .accessibilityElement(children: .combine)

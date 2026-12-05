@@ -17,10 +17,10 @@ public final class OmniDuplexAdapter: AssistantRuntime {
 
         public var errorDescription: String? {
             switch self {
-            case .missingHelperExecutable: "应用尚未包含本机推理组件（omni-duplex-helper），请使用签名打包脚本构建。"
-            case .missingReferenceAudio: "应用缺少默认参考音色文件（default_ref_audio.wav）。"
-            case .invalidTuning: "模型或会话参数超出推理组件支持的整数范围，请恢复默认参数。"
-            case .invalidModelDirectory(let reason): "无法导入 MiniCPM-o 4.5：\(reason)"
+            case .missingHelperExecutable: "应用缺少本机推理组件，请重新安装完整应用。"
+            case .missingReferenceAudio: "应用缺少默认参考音色文件，请重新安装完整应用。"
+            case .invalidTuning: "模型或会话参数超出支持范围，请恢复默认参数。"
+            case .invalidModelDirectory(let reason): "无法导入模型目录：\(reason)"
             case .voiceSwitchFailed(let reason): "无法切换参考音色：\(reason)"
             }
         }
@@ -31,15 +31,20 @@ public final class OmniDuplexAdapter: AssistantRuntime {
     public var onEvent: (@MainActor (RuntimeEvent) -> Void)?
     public var onSystemPressureChanged: (@MainActor (PressureLevel) -> Void)? {
         didSet {
-            if let level = PressureLevel(rawValue: pressureMonitor.currentLevel.rawValue) { onSystemPressureChanged?(level) }
+            if pressureMonitor.currentLevel != .nominal {
+                onSystemPressureChanged?(Self.mapPressure(pressureMonitor.currentLevel))
+            }
         }
     }
 
     private lazy var host = ResidentHelperHost { [weak self] event in self?.handleHostEvent(event) }
     private lazy var pressureMonitor = SystemPressureMonitor { [weak self] level in
         guard let self else { return }
-        self.forwardPressure(level)
-        if let level = PressureLevel(rawValue: level.rawValue) { self.onSystemPressureChanged?(level) }
+        if let onSystemPressureChanged {
+            onSystemPressureChanged(Self.mapPressure(level))
+        } else {
+            forwardPressure(level)
+        }
     }
     private let log = Logger(subsystem: "MiniCPM", category: "OmniDuplexAdapter")
     private var acceptsSessionControls = false
@@ -145,15 +150,14 @@ public final class OmniDuplexAdapter: AssistantRuntime {
         else { try host.setVision(enabled: enabled) }
     }
     public func setVisionTier(_ tier: VisionTier, stride: Int?) async throws {
-        guard let value = ResidentHelperHost.VisionTier(rawValue: tier.rawValue) else { throw ResidentHelperHost.Failure.invalidState }
-        try host.setVisionTier(value, stride: stride)
+        try host.setVisionTier(Self.mapHostVisionTier(tier), stride: stride)
     }
     public func setVisionPolicy(_ p: VisionPolicyConfig) async throws {
         try host.setVisionPolicy(.init(autoThrottleWhileSpeaking: p.autoThrottleWhileSpeaking, throttledStride: p.throttledStride, idleUnloadUnits: p.idleUnloadUnits))
     }
     public func setPressure(_ level: PressureLevel) async throws {
-        guard let value = ResidentHelperHost.PressureLevel(rawValue: level.rawValue) else { throw ResidentHelperHost.Failure.invalidState }
-        try host.setPressure(value)
+        guard acceptsSessionControls else { return }
+        try host.setPressure(Self.mapHostPressure(level))
     }
     private func forwardPressure(_ level: ResidentHelperHost.PressureLevel) {
         guard acceptsSessionControls else { return }
@@ -186,7 +190,7 @@ public final class OmniDuplexAdapter: AssistantRuntime {
                 return
             }
             guard let control = event.decodedControl else { return }
-            handleControl(control, vision: event.visionDetail)
+            handleControl(control, event: event)
         }
     }
 
@@ -196,7 +200,7 @@ public final class OmniDuplexAdapter: AssistantRuntime {
         request?.completion.resume(throwing: AdapterError.voiceSwitchFailed(reason))
     }
 
-    private func handleControl(_ control: ResidentHelperHost.ControlEvent, vision: ResidentHelperHost.VisionDetail?) {
+    private func handleControl(_ control: ResidentHelperHost.ControlEvent, event: ResidentHelperHost.Event) {
         switch control {
         case .hello:
             guard let (bookmark, filename, voice, options) = pendingLoad else { return }
@@ -236,16 +240,77 @@ public final class OmniDuplexAdapter: AssistantRuntime {
             acceptsSessionControls = false
             failPendingVoice(reason)
             onEvent?(.faulted(quarantined: life == "quarantined", reason: reason))
-            if life == "quarantined" { host.terminate() }
         case .rejected(_, "set_voice", let reason): failPendingVoice(reason)
         case .rejected(_, _, let reason): onEvent?(.faulted(quarantined: false, reason: reason))
         case .status(_, _, _, let bytes, _, _, _), .visionState(_, _, _, _, _, _, let bytes, _):
-            guard let v = vision, let tier = VisionTier(rawValue: v.effectiveTier.rawValue) else { return }
-            onEvent?(.visionState(.init(visionLoaded: v.visionLoaded, effectiveTier: tier, effectiveStride: v.effectiveStride,
-                requestedTier: v.requestedTier.flatMap { VisionTier(rawValue: $0.rawValue) }, requestedStride: v.requestedStride,
-                pressure: v.pressure.flatMap { PressureLevel(rawValue: $0.rawValue) },
-                reason: v.reason.flatMap { VisionTransitionReason(rawValue: $0.rawValue) }, pending: v.pending), footprintBytes: bytes))
+            guard let v = event.visionDetail else { return }
+            onEvent?(.visionState(.init(
+                visionLoaded: v.visionLoaded,
+                effectiveTier: Self.mapVisionTier(v.effectiveTier),
+                effectiveStride: v.effectiveStride,
+                requestedTier: v.requestedTier.map(Self.mapVisionTier),
+                requestedStride: v.requestedStride,
+                pressure: v.pressure.map(Self.mapPressure),
+                reason: v.reason.map(Self.mapVisionReason),
+                pending: v.pending
+            ), footprintBytes: bytes))
         case .inputIdle, .stage, .forceListenChanged, .runtimeParamsUpdated, .bye: break
+        }
+    }
+
+    private static func mapPressure(_ level: ResidentHelperHost.PressureLevel) -> PressureLevel {
+        switch level {
+        case .nominal: .nominal
+        case .fair: .fair
+        case .serious: .serious
+        case .critical: .critical
+        }
+    }
+
+    private static func mapHostPressure(_ level: PressureLevel) -> ResidentHelperHost.PressureLevel {
+        switch level {
+        case .nominal: .nominal
+        case .fair: .fair
+        case .serious: .serious
+        case .critical: .critical
+        }
+    }
+
+    private static func mapVisionTier(_ tier: ResidentHelperHost.VisionTier) -> VisionTier {
+        switch tier {
+        case .audioOnly: .audioOnly
+        case .throttled: .throttled
+        case .full: .full
+        }
+    }
+
+    private static func mapHostVisionTier(_ tier: VisionTier) -> ResidentHelperHost.VisionTier {
+        switch tier {
+        case .audioOnly: .audioOnly
+        case .throttled: .throttled
+        case .full: .full
+        }
+    }
+
+    private static func mapVisionFrame(_ frame: ResidentHelperHost.VisionFrameStatus) -> VisionFrameStatus {
+        switch frame {
+        case .encoded: .encoded
+        case .skippedThrottled: .skippedThrottled
+        case .skippedAudioOnly: .skippedAudioOnly
+        }
+    }
+
+    private static func mapVisionReason(_ reason: ResidentHelperHost.VisionReason) -> VisionTransitionReason {
+        switch reason {
+        case .user: .user
+        case .speakThrottle: .speakThrottle
+        case .speakRestore: .speakRestore
+        case .idleUnload: .idleUnload
+        case .idleReload: .idleReload
+        case .pressureFair: .pressureFair
+        case .pressureSerious: .pressureSerious
+        case .pressureCritical: .pressureCritical
+        case .pressureRecover: .pressureRecover
         }
     }
 
@@ -256,6 +321,6 @@ public final class OmniDuplexAdapter: AssistantRuntime {
     private static func mapMetrics(_ m: ResidentHelperHost.UnitMetrics) -> LiveUnitMetrics {
         .init(msApm: m.msApm, msVpm: m.msVpm, msLlmPrefill: m.msLlmPrefill, msLlmDecode: m.msLlmDecode, msTts: m.msTts,
               msT2wMel: m.msT2wMel, msT2wVocoder: m.msT2wVocoder, msUnitWall: m.msUnitWall, pendingUnits: m.pendingUnits, rtf: m.rtf,
-              visionFrame: m.visionFrame.flatMap { VisionFrameStatus(rawValue: $0.rawValue) }, visionSlices: m.visionSlices)
+              visionFrame: m.visionFrame.map(mapVisionFrame), visionSlices: m.visionSlices)
     }
 }

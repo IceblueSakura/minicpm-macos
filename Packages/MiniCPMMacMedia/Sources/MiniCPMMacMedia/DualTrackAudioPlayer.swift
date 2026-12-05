@@ -40,10 +40,7 @@ public final class DualTrackAudioPlayer {
                   let samples = buffer.floatChannelData?[0] else { throw PlaybackError.invalidPCM }
             buffer.frameLength = buffer.frameCapacity
             bytes.withUnsafeBytes { (pcm: UnsafeRawBufferPointer) in
-                for i in 0..<(count / 2) {
-                    let value = pcm.loadUnaligned(fromByteOffset: i * 2, as: Int16.self)
-                    samples[i] = Float(Int16(littleEndian: value)) / 32_768
-                }
+                _ = PCM16Codec.decodeLE(pcm, byteOffset: 0, into: samples, frameCount: count / 2)
             }
             remaining -= count
             return buffer
@@ -52,7 +49,7 @@ public final class DualTrackAudioPlayer {
 
     private enum PlaybackError: LocalizedError {
         case invalidPCM
-        var errorDescription: String? { "双轨录音不是有效的单声道 PCM16 文件，或播放期间文件已损坏。" }
+        var errorDescription: String? { "无法播放这段通话录音，录音文件可能已损坏。" }
     }
 
     public private(set) var isPlaying = false
