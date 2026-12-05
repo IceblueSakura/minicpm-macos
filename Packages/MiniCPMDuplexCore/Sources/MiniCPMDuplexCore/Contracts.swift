@@ -43,14 +43,19 @@ public enum RuntimeEvent: Sendable, Equatable {
     case bundleLoading(stage: String, progress: Double?)
     case bundleReady(modelName: String, helperFootprintBytes: UInt64?)
     case bundleUnloaded(helperFootprintBytes: UInt64?)
-    case sessionReady(sessionID: String, kv: LiveKvTelemetry?, helperFootprintBytes: UInt64?)
-    case inputCredit(nextUnitSeq: UInt64, prefetch: Bool)
-    case decision(kind: DecisionOutcome, text: String, kv: LiveKvTelemetry?, metrics: LiveUnitMetrics?)
-    case unitMetrics(LiveUnitMetrics, helperFootprintBytes: UInt64?)
-    case audioPCM24k(Data, final: Bool)
+    case sessionReady(sessionID: String, kv: LiveKvTelemetry?, helperFootprintBytes: UInt64?, epoch: UInt64 = 0)
+    /// One admission, including when offered as prefetch. Nil epoch is for unsequenced runtimes only.
+    case inputCredit(nextUnitSeq: UInt64, prefetch: Bool, epoch: UInt64? = nil)
+    case decision(kind: DecisionOutcome, text: String, kv: LiveKvTelemetry?, metrics: LiveUnitMetrics?, unitSeq: UInt64? = nil, epoch: UInt64? = nil)
+    case unitMetrics(LiveUnitMetrics, helperFootprintBytes: UInt64?, unitSeq: UInt64? = nil, epoch: UInt64? = nil)
+    case audioPCM24k(unitSeq: UInt64, epoch: UInt64, data: Data, final: Bool)
+    case visionState(VisionRuntimeState, footprintBytes: UInt64?)
+    case playbackAcked(unitSeq: UInt64, epoch: UInt64, playedFrames: UInt64)
+    case turnTextDelta(messageID: UUID, delta: String, isThinking: Bool)
+    case turnCompleted(messageID: UUID, metrics: TurnMetrics, footprintBytes: UInt64?)
     case interrupted(newEpoch: UInt64)
-    case suspended(kv: LiveKvTelemetry?)
-    case resumed(kv: LiveKvTelemetry?, helperFootprintBytes: UInt64?)
+    case suspended(kv: LiveKvTelemetry?, epoch: UInt64? = nil)
+    case resumed(kv: LiveKvTelemetry?, helperFootprintBytes: UInt64?, epoch: UInt64? = nil)
     case closed(summary: LiveSessionSummary?, helperFootprintBytes: UInt64?)
     case faulted(quarantined: Bool, reason: String)
     case processReaped
@@ -80,6 +85,34 @@ public protocol AssistantRuntime: AnyObject {
     func resume() async throws
     func finish() async throws
     func abortAndTerminate() async
+    /// Reports cumulative frames actually rendered for this unit, not enqueued frames.
+    func ackPlayback(unitSeq: UInt64, epoch: UInt64, playedFrames: UInt64) async throws
+    func setVisionEnabled(_ enabled: Bool) async throws
+    func setVisionTier(_ tier: VisionTier, stride: Int?) async throws
+    func setVisionPolicy(_ policy: VisionPolicyConfig) async throws
+    func setPressure(_ level: PressureLevel) async throws
+    /// Accepts a request; deltas and completion may arrive before or after this method returns.
+    func sendTurnMessage(_ request: TurnMessageRequest) async throws
+    /// Returns after the compute slot is drained, so a new turn or profile can safely use it (I4).
+    func cancelTurnGeneration() async
+    /// Profile-aware runtimes must release incompatible resident weights before loading the new profile.
+    /// Emit `bundleReady` only when the new profile is usable for live inference.
+    func selectModelProfile(_ profile: ModelProfile) async throws
+}
+
+public extension AssistantRuntime {
+    func ackPlayback(unitSeq: UInt64, epoch: UInt64, playedFrames: UInt64) async throws {}
+    func setVisionEnabled(_ enabled: Bool) async throws {
+        try await setVisionTier(enabled ? .full : .audioOnly, stride: nil)
+    }
+    func setVisionTier(_ tier: VisionTier, stride: Int?) async throws {}
+    func setVisionPolicy(_ policy: VisionPolicyConfig) async throws {}
+    func setPressure(_ level: PressureLevel) async throws {}
+    func sendTurnMessage(_ request: TurnMessageRequest) async throws {
+        throw StoreActionRejection.capabilityUnavailable(.turnBasedText)
+    }
+    func cancelTurnGeneration() async {}
+    func selectModelProfile(_ profile: ModelProfile) async throws {}
 }
 
 // MARK: - Authoritative Hardware MediaHost Contract (L1 / L3 / I5 / I9)
@@ -131,12 +164,22 @@ public protocol MediaHost: AnyObject {
     var onCaptureTruthChanged: (@MainActor (HardwareCaptureTruth) -> Void)? { get set }
     var onRouteTransition: (@MainActor (AudioRouteTransition) -> Void)? { get set }
     var onWaveSample: (@MainActor (WaveLevelSample) -> Void)? { get set }
+    /// One second of mono PCM16LE at 16 kHz, from the authoritative capture path.
+    var onCapturedAudioUnit: (@MainActor (Data) -> Void)? { get set }
+    var onPlayedFramesAdvanced: (@MainActor (_ unitSeq: UInt64, _ epoch: UInt64, _ playedFrames: UInt64) -> Void)? { get set }
 
     func startAudioCapture(isTemporary: Bool) throws
     func stopAudioCapture()
     func setMicMuted(_ muted: Bool)
-    func enqueueModelPlayback(_ pcm24k: Data)
+    func enqueueModelPlayback(_ pcm24k: Data, unitSeq: UInt64, epoch: UInt64)
+    /// Stops playback synchronously. Any final observed advance must be delivered before returning.
     func flushPlaybackImmediately()
     func finalizeRecording() -> DualTrackRecordingRef?
     func reclaimRecording(_ ref: DualTrackRecordingRef)
+}
+
+public extension MediaHost {
+    func enqueueModelPlayback(_ pcm24k: Data) {
+        enqueueModelPlayback(pcm24k, unitSeq: 0, epoch: 0)
+    }
 }

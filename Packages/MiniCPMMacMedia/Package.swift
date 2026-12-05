@@ -21,9 +21,10 @@ let package = Package(
         .package(path: "../MiniCPMDuplexCore"),
     ],
     targets: [
+        .target(name: "DefaultOutputListener", linkerSettings: [.linkedFramework("CoreAudio")]),
         .target(
             name: "MiniCPMMacMedia",
-            dependencies: [.product(name: "MiniCPMDuplexCore", package: "MiniCPMDuplexCore")],
+            dependencies: ["DefaultOutputListener", .product(name: "MiniCPMDuplexCore", package: "MiniCPMDuplexCore")],
             swiftSettings: swiftSettings
         ),
         .executableTarget(

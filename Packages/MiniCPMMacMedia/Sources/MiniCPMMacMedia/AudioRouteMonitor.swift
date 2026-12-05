@@ -1,5 +1,6 @@
 import CoreAudio
 import CoreFoundation
+import DefaultOutputListener
 import Foundation
 import MiniCPMDuplexCore
 
@@ -79,4 +80,38 @@ public enum CoreAudioRouteInspector {
         let status = AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value)
         return status == noErr ? value : 0
     }
+}
+
+/// Owns the HAL registration and delivers route snapshots on the main actor.
+@MainActor
+public final class CoreAudioRouteObserver {
+    private let onChange: @MainActor (AudioOutputDeviceSnapshot) -> Void
+    private var listener: OpaquePointer?
+    private var registration: UInt64 = 0
+
+    public init(onChange: @escaping @MainActor (AudioOutputDeviceSnapshot) -> Void) {
+        self.onChange = onChange
+    }
+
+    @discardableResult
+    public func startObserving() -> OSStatus {
+        guard listener == nil else { return noErr }
+        registration &+= 1
+        let token = registration
+        // The C registration preserves the HAL block's identity across add/remove.
+        return MiniCPMAddDefaultOutputListener({ [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.registration == token, self.listener != nil else { return }
+                self.onChange(CoreAudioRouteInspector.currentDefaultOutput())
+            }
+        }, &listener)
+    }
+
+    public func stop() {
+        guard let listener else { return }
+        self.listener = nil
+        MiniCPMRemoveDefaultOutputListener(listener)
+    }
+
+    isolated deinit { stop() }
 }

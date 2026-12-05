@@ -43,25 +43,46 @@ struct MiniCPMApp: App {
 
     init() {
         let args = ProcessInfo.processInfo.arguments
-        let useFake = args.contains("-fake")
-        let runtime: any AssistantRuntime = useFake ? FakeAssistantRuntime() : OmniDuplexAdapter()
+        if args.contains("-sim") || args.contains("-fake") {
+            let sim = SimulationRuntime()
+            if let index = args.firstIndex(of: "-model"), args.indices.contains(index + 1) {
+                let name = args[index + 1]
+                sim.selectedModel = ModelCatalog.all.first { $0.id == name } ?? Self.simulationModelAlias(name)
+            }
+            let createdStore = DuplexSessionStore(
+                runtime: sim,
+                mediaHost: FakeMediaHost(),
+                simulatedMemoryCapGiB: args.contains("-cap16") ? 16 : nil
+            )
+            sim.seedShowcaseHistory(into: createdStore)
+            _store = State(initialValue: createdStore)
+            return
+        }
+
+        let adapter = OmniDuplexAdapter()
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         let recordingsDir = appSupport.appendingPathComponent("MiniCPM/Recordings", isDirectory: true)
-        let mediaHost: any MediaHost = useFake ? FakeMediaHost() : MacAudioHost(recordingsDirectory: recordingsDir)
-
-        _store = State(
-            initialValue: DuplexSessionStore(
-                runtime: runtime,
-                mediaHost: mediaHost,
-                modelCapabilities: useFake
-                    ? [.liveVoice, .visionStillFrame, .screenSharing, .duplexTextInject, .localDirectoryImport]
-                    : [.liveVoice, .localDirectoryImport],
-                platformVerified: useFake
-                    ? [.liveVoice, .visionStillFrame, .screenSharing, .duplexTextInject, .localDirectoryImport]
-                    : [.liveVoice, .localDirectoryImport]
-            )
+        let mediaHost = MacAudioHost(recordingsDirectory: recordingsDir)
+        let createdStore = DuplexSessionStore(
+            runtime: adapter,
+            mediaHost: mediaHost,
+            platformVerified: [.liveVoice, .visionStillFrame, .localDirectoryImport]
         )
+        adapter.onSystemPressureChanged = { [weak createdStore] level in
+            Task { await createdStore?.applySystemPressure(level) }
+        }
+        _store = State(initialValue: createdStore)
+    }
+
+    private static func simulationModelAlias(_ name: String) -> ModelProfile {
+        switch name.lowercased() {
+        case "omni": ModelCatalog.omni45
+        case "text", "15b": ModelCatalog.text15B
+        case "vision1b", "1b": ModelCatalog.vision1B
+        case "vision35b", "35b": ModelCatalog.vision35B
+        default: ModelCatalog.omni45
+        }
     }
 
     var body: some Scene {
@@ -77,7 +98,15 @@ struct MiniCPMApp: App {
                 .onChange(of: prefs.accentPreference, initial: true) { _, _ in syncCompanionTheme() }
         }
         .defaultSize(width: 1200, height: 780)
+        .defaultLaunchBehavior(.presented)
         .commands { MiniCPMCommands(companion: companion, store: store, prefs: prefs) }
+
+        Window("性能监测", id: "performance-monitor") {
+            PerformanceMonitorView(store: store)
+                .minicpmTheme(themeID: prefs.themeID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
+        }
+        .defaultSize(width: 780, height: 760)
+        .defaultLaunchBehavior(.suppressed)
 
         Settings {
             MacSettingsView(prefs: prefs, store: store)
@@ -117,13 +146,20 @@ private struct MiniCPMCommands: Commands {
                 companion.toggle()
             }
             .keyboardShortcut("l", modifiers: [.command, .shift])
+
+            Button("性能监测") {
+                openWindow(id: "performance-monitor")
+                NSApp.activate()
+            }
+            .keyboardShortcut("p", modifiers: [.command, .option])
         }
     }
 }
 
 private struct MacMainWindowView: View {
     @Environment(\.openWindow) private var openWindow
-    @SceneStorage("mac.showsInspector") private var showsInspector = true
+    @SceneStorage("mac.showsInspector") private var showsInspector = false
+    @State private var importErrorMessage: String?
     @Bindable var prefs: AppPreferences
     @Bindable var store: DuplexSessionStore
     let companion: MacCompanionPanelController
@@ -132,11 +168,12 @@ private struct MacMainWindowView: View {
         LiveWorkspaceView(
             store: store,
             onChooseModelDirectory: { Task { await pickModelDirectory() } },
-            onToggleCompanionHUD: toggleCompanion
+            onToggleCompanionHUD: toggleCompanion,
+            onOpenPerformanceMonitor: openPerformanceMonitor
         )
         .frame(minWidth: 680, minHeight: 520)
         .inspector(isPresented: $showsInspector) {
-            DuplexInspectorView(store: store)
+            DuplexInspectorView(store: store, onOpenPerformanceMonitor: openPerformanceMonitor)
                 .inspectorColumnWidth(min: 260, ideal: 296, max: 360)
         }
         .toolbar {
@@ -154,6 +191,14 @@ private struct MacMainWindowView: View {
                     .keyboardShortcut("i")
             }
         }
+        .alert("无法导入本地模型", isPresented: Binding(
+            get: { importErrorMessage != nil },
+            set: { if !$0 { importErrorMessage = nil } }
+        ), presenting: importErrorMessage) { _ in
+            Button("好", role: .cancel) {}
+        } message: { message in
+            Text(message)
+        }
         .task {
             companion.configure(
                 store: store,
@@ -165,11 +210,21 @@ private struct MacMainWindowView: View {
                 NSApp.activate()
             }
             let args = ProcessInfo.processInfo.arguments
+            if args.contains("-inspector") { showsInspector = true }
+            if args.contains("-perf") { openPerformanceMonitor() }
             if let idx = args.firstIndex(of: "-companion"), args.indices.contains(idx + 1) {
                 if args[idx + 1] == "collapsed" { companion.show(expanded: false, summonedByUser: true) }
                 if args[idx + 1] == "expanded" { companion.show(expanded: true, summonedByUser: true) }
             }
+            if store.runtime is SimulationRuntime, store.bundleState == .unloaded {
+                try? await store.loadModel(simulationLoadRequest(directory: URL(fileURLWithPath: "/tmp/minicpm-sim")))
+            }
         }
+    }
+
+    private func openPerformanceMonitor() {
+        openWindow(id: "performance-monitor")
+        NSApp.activate()
     }
 
     private func toggleCompanion() {
@@ -195,18 +250,63 @@ private struct MacMainWindowView: View {
             panel.begin { continuation.resume(returning: $0) }
         }
         guard response == .OK, let directory = panel.url else { return }
-        guard let files = try? FileManager.default.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) else { return }
-        let ggufs = files.filter { $0.pathExtension == "gguf" && $0.lastPathComponent.hasPrefix("MiniCPM-o-4_5-") }
-        guard ggufs.count == 1, let mainModel = ggufs.first else {
+        if store.runtime is OmniDuplexAdapter {
+            let validation: OmniModelDirectoryValidation
+            do {
+                validation = try OmniDuplexAdapter.validateOmniDirectory(directory)
+            } catch {
+                directory.stopAccessingSecurityScopedResource()
+                importErrorMessage = error.localizedDescription
+                return
+            }
+            do {
+                try await store.loadModel(BundleLoadRequest(
+                    directoryURL: directory,
+                    modelFilename: validation.modelFilename,
+                    params: store.params,
+                    enableVision: false
+                ))
+            } catch let rejection as StoreActionRejection {
+                // The store rejected before calling the adapter, so it did not consume the grant.
+                directory.stopAccessingSecurityScopedResource()
+                importErrorMessage = Self.modelImportMessage(rejection)
+            } catch {
+                importErrorMessage = error.localizedDescription
+            }
+        } else if store.runtime is SimulationRuntime {
+            defer { directory.stopAccessingSecurityScopedResource() }
+            do {
+                try await store.loadModel(simulationLoadRequest(directory: directory))
+            } catch let rejection as StoreActionRejection {
+                importErrorMessage = Self.modelImportMessage(rejection)
+            } catch {
+                importErrorMessage = error.localizedDescription
+            }
+        } else {
             directory.stopAccessingSecurityScopedResource()
-            return
+            importErrorMessage = "当前推理引擎不支持导入本地模型。"
         }
-        let req = BundleLoadRequest(directoryURL: directory, modelFilename: mainModel.lastPathComponent, params: store.params)
-        try? await store.loadModel(req)
+    }
+
+    private func simulationLoadRequest(directory: URL) -> BundleLoadRequest {
+        BundleLoadRequest(
+            directoryURL: directory,
+            modelFilename: store.selectedModel.id,
+            params: store.params,
+            enableVision: store.selectedModel.capabilities.contains(.visionStillFrame)
+        )
+    }
+
+    private static func modelImportMessage(_ rejection: StoreActionRejection) -> String {
+        switch rejection {
+        case .liveSessionBlocksGlobalSwitch: "请先结束实时会话。"
+        case .waitingForHelperReap: "本机推理进程正在回收，请稍后重试。"
+        case .manualResumeRequired: "请先手动恢复会话。"
+        case .capabilityUnavailable: "当前模型、推理引擎或设备不支持此操作。"
+        case .insufficientMemory(.contextTooLong): "请缩短上下文长度以满足模型限制与内存预算。"
+        case .insufficientMemory: "当前模型超出安全内存预算。"
+        case .invalidState: "当前运行状态不允许导入，请等待正在进行的操作结束后重试。"
+        }
     }
 }
 
@@ -217,25 +317,53 @@ private struct MacMenuBarView: View {
     let companion: MacCompanionPanelController
 
     private var canUnload: Bool {
-        if case .loaded = store.bundleState, !store.isLiveNonEnded { return true }
-        return false
+        guard case .loaded = store.bundleState else { return false }
+        return store.canReloadOrStartModel && !store.isGeneratingTurn
+    }
+
+    private var modelStatus: String {
+        if store.isActivelyCapturing { return "采集中" }
+        if case .loaded = store.bundleState { return "已驻留" }
+        return "未加载"
+    }
+
+    private func memorySize(_ bytes: UInt64) -> String {
+        let mib = Double(bytes) / (1024 * 1024)
+        let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...1))
+        return mib >= 1024 ? "\((mib / 1024).formatted(format)) GiB" : "\(mib.formatted(format)) MiB"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 BrandMark().frame(width: 20, height: 20)
-                Text("MiniCPM").font(.headline)
-                Spacer()
-                Text(store.isActivelyCapturing ? "采集中" : "就绪").font(.caption).foregroundStyle(.secondary)
+                Text(store.selectedModel.displayName).font(.headline)
+                Spacer(minLength: 4)
+                Text(modelStatus).font(.caption).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 12)
+
+            let footprint = store.footprint
+            if footprint.appBytes != nil || footprint.helperBytes != nil {
+                HStack(spacing: 8) {
+                    if let bytes = footprint.appBytes { Text("App \(memorySize(bytes))") }
+                    if let bytes = footprint.helperBytes {
+                        let label = store.runtime is SimulationRuntime ? "模拟 Helper" : "Helper"
+                        Text("\(label) \(memorySize(bytes))")
+                    }
+                }
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+            }
 
             Divider()
 
             Button(companion.isVisible ? "隐藏桌面伴侣" : "显示桌面伴侣") { companion.toggle() }
                 .padding(.horizontal, 12)
             Button("打开主对话窗") { openWindow(id: "main"); NSApp.activate() }
+                .padding(.horizontal, 12)
+            Button("性能监测器 (⌥⌘P)") { openWindow(id: "performance-monitor"); NSApp.activate() }
                 .padding(.horizontal, 12)
             Button("释放模型内存") { Task { try? await store.unloadModel() } }
                 .disabled(!canUnload)

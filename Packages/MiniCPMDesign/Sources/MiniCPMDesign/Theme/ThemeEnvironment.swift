@@ -38,6 +38,7 @@ public struct MiniCPMThemePalette: Sendable {
     public let jade, jadeWave, jadeSoft, onJade: Color
     public let userBubble: Color
     public let cinnabar, cinnabarSoft, onCinnabar, amber, amberSoft, overlap: Color
+    public let chartBlue, chartViolet, chartSage, chartSlate: Color
 
     public var usesThemePaper: Bool { theme.surfaces == .theme }
 
@@ -52,6 +53,8 @@ public struct MiniCPMThemePalette: Sendable {
         userBubble = color(.userBubble)
         cinnabar = signal("Cinnabar"); cinnabarSoft = signal("CinnabarSoft"); onCinnabar = signal("OnCinnabar")
         amber = signal("Amber"); amberSoft = signal("AmberSoft"); overlap = signal("Overlap")
+        chartBlue = signal("ChartBlue"); chartViolet = signal("ChartViolet")
+        chartSage = signal("ChartSage"); chartSlate = signal("ChartSlate")
     }
 }
 

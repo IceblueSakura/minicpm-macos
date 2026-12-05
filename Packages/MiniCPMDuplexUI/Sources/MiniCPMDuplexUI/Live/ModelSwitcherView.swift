@@ -1,0 +1,169 @@
+import MiniCPMDesign
+import MiniCPMDuplexCore
+import SwiftUI
+
+public struct ModelInlinePill: View {
+    @Environment(\.minicpmTheme) private var theme
+    private let store: DuplexSessionStore
+    private let action: () -> Void
+
+    public init(store: DuplexSessionStore, action: @escaping () -> Void) {
+        self.store = store
+        self.action = action
+    }
+
+    public var body: some View {
+        let model = store.selectedModel
+        let resident = store.residentModelIDs.contains(model.id)
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: model.family.symbolName)
+                Text(model.displayName).lineLimit(1)
+                Circle().fill(resident ? theme.jade : theme.ink3).frame(width: 6, height: 6)
+                Text("⌘K").monospaced().foregroundStyle(theme.ink3).accessibilityHidden(true)
+            }
+            .font(.caption.weight(.medium))
+            .padding(.horizontal, 10).padding(.vertical, 6)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(store.isLiveNonEnded ? theme.ink3 : theme.ink)
+        .background(theme.raised, in: .capsule)
+        .overlay { Capsule().strokeBorder(theme.line, lineWidth: 1).allowsHitTesting(false) }
+        .keyboardShortcut("k", modifiers: .command)
+        .disabled(store.isLiveNonEnded)
+        .accessibilityLabel("切换模型：\(model.displayName)")
+        .accessibilityValue(resident ? "已驻留" : "未加载")
+        .help(store.isLiveNonEnded ? "结束实时会话后才能切换模型" : "切换模型 (⌘K)")
+    }
+}
+
+public struct ModelSwitcherSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.minicpmTheme) private var theme
+    @State private var switchingID: String?
+    @State private var failure: String?
+    private let store: DuplexSessionStore
+    private let onChooseModelDirectory: () -> Void
+
+    public init(store: DuplexSessionStore, onChooseModelDirectory: @escaping () -> Void) {
+        self.store = store
+        self.onChooseModelDirectory = onChooseModelDirectory
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("切换本机模型").font(.title3.weight(.semibold))
+                Spacer()
+                Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+                    .disabled(switchingID != nil)
+            }
+            Text("切换会保留对话、草稿和附件。内存为预算估算。")
+                .font(.callout).foregroundStyle(theme.ink2)
+            SimulationMemoryPicker(store: store, actualLabel: "实际内存")
+                .frame(maxWidth: 250, alignment: .leading).disabled(switchingID != nil)
+                .onChange(of: store.simulatedMemoryCapGiB) { failure = nil }
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(store.availableModels) { profile in
+                        InstrumentHairline()
+                        modelRow(profile)
+                    }
+                    InstrumentHairline()
+                }
+            }
+            .frame(maxHeight: 360)
+            if let failure {
+                Label(failure, systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(theme.ink).accessibilityAddTraits(.updatesFrequently)
+            }
+            if store.capabilities.allows(.localDirectoryImport), store.selectedModel.id == ModelCatalog.omni45.id {
+                Button("选择本地 Omni 模型目录…", systemImage: "folder") {
+                    dismiss()
+                    onChooseModelDirectory()
+                }
+                .disabled(switchingID != nil || store.isGeneratingTurn || !store.canReloadOrStartModel)
+            }
+        }
+        .padding(22)
+        .frame(width: 590)
+        .foregroundStyle(theme.ink)
+        .background(theme.surface)
+        .interactiveDismissDisabled(switchingID != nil)
+    }
+
+    private func modelRow(_ profile: ModelProfile) -> some View {
+        let fit = store.memoryFit(for: profile)
+        let resident = store.residentModelIDs.contains(profile.id)
+        let selected = store.selectedModel.id == profile.id
+        return Button { switchModel(profile) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: profile.family.symbolName).foregroundStyle(theme.ink2).frame(width: 24)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(profile.displayName).font(.callout.weight(.semibold))
+                    Text("\(profile.parameterLabel) · \(profile.quantizationLabel)")
+                        .font(.caption).monospacedDigit().foregroundStyle(theme.ink2)
+                    HStack(spacing: 5) {
+                        if profile.capabilities.contains(.liveVoice) { chip("全双工语音") }
+                        if profile.capabilities.contains(.turnBasedVisionDocs) { chip("视觉/文档") }
+                        if profile.family == .textCode { chip("长上下文") }
+                    }
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 5) {
+                    Label(resident ? "已驻留" : "未加载", systemImage: resident ? "circle.fill" : "circle")
+                        .foregroundStyle(resident ? theme.jade : theme.ink2)
+                    Text(InstrumentText.gib(fit.estimatedTotalBytes)).monospacedDigit()
+                    MemoryFitBadge(fit: fit)
+                }
+                .font(.caption)
+                ZStack {
+                    if switchingID == profile.id { ProgressView().controlSize(.small) }
+                    else if selected { Image(systemName: "checkmark").foregroundStyle(theme.jade) }
+                }
+                .frame(width: 18)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 9)
+            .background(selected ? theme.raised : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(switchingID != nil || !store.canReloadOrStartModel)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .help(profile.summary)
+    }
+
+    private func chip(_ label: String) -> some View {
+        Text(label).font(.caption2).foregroundStyle(theme.ink2)
+            .padding(.horizontal, 6).padding(.vertical, 2).background(theme.sunken, in: .capsule)
+    }
+
+    private func switchModel(_ profile: ModelProfile) {
+        let workload: RuntimeCapability = switch profile.family {
+        case .omniDuplex: .liveVoice
+        case .textCode: .turnBasedText
+        case .visionDocs: .turnBasedVisionDocs
+        }
+        let fit = store.memoryFit(for: profile)
+        guard fit.level == .fits || fit.level == .tight else { failure = fit.summaryText; return }
+        guard store.capabilities.engine.contains(workload), store.capabilities.platformVerified.contains(workload) else {
+            failure = "当前推理引擎或设备尚不支持 \(profile.displayName)。"
+            return
+        }
+        // The directory-only Omni adapter has no catalog loader for a nonresident model.
+        if profile.family == .omniDuplex, !store.capabilities.engine.contains(.turnBasedText),
+           !store.residentModelIDs.contains(profile.id) {
+            failure = "请先选择本地 Omni 模型目录以载入模型。"
+            return
+        }
+        failure = nil
+        switchingID = profile.id
+        Task {
+            defer { switchingID = nil }
+            do {
+                try await store.switchModel(to: profile)
+                dismiss()
+            } catch { failure = storeActionMessage(error) }
+        }
+    }
+}

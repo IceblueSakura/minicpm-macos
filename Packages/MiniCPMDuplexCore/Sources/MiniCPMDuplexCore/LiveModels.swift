@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 // MARK: - Four-Axis Live State Model (docs/09-live-session.md)
@@ -44,6 +45,90 @@ public enum LiveVisionChannel: String, CaseIterable, Identifiable, Sendable, Equ
         case .screen1fps, .camera1fps: true
         case .off, .previewOnly: false
         }
+    }
+}
+
+public enum VisionTier: String, CaseIterable, Identifiable, Codable, Sendable {
+    case audioOnly = "audio_only", throttled, full
+    public var id: String { rawValue }
+}
+
+public enum PressureLevel: String, CaseIterable, Identifiable, Codable, Sendable {
+    case nominal, fair, serious, critical
+    public var id: String { rawValue }
+}
+
+public enum VisionFrameStatus: String, Codable, Sendable {
+    case encoded
+    case skippedThrottled = "skipped_throttled"
+    case skippedAudioOnly = "skipped_audio_only"
+}
+
+public enum VisionTransitionReason: String, Codable, Sendable {
+    case user
+    case speakThrottle = "speak_throttle", speakRestore = "speak_restore"
+    case idleUnload = "idle_unload", idleReload = "idle_reload"
+    case pressureFair = "pressure_fair", pressureSerious = "pressure_serious"
+    case pressureCritical = "pressure_critical", pressureRecover = "pressure_recover"
+}
+
+public struct VisionPolicyConfig: Codable, Sendable, Equatable {
+    public var autoThrottleWhileSpeaking: Bool
+    public var throttledStride: Int
+    public var idleUnloadUnits: UInt32
+
+    public init(autoThrottleWhileSpeaking: Bool = true, throttledStride: Int = 3, idleUnloadUnits: UInt32 = 15) {
+        self.autoThrottleWhileSpeaking = autoThrottleWhileSpeaking
+        self.throttledStride = throttledStride
+        self.idleUnloadUnits = idleUnloadUnits
+    }
+}
+
+public struct VisionRuntimeState: Sendable, Equatable {
+    public let visionLoaded: Bool
+    public let effectiveTier: VisionTier
+    public let effectiveStride: Int
+    public let requestedTier: VisionTier?
+    public let requestedStride: Int?
+    public let pressure: PressureLevel?
+    public let reason: VisionTransitionReason?
+    public let pending: Bool
+
+    public init(
+        visionLoaded: Bool, effectiveTier: VisionTier, effectiveStride: Int,
+        requestedTier: VisionTier? = nil, requestedStride: Int? = nil,
+        pressure: PressureLevel? = nil, reason: VisionTransitionReason? = nil, pending: Bool = false
+    ) {
+        self.visionLoaded = visionLoaded
+        self.effectiveTier = effectiveTier
+        self.effectiveStride = effectiveStride
+        self.requestedTier = requestedTier
+        self.requestedStride = requestedStride
+        self.pressure = pressure
+        self.reason = reason
+        self.pending = pending
+    }
+}
+
+/// A local preview and the engine's report for the current unit are independent.
+public struct L1VisionStatus: Sendable, Equatable {
+    public let isPreviewActive: Bool
+    public let isModelSeeingFrames: Bool
+    public let effectiveTier: VisionTier
+    public let requestedTier: VisionTier?
+    public let visionLoaded: Bool
+    public let pressure: PressureLevel?
+    public let reason: VisionTransitionReason?
+
+    public init(isPreviewActive: Bool, isSessionActive: Bool, vision: VisionRuntimeState, frameStatus: VisionFrameStatus?) {
+        self.isPreviewActive = isPreviewActive
+        self.isModelSeeingFrames = isSessionActive && vision.visionLoaded && vision.effectiveTier != .audioOnly
+            && frameStatus == .encoded
+        self.effectiveTier = vision.effectiveTier
+        self.requestedTier = vision.requestedTier
+        self.visionLoaded = vision.visionLoaded
+        self.pressure = vision.pressure
+        self.reason = vision.reason
     }
 }
 
@@ -110,6 +195,7 @@ public struct LiveUnitMetrics: Sendable, Equatable {
     public let msUnitWall: Double?
     public let pendingUnits: Int?
     public let rtf: Double?
+    public let visionFrame: VisionFrameStatus?
 
     public init(
         msApm: Double? = nil,
@@ -121,7 +207,8 @@ public struct LiveUnitMetrics: Sendable, Equatable {
         msT2wVocoder: Double? = nil,
         msUnitWall: Double? = nil,
         pendingUnits: Int? = nil,
-        rtf: Double? = nil
+        rtf: Double? = nil,
+        visionFrame: VisionFrameStatus? = nil
     ) {
         self.msApm = msApm
         self.msVpm = msVpm
@@ -133,6 +220,7 @@ public struct LiveUnitMetrics: Sendable, Equatable {
         self.msUnitWall = msUnitWall
         self.pendingUnits = pendingUnits
         self.rtf = rtf
+        self.visionFrame = visionFrame
     }
 }
 
@@ -142,13 +230,22 @@ public struct LiveKvTelemetry: Sendable, Equatable {
     public let systemPreserved: Int
     public let droppedTurns: Int
     public let droppedUnits: Int
+    public let revision: UInt64?
+    public let rolledBackUnits: UInt64?
+    public let rolledBackTokens: UInt64?
 
-    public init(used: Int, capacity: Int, systemPreserved: Int, droppedTurns: Int, droppedUnits: Int) {
+    public init(
+        used: Int, capacity: Int, systemPreserved: Int, droppedTurns: Int, droppedUnits: Int,
+        revision: UInt64? = nil, rolledBackUnits: UInt64? = nil, rolledBackTokens: UInt64? = nil
+    ) {
         self.used = used
         self.capacity = capacity
         self.systemPreserved = systemPreserved
         self.droppedTurns = droppedTurns
         self.droppedUnits = droppedUnits
+        self.revision = revision
+        self.rolledBackUnits = rolledBackUnits
+        self.rolledBackTokens = rolledBackTokens
     }
 }
 
@@ -158,19 +255,37 @@ public struct LiveSessionSummary: Sendable, Equatable {
     public let decisionP95Ms: Double?
     public let droppedTurns: Int?
     public let kvPeakUsed: Int?
+    public let totalUnits: UInt64?
+    public let speakUnits: UInt64?
+    public let listenUnits: UInt64?
+    public let listenWithTailUnits: UInt64?
+    public let unitTotalP50Ms: Double?
+    public let unitTotalP95Ms: Double?
 
     public init(
         firstAudioMs: Double? = nil,
         decisionP50Ms: Double? = nil,
         decisionP95Ms: Double? = nil,
         droppedTurns: Int? = nil,
-        kvPeakUsed: Int? = nil
+        kvPeakUsed: Int? = nil,
+        totalUnits: UInt64? = nil,
+        speakUnits: UInt64? = nil,
+        listenUnits: UInt64? = nil,
+        listenWithTailUnits: UInt64? = nil,
+        unitTotalP50Ms: Double? = nil,
+        unitTotalP95Ms: Double? = nil
     ) {
         self.firstAudioMs = firstAudioMs
         self.decisionP50Ms = decisionP50Ms
         self.decisionP95Ms = decisionP95Ms
         self.droppedTurns = droppedTurns
         self.kvPeakUsed = kvPeakUsed
+        self.totalUnits = totalUnits
+        self.speakUnits = speakUnits
+        self.listenUnits = listenUnits
+        self.listenWithTailUnits = listenWithTailUnits
+        self.unitTotalP50Ms = unitTotalP50Ms
+        self.unitTotalP95Ms = unitTotalP95Ms
     }
 }
 
@@ -181,6 +296,50 @@ public struct RuntimeFootprint: Sendable, Equatable {
     public init(appBytes: UInt64? = nil, helperBytes: UInt64? = nil) {
         self.appBytes = appBytes
         self.helperBytes = helperBytes
+    }
+}
+
+public struct TelemetryPoint: Identifiable, Sendable, Equatable {
+    public let id: UUID
+    public let timestamp: Date
+    public let elapsedSeconds: Int
+    public let rtf: Double?
+    public let tokensPerSec: Double?
+    public let msUnitWall: Double?
+    public let memoryBytes: UInt64?
+    public let pressure: PressureLevel
+
+    public init(
+        id: UUID = UUID(), timestamp: Date = .now, elapsedSeconds: Int,
+        rtf: Double? = nil, tokensPerSec: Double? = nil, msUnitWall: Double? = nil,
+        memoryBytes: UInt64? = nil, pressure: PressureLevel
+    ) {
+        self.id = id
+        self.timestamp = timestamp
+        self.elapsedSeconds = elapsedSeconds
+        self.rtf = rtf
+        self.tokensPerSec = tokensPerSec
+        self.msUnitWall = msUnitWall
+        self.memoryBytes = memoryBytes
+        self.pressure = pressure
+    }
+}
+
+public enum ProcessFootprintSampler {
+    public static func currentProcessBytes() -> UInt64? {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout.size(ofValue: info) / MemoryLayout<integer_t>.stride)
+        let capacity = Int(count)
+        let result = withUnsafeMutablePointer(to: &info) { info in
+            info.withMemoryRebound(to: integer_t.self, capacity: capacity) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        // Revision 1 ends at the 64-bit phys_footprint field; the C macro isn't imported by Swift.
+        let footprintEnd = MemoryLayout.offset(of: \task_vm_info_data_t.phys_footprint).map { $0 + MemoryLayout<UInt64>.size }
+        guard result == KERN_SUCCESS, let footprintEnd,
+              Int(count) * MemoryLayout<integer_t>.stride >= footprintEnd else { return nil }
+        return info.phys_footprint
     }
 }
 

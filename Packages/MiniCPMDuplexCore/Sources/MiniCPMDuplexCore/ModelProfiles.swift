@@ -1,0 +1,323 @@
+import Foundation
+
+public enum ModelFamily: String, CaseIterable, Identifiable, Codable, Sendable {
+    case textCode, visionDocs, omniDuplex
+
+    public var id: String { rawValue }
+    public var roleTitle: String {
+        switch self {
+        case .textCode: "文字与代码"
+        case .visionDocs: "视觉与文档"
+        case .omniDuplex: "实时全双工"
+        }
+    }
+    public var symbolName: String {
+        switch self {
+        case .textCode: "chevron.left.forwardslash.chevron.right"
+        case .visionDocs: "doc.viewfinder"
+        case .omniDuplex: "waveform"
+        }
+    }
+}
+
+public struct ModelProfile: Identifiable, Codable, Sendable, Equatable {
+    public let id: String
+    public let displayName: String
+    public let shortName: String
+    public let family: ModelFamily
+    public let summary: String
+    public let parameterLabel: String
+    public let quantizationLabel: String
+    public let estimatedWeightBytes: UInt64
+    public let estimatedVisionEncoderBytes: UInt64
+    public let contextLengthMax: Int
+    public let capabilities: Set<RuntimeCapability>
+    public let minimumRecommendedMemoryGiB: Int
+
+    public init(
+        id: String, displayName: String, shortName: String, family: ModelFamily, summary: String,
+        parameterLabel: String, quantizationLabel: String, estimatedWeightBytes: UInt64,
+        estimatedVisionEncoderBytes: UInt64, contextLengthMax: Int, capabilities: Set<RuntimeCapability>,
+        minimumRecommendedMemoryGiB: Int
+    ) {
+        self.id = id
+        self.displayName = displayName
+        self.shortName = shortName
+        self.family = family
+        self.summary = summary
+        self.parameterLabel = parameterLabel
+        self.quantizationLabel = quantizationLabel
+        self.estimatedWeightBytes = estimatedWeightBytes
+        self.estimatedVisionEncoderBytes = estimatedVisionEncoderBytes
+        self.contextLengthMax = contextLengthMax
+        self.capabilities = capabilities
+        self.minimumRecommendedMemoryGiB = minimumRecommendedMemoryGiB
+    }
+}
+
+public enum ModelCatalog {
+    public static let omni45 = ModelProfile(
+        id: "minicpm-o-4.5", displayName: "MiniCPM-o 4.5", shortName: "o 4.5", family: .omniDuplex,
+        summary: "全双工实时语音、看屏幕与多模态伴侣。", parameterLabel: "9.4B 全模态", quantizationLabel: "Q4_K_M",
+        estimatedWeightBytes: 3_650_000_000, estimatedVisionEncoderBytes: 1_180_000_000, contextLengthMax: 8192,
+        capabilities: [.liveVoice, .visionStillFrame, .screenSharing, .duplexTextInject, .turnBasedText, .turnBasedVisionDocs, .localDirectoryImport],
+        minimumRecommendedMemoryGiB: 16
+    )
+    public static let text15B = ModelProfile(
+        id: "minicpm5-15b-a2.5b", displayName: "MiniCPM5 15B-A2.5B", shortName: "CPM5 15B", family: .textCode,
+        summary: "文字、脚本与长上下文。", parameterLabel: "15B MoE · 2.5B 激活", quantizationLabel: "Q4_K_M",
+        estimatedWeightBytes: 9_400_000_000, estimatedVisionEncoderBytes: 0, contextLengthMax: 131072,
+        capabilities: [.turnBasedText, .localDirectoryImport], minimumRecommendedMemoryGiB: 16
+    )
+    public static let vision1B = ModelProfile(
+        id: "minicpm-v-4.7-1b", displayName: "MiniCPM-V 4.7 1B", shortName: "V 4.7 1B", family: .visionDocs,
+        summary: "轻量级极速识图、截屏与 OCR。", parameterLabel: "1.5B 轻量视觉", quantizationLabel: "Q4_K_M",
+        estimatedWeightBytes: 1_550_000_000, estimatedVisionEncoderBytes: 450_000_000, contextLengthMax: 32768,
+        capabilities: [.turnBasedText, .turnBasedVisionDocs, .localDirectoryImport], minimumRecommendedMemoryGiB: 16
+    )
+    public static let vision35B = ModelProfile(
+        id: "minicpm-v-4.7-35b-a3b", displayName: "MiniCPM-V 4.7 35B-A3B", shortName: "V 4.7 35B", family: .visionDocs,
+        summary: "复杂文档、图表和细节密集的高精视觉任务。", parameterLabel: "35B MoE · 3B 激活", quantizationLabel: "MXFP4",
+        estimatedWeightBytes: 22_600_000_000, estimatedVisionEncoderBytes: 1_200_000_000, contextLengthMax: 32768,
+        capabilities: [.turnBasedText, .turnBasedVisionDocs, .localDirectoryImport], minimumRecommendedMemoryGiB: 32
+    )
+    public static let all = [omni45, text15B, vision1B, vision35B]
+}
+
+public enum MemoryFitLevel: String, Sendable, Equatable {
+    case fits, tight, contextTooLong, modelTooLarge
+}
+
+public struct MemoryFitAssessment: Sendable, Equatable {
+    public let level: MemoryFitLevel
+    public let estimatedTotalBytes: UInt64
+    public let safeBudgetBytes: UInt64
+    public let deviceMemoryBytes: UInt64
+    public let summaryText: String
+    public let badgeLabel: String
+}
+
+/// Planning estimates, not process or system measurements. `totalBytes` is the effective device cap.
+/// `freeHeadroomBytes` is what remains inside the safe inference budget (not OS free memory).
+public struct UnifiedMemoryBreakdown: Sendable, Equatable {
+    public let weightsBytes: UInt64
+    public let kvCacheBytes: UInt64
+    public let multimodalEncodersBytes: UInt64
+    public let appShellBytes: UInt64
+    public let systemOtherBytes: UInt64
+    public let freeHeadroomBytes: UInt64
+    public let totalBytes: UInt64
+    public let safeBudgetBytes: UInt64
+    public let isSimulatedCap: Bool
+
+    fileprivate var baseBytes: UInt64 {
+        UnifiedMemoryEstimator.saturatingAdd(weightsBytes, multimodalEncodersBytes, appShellBytes)
+    }
+    var workloadBytes: UInt64 { UnifiedMemoryEstimator.saturatingAdd(baseBytes, kvCacheBytes) }
+}
+
+public enum UnifiedMemoryEstimator {
+    public static let bytesPerGiB: UInt64 = 1 << 30
+
+    public static func assess(
+        profile: ModelProfile, nCtx: Int = 4096, deviceMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
+        simulatedMemoryCapGiB: Int? = nil
+    ) -> MemoryFitAssessment {
+        let memory = breakdown(profile: profile, nCtx: nCtx, deviceMemoryBytes: deviceMemoryBytes,
+                               simulatedMemoryCapGiB: simulatedMemoryCapGiB)
+        let level: MemoryFitLevel
+        let summary: String
+        let badge: String
+        if memory.baseBytes > memory.safeBudgetBytes {
+            (level, summary, badge) = (.modelTooLarge, "模型权重与编码器超出安全内存预算。", "超出预算")
+        } else if nCtx <= 0 || nCtx > profile.contextLengthMax || memory.workloadBytes > memory.safeBudgetBytes {
+            (level, summary, badge) = (.contextTooLong, "请缩短上下文长度以满足模型限制与内存预算。", "上下文过长")
+        } else if Double(memory.workloadBytes) >= Double(memory.safeBudgetBytes) * 0.85 {
+            (level, summary, badge) = (.tight, "模型可用，但安全内存余量较少。", "余量较少")
+        } else {
+            (level, summary, badge) = (.fits, "模型与上下文位于安全内存预算内。", "可用")
+        }
+        return MemoryFitAssessment(level: level, estimatedTotalBytes: memory.workloadBytes,
+                                   safeBudgetBytes: memory.safeBudgetBytes, deviceMemoryBytes: memory.totalBytes,
+                                   summaryText: summary, badgeLabel: badge)
+    }
+
+    public static func breakdown(
+        profile: ModelProfile, nCtx: Int = 4096, deviceMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
+        simulatedMemoryCapGiB: Int? = nil
+    ) -> UnifiedMemoryBreakdown {
+        let total = simulatedMemoryCapGiB.map { saturatingMultiply(UInt64(max(0, $0)), bytesPerGiB) } ?? deviceMemoryBytes
+        let budget = UInt64(Double(total) * (total >= 32 * bytesPerGiB ? 0.70 : 0.65))
+        // Conservative planning coefficients for quantized KV; replace with measured/model-specific costs when available.
+        let bytesPerToken: UInt64 = switch profile.family {
+        case .textCode: 64 * 1024
+        case .visionDocs: 24 * 1024
+        case .omniDuplex: 96 * 1024
+        }
+        let kv = saturatingMultiply(UInt64(max(0, nCtx)), bytesPerToken)
+        let shell: UInt64 = 128 * 1024 * 1024
+        let workload = saturatingAdd(profile.estimatedWeightBytes, profile.estimatedVisionEncoderBytes, shell, kv)
+        return UnifiedMemoryBreakdown(
+            weightsBytes: profile.estimatedWeightBytes, kvCacheBytes: kv,
+            multimodalEncodersBytes: profile.estimatedVisionEncoderBytes, appShellBytes: shell,
+            systemOtherBytes: total - budget, freeHeadroomBytes: budget - min(workload, budget),
+            totalBytes: total, safeBudgetBytes: budget, isSimulatedCap: simulatedMemoryCapGiB != nil
+        )
+    }
+
+    fileprivate static func saturatingAdd(_ values: UInt64...) -> UInt64 {
+        values.reduce(0) { sum, value in
+            let (result, overflow) = sum.addingReportingOverflow(value)
+            return overflow ? .max : result
+        }
+    }
+
+    private static func saturatingMultiply(_ lhs: UInt64, _ rhs: UInt64) -> UInt64 {
+        let (result, overflow) = lhs.multipliedReportingOverflow(by: rhs)
+        return overflow ? .max : result
+    }
+}
+
+public struct TurnAttachment: Identifiable, Sendable, Equatable {
+    public enum Kind: String, Codable, Sendable { case image, document }
+    public let id: UUID
+    public let filename: String
+    public let kind: Kind
+    public let byteCount: UInt64
+
+    public init(id: UUID = UUID(), filename: String, kind: Kind, byteCount: UInt64) {
+        self.id = id
+        self.filename = filename
+        self.kind = kind
+        self.byteCount = byteCount
+    }
+}
+
+public struct TurnMetrics: Sendable, Equatable {
+    public let prefillMs: Double?
+    public let visionEncodeMs: Double?
+    public let decodeMs: Double?
+    public let ttftMs: Double?
+    public let tokensPerSec: Double?
+    public let outputTokens: Int?
+    public let peakMemoryBytes: UInt64?
+
+    public init(
+        prefillMs: Double? = nil, visionEncodeMs: Double? = nil, decodeMs: Double? = nil,
+        ttftMs: Double? = nil, tokensPerSec: Double? = nil, outputTokens: Int? = nil, peakMemoryBytes: UInt64? = nil
+    ) {
+        self.prefillMs = prefillMs
+        self.visionEncodeMs = visionEncodeMs
+        self.decodeMs = decodeMs
+        self.ttftMs = ttftMs
+        self.tokensPerSec = tokensPerSec
+        self.outputTokens = outputTokens
+        self.peakMemoryBytes = peakMemoryBytes
+    }
+}
+
+public struct TurnMessage: Identifiable, Sendable, Equatable {
+    public enum Role: String, Codable, Sendable { case user, assistant }
+    public let id: UUID
+    public let role: Role
+    public let modelID: String
+    public let modelShortName: String
+    public internal(set) var text: String
+    public internal(set) var thinkingText: String?
+    public let attachments: [TurnAttachment]
+    public internal(set) var metrics: TurnMetrics?
+    public internal(set) var isStreaming: Bool
+    public internal(set) var wasCancelled: Bool
+    public let createdAt: Date
+
+    public init(
+        id: UUID = UUID(), role: Role, modelID: String, modelShortName: String, text: String,
+        thinkingText: String? = nil, attachments: [TurnAttachment] = [], metrics: TurnMetrics? = nil,
+        isStreaming: Bool = false, wasCancelled: Bool = false, createdAt: Date = .now
+    ) {
+        self.id = id
+        self.role = role
+        self.modelID = modelID
+        self.modelShortName = modelShortName
+        self.text = text
+        self.thinkingText = thinkingText
+        self.attachments = attachments
+        self.metrics = metrics
+        self.isStreaming = isStreaming
+        self.wasCancelled = wasCancelled
+        self.createdAt = createdAt
+    }
+}
+
+public struct TurnMessageRequest: Sendable, Equatable {
+    public let messageID: UUID
+    public let modelID: String
+    public let prompt: String
+    public let attachments: [TurnAttachment]
+    public let nCtx: Int
+    /// Prior messages, including model provenance, survive explicit switches (no model-private KV reuse).
+    public let history: [TurnMessage]
+
+    public init(messageID: UUID, modelID: String, prompt: String, attachments: [TurnAttachment] = [], nCtx: Int,
+                history: [TurnMessage] = []) {
+        self.messageID = messageID
+        self.modelID = modelID
+        self.prompt = prompt
+        self.attachments = attachments
+        self.nCtx = nCtx
+        self.history = history
+    }
+}
+
+public struct CapabilityGapPrompt: Identifiable, Sendable, Equatable {
+    public let id: UUID
+    public let missingCapability: RuntimeCapability
+    public let currentModelName: String
+    public let suggestedModel: ModelProfile
+    public let headline: String
+    public let actionLabel: String
+    public let pendingAttachment: TurnAttachment?
+    public let wantsLiveStart: Bool
+
+    public init(
+        id: UUID = UUID(), missingCapability: RuntimeCapability, currentModelName: String, suggestedModel: ModelProfile,
+        headline: String, actionLabel: String, pendingAttachment: TurnAttachment? = nil, wantsLiveStart: Bool = false
+    ) {
+        self.id = id
+        self.missingCapability = missingCapability
+        self.currentModelName = currentModelName
+        self.suggestedModel = suggestedModel
+        self.headline = headline
+        self.actionLabel = actionLabel
+        self.pendingAttachment = pendingAttachment
+        self.wantsLiveStart = wantsLiveStart
+    }
+}
+
+public struct ModelBenchmarkRecord: Identifiable, Sendable, Equatable {
+    public let modelID: String
+    public var id: String { modelID }
+    public let modelName: String
+    public let family: ModelFamily
+    public let ttftMs: Double?
+    public let tokensPerSec: Double?
+    public let firstAudioMs: Double?
+    public let rtf: Double?
+    public let peakMemoryBytes: UInt64?
+    public let updatedAt: Date
+
+    public init(
+        modelID: String, modelName: String, family: ModelFamily, ttftMs: Double? = nil, tokensPerSec: Double? = nil,
+        firstAudioMs: Double? = nil, rtf: Double? = nil, peakMemoryBytes: UInt64? = nil, updatedAt: Date = .now
+    ) {
+        self.modelID = modelID
+        self.modelName = modelName
+        self.family = family
+        self.ttftMs = ttftMs
+        self.tokensPerSec = tokensPerSec
+        self.firstAudioMs = firstAudioMs
+        self.rtf = rtf
+        self.peakMemoryBytes = peakMemoryBytes
+        self.updatedAt = updatedAt
+    }
+}

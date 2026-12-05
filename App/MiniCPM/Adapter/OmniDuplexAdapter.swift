@@ -1,250 +1,219 @@
 import Foundation
 import MiniCPMDuplexCore
 import OmniSessionHost
+import OSLog
 
-/// Outermost adapter isolating `vendor/omni-duplex` (`OmniSessionHost`) from the rest of the app.
-/// This is the ONLY file in `minicpm-macos` permitted to `import OmniSessionHost`.
+public struct OmniModelDirectoryValidation: Sendable, Equatable {
+    public let modelFilename: String
+    public let hasVisionWeights: Bool
+}
+
+/// The only App boundary that imports the resident Helper's wire types.
 @MainActor
 public final class OmniDuplexAdapter: AssistantRuntime {
     public enum AdapterError: LocalizedError {
-        case missingHelperExecutable
-        case missingReferenceAudio
-        case invalidModelDirectory
+        case missingHelperExecutable, missingReferenceAudio, invalidTuning, invalidModelDirectory(String)
 
         public var errorDescription: String? {
             switch self {
             case .missingHelperExecutable: "应用尚未包含本机推理组件（omni-duplex-helper），请使用签名打包脚本构建。"
             case .missingReferenceAudio: "应用缺少默认参考音色文件（default_ref_audio.wav）。"
-            case .invalidModelDirectory: "请选择只含一份主模型 GGUF 的本地目录。"
+            case .invalidTuning: "模型或会话参数超出推理组件支持的整数范围，请恢复默认参数。"
+            case .invalidModelDirectory(let reason): "无法导入 MiniCPM-o 4.5：\(reason)"
             }
         }
     }
 
-    public let capabilities: Set<RuntimeCapability> = [
-        .liveVoice,
-        .localDirectoryImport,
-    ]
-
+    public let capabilities: Set<RuntimeCapability> = [.liveVoice, .visionStillFrame, .localDirectoryImport]
     public var onEvent: (@MainActor (RuntimeEvent) -> Void)?
-
-    private lazy var host = ResidentHelperHost { [weak self] event in
-        self?.handleHostEvent(event)
+    public var onSystemPressureChanged: (@MainActor (PressureLevel) -> Void)? {
+        didSet {
+            if let level = PressureLevel(rawValue: pressureMonitor.currentLevel.rawValue) { onSystemPressureChanged?(level) }
+        }
     }
 
-    private var pendingLoad: (bookmark: ResidentHelperHost.ModelDirectoryBookmark, request: BundleLoadRequest, voiceURL: URL)?
+    private lazy var host = ResidentHelperHost { [weak self] event in self?.handleHostEvent(event) }
+    private lazy var pressureMonitor = SystemPressureMonitor { [weak self] level in
+        guard let self else { return }
+        self.forwardPressure(level)
+        if let level = PressureLevel(rawValue: level.rawValue) { self.onSystemPressureChanged?(level) }
+    }
+    private let log = Logger(subsystem: "MiniCPM", category: "OmniDuplexAdapter")
+    private var acceptsSessionControls = false
+    private var pendingLoad: (ResidentHelperHost.ModelDirectoryBookmark, String, URL, ResidentHelperHost.BundleLoadOptions)?
     private var activeModelName = "MiniCPM-o 4.5"
 
-    public init() {}
+    public init() { _ = pressureMonitor }
+
+    public static func validateOmniDirectory(_ url: URL) throws -> OmniModelDirectoryValidation {
+        let manager = FileManager.default
+        func isReadableFile(_ file: URL) -> Bool {
+            (try? file.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+                && manager.isReadableFile(atPath: file.path)
+        }
+        guard url.isFileURL, let files = try? manager.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) else {
+            throw AdapterError.invalidModelDirectory("请选择可读取的本地模型目录。")
+        }
+        let models = files.filter { $0.lastPathComponent.hasPrefix("MiniCPM-o-4_5-") && $0.pathExtension == "gguf" && isReadableFile($0) }
+        guard models.count == 1, let model = models.first else {
+            throw AdapterError.invalidModelDirectory("目录根部须有且仅有一份可读的 MiniCPM-o-4_5-*.gguf 主模型，请补齐文件或移走其他量化版本。")
+        }
+        let required = ["audio/MiniCPM-o-4_5-audio-F16.gguf", "tts/MiniCPM-o-4_5-tts-F16.gguf", "tts/MiniCPM-o-4_5-projector-F16.gguf"]
+            + ["encoder", "flow_matching", "flow_extra", "prompt_cache", "hifigan2"].map { "token2wav-gguf/\($0).gguf" }
+        let missing = required.filter { !isReadableFile(url.appendingPathComponent($0)) }
+        guard missing.isEmpty else {
+            throw AdapterError.invalidModelDirectory("请补齐以下缺失或不可读的组件：\(missing.joined(separator: "、"))。")
+        }
+        let vision = url.appendingPathComponent("vision/MiniCPM-o-4_5-vision-F16.gguf")
+        return OmniModelDirectoryValidation(modelFilename: model.lastPathComponent, hasVisionWeights: isReadableFile(vision))
+    }
 
     public func loadBundle(_ request: BundleLoadRequest) async throws {
-        guard let voiceURL = Bundle.main.url(forResource: "default_ref_audio", withExtension: "wav") else {
-            throw AdapterError.missingReferenceAudio
-        }
-        // Powerbox read grant ends BEFORE helper launch or IPC send; only the in-memory bookmark crosses the pipe.
+        // Release the App's Powerbox grant before launching/sending to the Helper.
         let bookmark: ResidentHelperHost.ModelDirectoryBookmark = try {
             defer { request.directoryURL.stopAccessingSecurityScopedResource() }
+            let validation = try Self.validateOmniDirectory(request.directoryURL)
+            guard validation.modelFilename == request.modelFilename else {
+                throw AdapterError.invalidModelDirectory("主模型名称与请求不一致，请重新选择目录。")
+            }
+            guard !request.enableVision || validation.hasVisionWeights else {
+                throw AdapterError.invalidModelDirectory("要启用视觉，请补齐 vision/MiniCPM-o-4_5-vision-F16.gguf。")
+            }
             return try ResidentHelperHost.ModelDirectoryBookmark(selectedDirectory: request.directoryURL)
         }()
-        activeModelName = request.modelFilename
-
+        guard let voice = Bundle.main.url(forResource: "default_ref_audio", withExtension: "wav") else { throw AdapterError.missingReferenceAudio }
+        guard let ctx = Int32(exactly: request.params.nCtx), let gpu = Int32(exactly: request.params.nGpuLayers) else { throw AdapterError.invalidTuning }
+        let options = ResidentHelperHost.BundleLoadOptions(nCtx: ctx, nGpuLayers: gpu, enableVision: request.enableVision)
         if host.processID != nil {
-            try sendLoad(bookmark: bookmark, request: request, voiceURL: voiceURL)
+            try host.loadBundle(modelDirectory: bookmark, modelFilename: request.modelFilename, referenceAudio: voice, options: options)
         } else {
-            let helperURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/omni-duplex-helper")
-            guard FileManager.default.isExecutableFile(atPath: helperURL.path) else {
-                throw AdapterError.missingHelperExecutable
-            }
-            pendingLoad = (bookmark, request, voiceURL)
-            try host.launch(executable: helperURL, log: .nullDevice, operationTimeout: 60)
+            let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/omni-duplex-helper")
+            guard FileManager.default.isExecutableFile(atPath: helper.path) else { throw AdapterError.missingHelperExecutable }
+            try host.launch(executable: helper, log: .nullDevice, operationTimeout: 60)
+            pendingLoad = (bookmark, request.modelFilename, voice, options)
         }
+        activeModelName = request.modelFilename
     }
 
-    public func unloadBundle() async throws {
-        try host.unloadBundle()
-    }
-
+    public func unloadBundle() async throws { try host.unloadBundle() }
     public func startLiveSession(_ request: SessionStartRequest) async throws {
-        let options = ResidentHelperHost.SessionOptions(
-            sessionId: request.sessionID,
-            systemPrompt: request.systemPrompt.isEmpty ? nil : request.systemPrompt,
-            startupListen: Int32(request.params.startupListenUnits),
-            overlapEncode: request.params.overlapEncode,
-            listenProbScale: request.params.listenProbScale,
-            maxNewSpeakTokensPerChunk: Int32(request.params.maxSpeakTokensPerChunk),
-            llmTemperature: request.params.llmTemperature,
-            ttsTemperature: request.params.ttsTemperature
-        )
-        try host.createSession(options)
+        let p = request.params
+        guard let startup = Int32(exactly: p.startupListenUnits), let tokens = Int32(exactly: p.maxSpeakTokensPerChunk) else { throw AdapterError.invalidTuning }
+        try host.createSession(.init(sessionId: request.sessionID, systemPrompt: request.systemPrompt.isEmpty ? nil : request.systemPrompt,
+            startupListen: startup, overlapEncode: p.overlapEncode, listenProbScale: p.listenProbScale,
+            maxNewSpeakTokensPerChunk: tokens, llmTemperature: p.llmTemperature, ttsTemperature: p.ttsTemperature))
     }
 
     public func pushAudioUnit(_ pcm16k: Data, imageJPEG: Data?, forceListen: Bool) async throws {
-        // Vision frame forwarding hooks here once F1-1a frame transport is enabled in the adapter.
-        _ = imageJPEG
-        try host.pushPCM(pcm16k, forceListen: forceListen)
+        try host.pushMedia(pcm16le: pcm16k, imageBytes: imageJPEG, forceListen: forceListen)
     }
+    public func interrupt() async throws { try host.interrupt() }
+    public func setForceListen(_ enabled: Bool) async throws { try host.setForceListen(enabled) }
+    public func updateLiveParams(listenProbScale: Double) async throws { try host.updateRuntimeParams(.init(listenProbScale: listenProbScale)) }
+    public func suspend() async throws { try host.suspend() }
+    public func resume() async throws { try host.resume(); acceptsSessionControls = false }
+    public func finish() async throws { try host.finish(); acceptsSessionControls = false }
+    public func abortAndTerminate() async { acceptsSessionControls = false; host.terminate() }
 
-    public func interrupt() async throws {
-        try host.interrupt()
+    public func ackPlayback(unitSeq: UInt64, epoch: UInt64, playedFrames: UInt64) async throws {
+        try host.ackPlayback(unitSeq: unitSeq, epoch: epoch, playedFrames: playedFrames)
     }
-
-    public func setForceListen(_ enabled: Bool) async throws {
-        try host.setForceListen(enabled)
+    public func setVisionEnabled(_ enabled: Bool) async throws {
+        if acceptsSessionControls { try await setVisionTier(enabled ? .full : .audioOnly, stride: nil) }
+        else { try host.setVision(enabled: enabled) }
     }
-
-    public func updateLiveParams(listenProbScale: Double) async throws {
-        try host.updateRuntimeParams(.init(listenProbScale: listenProbScale))
+    public func setVisionTier(_ tier: VisionTier, stride: Int?) async throws {
+        guard let value = ResidentHelperHost.VisionTier(rawValue: tier.rawValue) else { throw ResidentHelperHost.Failure.invalidState }
+        try host.setVisionTier(value, stride: stride)
     }
-
-    public func suspend() async throws {
-        try host.suspend()
+    public func setVisionPolicy(_ p: VisionPolicyConfig) async throws {
+        try host.setVisionPolicy(.init(autoThrottleWhileSpeaking: p.autoThrottleWhileSpeaking, throttledStride: p.throttledStride, idleUnloadUnits: p.idleUnloadUnits))
     }
-
-    public func resume() async throws {
-        try host.resume()
+    public func setPressure(_ level: PressureLevel) async throws {
+        guard let value = ResidentHelperHost.PressureLevel(rawValue: level.rawValue) else { throw ResidentHelperHost.Failure.invalidState }
+        try host.setPressure(value)
     }
-
-    public func finish() async throws {
-        try host.finish()
-    }
-
-    public func abortAndTerminate() async {
-        host.terminate()
-    }
-
-    private func sendLoad(
-        bookmark: ResidentHelperHost.ModelDirectoryBookmark,
-        request: BundleLoadRequest,
-        voiceURL: URL
-    ) throws {
-        let options = ResidentHelperHost.BundleLoadOptions(
-            nCtx: Int32(request.params.nCtx),
-            nGpuLayers: Int32(request.params.nGpuLayers),
-            enableVision: request.enableVision
-        )
-        try host.loadBundle(
-            modelDirectory: bookmark,
-            modelFilename: request.modelFilename,
-            referenceAudio: voiceURL,
-            options: options
-        )
+    private func forwardPressure(_ level: ResidentHelperHost.PressureLevel) {
+        guard acceptsSessionControls else { return }
+        do { try host.setPressure(level) }
+        catch { log.error("Helper pressure update failed: \(error.localizedDescription, privacy: .public)") }
     }
 
     private func handleHostEvent(_ event: ResidentHelperHost.Event) {
         switch event {
-        case .audio(let audio):
-            onEvent?(.audioPCM24k(audio.pcm16le, final: audio.final))
-
+        case .audio(let a): onEvent?(.audioPCM24k(unitSeq: a.unitSeq, epoch: a.epoch, data: a.pcm16le, final: a.final))
         case .reaped(_, let clean, let reason):
             pendingLoad = nil
-            if !clean {
-                onEvent?(.faulted(quarantined: false, reason: reason ?? "helper_exited"))
-            }
+            acceptsSessionControls = false
+            if !clean { onEvent?(.faulted(quarantined: false, reason: reason ?? "helper_exited")) }
             onEvent?(.processReaped)
-
         case .unresponsive(let reason):
+            acceptsSessionControls = false
             onEvent?(.faulted(quarantined: true, reason: reason))
-
         case .control:
             guard let control = event.decodedControl else { return }
-            handleControlEvent(control)
+            handleControl(control, vision: event.visionDetail)
         }
     }
 
-    private func handleControlEvent(_ control: ResidentHelperHost.ControlEvent) {
+    private func handleControl(_ control: ResidentHelperHost.ControlEvent, vision: ResidentHelperHost.VisionDetail?) {
         switch control {
         case .hello:
-            if let pending = pendingLoad {
-                pendingLoad = nil
-                do {
-                    try sendLoad(bookmark: pending.bookmark, request: pending.request, voiceURL: pending.voiceURL)
-                } catch {
-                    onEvent?(.faulted(quarantined: false, reason: error.localizedDescription))
-                }
+            guard let (bookmark, filename, voice, options) = pendingLoad else { return }
+            pendingLoad = nil
+            do { try host.loadBundle(modelDirectory: bookmark, modelFilename: filename, referenceAudio: voice, options: options) }
+            catch { onEvent?(.faulted(quarantined: false, reason: error.localizedDescription)) }
+        case .bundleLoading(let stage, let progress): onEvent?(.bundleLoading(stage: stage, progress: progress))
+        case .bundleReady(let bytes): onEvent?(.bundleReady(modelName: activeModelName, helperFootprintBytes: bytes))
+        case .bundleUnloaded(let bytes): onEvent?(.bundleUnloaded(helperFootprintBytes: bytes))
+        case .sessionReady(_, let sid, let epoch, let kv, let bytes):
+            acceptsSessionControls = true
+            forwardPressure(pressureMonitor.currentLevel)
+            onEvent?(.sessionReady(sessionID: sid, kv: kv.map(Self.mapKv), helperFootprintBytes: bytes, epoch: epoch))
+        case .inputCredit(_, _, let epoch, let seq, let prefetch): onEvent?(.inputCredit(nextUnitSeq: seq, prefetch: prefetch, epoch: epoch))
+        case .decision(_, _, let epoch, let seq, let kind, let text, let kv, let metrics):
+            let outcome: DecisionOutcome = switch kind { case .listen: .listen; case .speak: .speak; case .listenWithTail: .listenWithTail }
+            onEvent?(.decision(kind: outcome, text: text, kv: kv.map(Self.mapKv), metrics: metrics.map(Self.mapMetrics), unitSeq: seq, epoch: epoch))
+        case .unitMetrics(_, _, let epoch, let seq, let m, let bytes):
+            onEvent?(.unitMetrics(Self.mapMetrics(m), helperFootprintBytes: bytes, unitSeq: seq, epoch: epoch))
+        case .playbackAcked(_, let seq, let epoch, let frames): onEvent?(.playbackAcked(unitSeq: seq, epoch: epoch, playedFrames: frames))
+        case .interrupted(_, _, let epoch): onEvent?(.interrupted(newEpoch: epoch))
+        case .suspended(_, _, let epoch, let kv): onEvent?(.suspended(kv: kv.map(Self.mapKv), epoch: epoch))
+        case .resumed(_, _, let epoch, let kv, let bytes):
+            acceptsSessionControls = true
+            forwardPressure(pressureMonitor.currentLevel)
+            onEvent?(.resumed(kv: kv.map(Self.mapKv), helperFootprintBytes: bytes, epoch: epoch))
+        case .closed(_, _, _, _, _, _, let summary, let bytes):
+            acceptsSessionControls = false
+            let mapped = summary.map { s in
+                LiveSessionSummary(firstAudioMs: s.firstPcmMs, decisionP50Ms: s.decisionP50Ms, decisionP95Ms: s.decisionP95Ms,
+                    droppedTurns: s.droppedTurns.flatMap(Int.init(exactly:)), kvPeakUsed: s.kvPeakUsed.flatMap(Int.init(exactly:)), totalUnits: s.totalUnits,
+                    speakUnits: s.speakUnits, listenUnits: s.listenUnits, listenWithTailUnits: s.listenWithTailUnits,
+                    unitTotalP50Ms: s.unitTotalP50Ms, unitTotalP95Ms: s.unitTotalP95Ms)
             }
-
-        case .bundleLoading(let stage, let progress):
-            onEvent?(.bundleLoading(stage: stage, progress: progress))
-
-        case .bundleReady(let footprint):
-            onEvent?(.bundleReady(modelName: activeModelName, helperFootprintBytes: footprint))
-
-        case .bundleUnloaded(let footprint):
-            onEvent?(.bundleUnloaded(helperFootprintBytes: footprint))
-
-        case .sessionReady(_, let sid, _, let kv, let footprint):
-            onEvent?(.sessionReady(sessionID: sid, kv: kv.map(Self.mapKv), helperFootprintBytes: footprint))
-
-        case .inputCredit(_, _, _, let seq, let prefetch):
-            onEvent?(.inputCredit(nextUnitSeq: seq, prefetch: prefetch))
-
-        case .decision(_, _, _, _, let kind, let text, let kv, let metrics):
-            let outcome: DecisionOutcome = switch kind {
-            case .listen: .listen
-            case .speak: .speak
-            case .listenWithTail: .listenWithTail
-            }
-            onEvent?(.decision(kind: outcome, text: text, kv: kv.map(Self.mapKv), metrics: metrics.map(Self.mapMetrics)))
-
-        case .unitMetrics(_, _, _, _, let metrics, let footprint):
-            onEvent?(.unitMetrics(Self.mapMetrics(metrics), helperFootprintBytes: footprint))
-
-        case .interrupted(_, _, let epoch):
-            onEvent?(.interrupted(newEpoch: epoch))
-
-        case .suspended(_, _, _, let kv):
-            onEvent?(.suspended(kv: kv.map(Self.mapKv)))
-
-        case .resumed(_, _, _, let kv, let footprint):
-            onEvent?(.resumed(kv: kv.map(Self.mapKv), helperFootprintBytes: footprint))
-
-        case .closed(_, _, _, _, _, _, let summary, let footprint):
-            onEvent?(.closed(summary: summary.map(Self.mapSummary), helperFootprintBytes: footprint))
-
+            onEvent?(.closed(summary: mapped, helperFootprintBytes: bytes))
         case .faulted(_, _, _, let life, let reason):
-            let quarantined = (life == "quarantined")
-            onEvent?(.faulted(quarantined: quarantined, reason: reason))
-            if quarantined { host.terminate() }
-
-        case .rejected(_, _, let reason):
-            onEvent?(.faulted(quarantined: false, reason: reason))
-
-        case .status, .visionState, .inputIdle, .stage, .playbackAcked, .forceListenChanged, .runtimeParamsUpdated, .bye:
-            break
+            acceptsSessionControls = false
+            onEvent?(.faulted(quarantined: life == "quarantined", reason: reason))
+            if life == "quarantined" { host.terminate() }
+        case .rejected(_, _, let reason): onEvent?(.faulted(quarantined: false, reason: reason))
+        case .status(_, _, _, let bytes, _, _, _), .visionState(_, _, _, _, _, _, let bytes, _):
+            guard let v = vision, let tier = VisionTier(rawValue: v.effectiveTier.rawValue) else { return }
+            onEvent?(.visionState(.init(visionLoaded: v.visionLoaded, effectiveTier: tier, effectiveStride: v.effectiveStride,
+                requestedTier: v.requestedTier.flatMap { VisionTier(rawValue: $0.rawValue) }, requestedStride: v.requestedStride,
+                pressure: v.pressure.flatMap { PressureLevel(rawValue: $0.rawValue) },
+                reason: v.reason.flatMap { VisionTransitionReason(rawValue: $0.rawValue) }, pending: v.pending), footprintBytes: bytes))
+        case .inputIdle, .stage, .forceListenChanged, .runtimeParamsUpdated, .bye: break
         }
     }
 
-    private static func mapKv(_ kv: ResidentHelperHost.KvTelemetry) -> LiveKvTelemetry {
-        LiveKvTelemetry(
-            used: kv.used,
-            capacity: kv.capacity,
-            systemPreserved: kv.systemPreserved,
-            droppedTurns: kv.droppedTurns,
-            droppedUnits: kv.droppedUnits
-        )
+    private static func mapKv(_ k: ResidentHelperHost.KvTelemetry) -> LiveKvTelemetry {
+        .init(used: k.used, capacity: k.capacity, systemPreserved: k.systemPreserved, droppedTurns: k.droppedTurns, droppedUnits: k.droppedUnits,
+              revision: k.revision, rolledBackUnits: k.rolledBackUnits, rolledBackTokens: k.rolledBackTokens)
     }
-
     private static func mapMetrics(_ m: ResidentHelperHost.UnitMetrics) -> LiveUnitMetrics {
-        LiveUnitMetrics(
-            msApm: m.msApm,
-            msVpm: m.msVpm,
-            msLlmPrefill: m.msLlmPrefill,
-            msLlmDecode: m.msLlmDecode,
-            msTts: m.msTts,
-            msT2wMel: m.msT2wMel,
-            msT2wVocoder: m.msT2wVocoder,
-            msUnitWall: m.msUnitWall,
-            pendingUnits: m.pendingUnits,
-            rtf: m.rtf
-        )
-    }
-
-    private static func mapSummary(_ s: ResidentHelperHost.SessionSummaryMetrics) -> LiveSessionSummary {
-        LiveSessionSummary(
-            firstAudioMs: s.firstPcmMs,
-            decisionP50Ms: s.decisionP50Ms,
-            decisionP95Ms: s.decisionP95Ms,
-            droppedTurns: s.droppedTurns.map(Int.init),
-            kvPeakUsed: s.kvPeakUsed.map(Int.init)
-        )
+        .init(msApm: m.msApm, msVpm: m.msVpm, msLlmPrefill: m.msLlmPrefill, msLlmDecode: m.msLlmDecode, msTts: m.msTts,
+              msT2wMel: m.msT2wMel, msT2wVocoder: m.msT2wVocoder, msUnitWall: m.msUnitWall, pendingUnits: m.pendingUnits, rtf: m.rtf,
+              visionFrame: m.visionFrame.flatMap { VisionFrameStatus(rawValue: $0.rawValue) })
     }
 }

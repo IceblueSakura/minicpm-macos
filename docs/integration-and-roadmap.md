@@ -26,7 +26,7 @@ flowchart LR
 ## 2. 收敛后的产品与技术边界
 
 1. **多模型按需分工（不限于 Omni）**：
-   - 支持在同一对话流内按任务显式切换专才模型：纯文本/写脚本/长文（如 `MiniCPM5-15B-A2.5B`）、视觉/OCR/文档（如 `MiniCPM-V 4.5 8B` / `V 4.7 35B-A3B`）、全双工语音/看屏幕（如 `MiniCPM-o 4.5`）。
+   - 支持在同一对话流内按任务显式切换专才模型：纯文本/写脚本/长文（如 `MiniCPM5-15B-A2.5B`）、视觉/OCR/文档（如 `MiniCPM-V 4.7 1B` / `V 4.7 35B-A3B`）、全双工语音/看屏幕（如 `MiniCPM-o 4.5`）。
    - 提供一等公民切模型入口（`⌘K` 快捷选择器 + 顶栏 + 输入框旁内联胶囊），展示友好名称、能力标签与当前设备内存适配状态；遇到能力缺口时保留草稿/附件并就地一步引导切模型，**绝不静默切换模型或 `RunPlace`（`I2` / `L4`）**。
 2. **现阶段纯本机、API 严格后置**：
    - 不开发任何 API Key 表单、在线请求通道或云端切换 UI；仅在 [Capabilities.swift](../Packages/MiniCPMDuplexCore/Sources/MiniCPMDuplexCore/Capabilities.swift) 与规则层保留 `RunPlace` / `I1` / `I2` 作为未来可选回退的防返工护栏。
@@ -45,24 +45,24 @@ flowchart LR
 
 ### 轨道 A：真实接入 `omni-duplex`，闭环 `F0-1`（M1 门 1–6）
 
-1. **推进 Submodule 与 Adapter 对接**：
-   - 待用户授权更新子模块时，将 `vendor/omni-duplex` 从当前 `30ef7e4` 推进至已封版基线 `1a2346e`。
-   - 在 [OmniDuplexAdapter.swift](../App/MiniCPM/Adapter/OmniDuplexAdapter.swift) 补齐 `1a2346e` 已就绪接口映射：`pushMedia`（图像帧传递）、`ackPlayback`（播放前沿确认，配合 `F0-2` 因果回滚）、`VisionPolicy`、`SystemPressureMonitor`、`L1VisionIndicator`、`visionFrame` 遥测、`closed.summary_metrics` 与动态 `footprintBytes`。
-2. **补全 `Packages/MiniCPMMacMedia` 真实硬件链路**：
-   - 落地 `AVAudioEngine` + `VoiceProcessingIO` 外放回声消除（16 kHz 采集 + 24 kHz 环形播放、`flushPlaybackImmediately()` 打断瞬时清空、12 Hz 双轨电平采样）；
-   - 将 `mac-media-probe` 既有静态设备探测升级为 `AudioObjectAddPropertyListenerBlock` 实时路由监听（耳机切外放立即触发 `L3` 自动暂停）；
-   - 落地普通会话统一时间轴双轨录制与 `I5` 临时对话零句柄旁路、`I9` 7 秒撤销清理，以及后续 `ScreenCaptureKit` / 相机 `L1` 送帧采集 **[待实测]**。
-3. **签名沙盒端到端验收（Finder 启动）**：
-   - 通过 [build-signed-app.sh](../scripts/build-signed-app.sh) 生成脱离开发目录的自包含签名 `.app`（外传 `--helper` 或用 `LLAMA_CPP_OMNI_DIR` 从 submodule 构建），对照 `../omni-duplex/docs/requirements-and-duplex-session.md` 逐项验证 M1 门 1–6（外放无自激、10–20 分钟稳态滑窗淘汰、拔耳机 `L3`、双轨回放 vs `I5` 零落盘、`Quarantined -> reaped` 隔离、测量真值）。
+1. **推进 Submodule 与 Adapter 对接（已完成）**：
+   - `vendor/omni-duplex` 已推进至 `6f775d7`（包含已封版预集成基线 `1a2346e` 与文档收敛）。
+   - 已在 [OmniDuplexAdapter.swift](../App/MiniCPM/Adapter/OmniDuplexAdapter.swift) 补齐 `pushMedia`（图像帧传递）、`ackPlayback`（播放前沿确认，配合 `F0-2` 因果回滚）、`VisionPolicy`、`SystemPressureMonitor`、`L1VisionIndicator`、`visionFrame` 遥测、`closed.summary_metrics`、8 项必备权重目录校验与动态 `footprintBytes`。
+2. **补全 `Packages/MiniCPMMacMedia` 真实硬件链路（音频/路由/双轨录制已完成，视频采集后续）**：
+   - 已落地 `AVAudioEngine` + `VoiceProcessingIO` 外放回声消除（16 kHz 采集 + 24 kHz 环形播放、`flushPlaybackImmediately()` 打断瞬时清空、12 Hz 双轨电平采样，本机探针实测启用）；
+   - 已将 `mac-media-probe` 升级为 `AudioObjectAddPropertyListenerBlock` 实时路由监听（耳机切外放立即触发 `L3` 自动暂停）；
+   - 已落地普通会话双轨录制与 `I5` 临时对话零句柄旁路、`I9` 7 秒撤销清理（注：`MediaHost` 当前只有 `start/stopAudioCapture`，`L3`/热压力暂停后恢复会开启新录制分段而非续写暂停前分段，后续可按需细化 `pauseAudioCapture`），以及后续 `ScreenCaptureKit` / 相机 `L1` 送帧采集 **[待实测]**。
+3. **签名沙盒端到端验收（Finder 启动，打包已通、真实权重待实测）**：
+   - 已通过 [build-signed-app.sh](../scripts/build-signed-app.sh) 生成自包含签名 `.app` 并通过 `codesign --verify --strict --deep`；下一步在真实 `.app` 中导入本地 `MiniCPM-o-4_5-gguf` 目录，对照 `../omni-duplex/docs/requirements-and-duplex-session.md` 逐项实测 M1 门 1–6 **[待实测]**。
 
-### 轨道 B：App 体验驱动的多模型与精密性能面板验证
+### 轨道 B：App 体验驱动的多模型与精密性能面板验证（已完成并实机界面验证）
 
-1. **模型档案与高保真仿真器（`Packages/MiniCPMDuplexCore`）**：
-   - 新增 `ModelProfile`（区分纯文本/代码、视觉/文档、全双工三类模型能力、16G/32G 内存拟合规则与常驻状态）与平级 `TurnBasedTransport`；
-   - 将当前 Fake 替身升级为高保真 `SimulationRuntime`（真实曲线的各阶段耗时、KV 水位、`RTF`/`tok/s` 波动、热压力升降载及 16 GiB 预算帽模拟），不依赖权重先行验证多模型工作流。
-2. **Chart Token 扩展与精密面板 UI（`minicpm-design` → `MiniCPMDesign` → `MiniCPMDuplexUI`）**：
-   - 在 `minicpm-design` 基于 Flexoki / Radix 方法扩展通过 OKLCH 对比度门禁的图表序列语义色（严禁占用朱砂），经 `scripts/sync-tokens.sh` 同步进 `MiniCPMDesign`；
-   - 在 `MiniCPMDuplexUI` 落地对话内 `⌘K` 切模型 + 能力缺口一步引导、升级版 `⌘I` 微距检查器（`Swift Charts` 瀑布/KV/微图）与 `⌥⌘P` 独立性能监测窗（16G/32G 统一内存地图与本机对照卡）。
+1. **模型档案与高保真仿真器（`Packages/MiniCPMDuplexCore`，已完成）**：
+   - 已落地 `ModelProfile`（`MiniCPM-o 4.5` / `MiniCPM5 15B-A2.5B` / `MiniCPM-V 4.7 1B` / `MiniCPM-V 4.7 35B-A3B`，含 16G/32G 内存拟合与 `I4` 单槽切换）与平级 `TurnBased` 消息通道；
+   - 已落地 `SimulationRuntime`（含 16 GiB 上限模拟、流式回复、能力缺口一步引导、遥测时序与本机对照表）。
+2. **Chart Token 扩展与精密面板 UI（`minicpm-design` → `MiniCPMDesign` → `MiniCPMDuplexUI`，已完成）**：
+   - 已在 `minicpm-design` 基于 Flexoki OKLCH 扩展 4 枚低眩光图表色（`chart-blue` / `chart-violet` / `chart-sage` / `chart-slate`，780 组对比度全过），单向同步进 `MiniCPMDesign`；
+   - 已在 `MiniCPMDuplexUI` 与 `MiniCPMApp` 落地 `⌘K` 切模型 + 能力缺口一步引导、`⌘I` 原生 `Swift Charts` 右侧检查器与 `⌥⌘P` 独立性能监测窗（含 16G/32G 统一内存地图，已于浅色/深色模式真机验证）。
 
 ---
 

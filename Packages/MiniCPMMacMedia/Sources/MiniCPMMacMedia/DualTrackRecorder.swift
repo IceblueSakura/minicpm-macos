@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import MiniCPMDuplexCore
 
@@ -13,8 +14,6 @@ public final class DualTrackRecorder {
     private var activeIsTemporary: Bool = true
     private var userHandle: FileHandle?
     private var modelHandle: FileHandle?
-    private var userFilename: String?
-    private var modelFilename: String?
     private var startedAt: Date?
 
     public init(baseDirectory: URL) {
@@ -22,42 +21,44 @@ public final class DualTrackRecorder {
     }
 
     /// Validates filenames strictly inside `baseDirectory` (Invariant I9 path traversal guard).
-    public static func validateRelativeFilename(_ name: String) throws {
+    public nonisolated static func validateRelativeFilename(_ name: String) throws {
         guard !name.isEmpty,
+              name != ".",
               !name.hasPrefix("/"),
               !name.contains(".."),
               !name.contains("/"),
-              !name.contains("\\")
+              !name.contains("\\"),
+              !name.utf8.contains(0)
         else {
             throw RecordingStorageError.invalidFilename
         }
     }
 
     public func begin(isTemporary: Bool) throws {
-        endAndDiscardHandles()
-        activeIsTemporary = isTemporary
-        activeSessionID = UUID()
-        startedAt = Date()
-
         // Invariant I5: temporary sessions NEVER create directories or file handles.
-        guard !isTemporary else { return }
+        if isTemporary {
+            activeIsTemporary = true
+            return
+        }
 
+        discardUnfinalized()
         try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
-        let id = activeSessionID!.uuidString.lowercased()
-        let userFile = "duplex-\(id)-user-16k.pcm"
-        let modelFile = "duplex-\(id)-model-24k.pcm"
-        try Self.validateRelativeFilename(userFile)
-        try Self.validateRelativeFilename(modelFile)
-
+        let id = UUID()
+        let (userFile, modelFile) = Self.trackNames(id)
         let userURL = baseDirectory.appendingPathComponent(userFile)
         let modelURL = baseDirectory.appendingPathComponent(modelFile)
-        FileManager.default.createFile(atPath: userURL.path, contents: nil)
-        FileManager.default.createFile(atPath: modelURL.path, contents: nil)
-
-        userHandle = try FileHandle(forWritingTo: userURL)
-        modelHandle = try FileHandle(forWritingTo: modelURL)
-        userFilename = userFile
-        modelFilename = modelFile
+        let user = try Self.createTrack(at: userURL)
+        do {
+            modelHandle = try Self.createTrack(at: modelURL)
+        } catch {
+            try? user.close()
+            try? FileManager.default.removeItem(at: userURL)
+            throw error
+        }
+        userHandle = user
+        activeSessionID = id
+        activeIsTemporary = false
+        startedAt = Date()
     }
 
     public func appendUserPCM16k(_ data: Data) {
@@ -71,10 +72,9 @@ public final class DualTrackRecorder {
     }
 
     public func finalize() -> DualTrackRecordingRef? {
+        guard !activeIsTemporary, let id = activeSessionID else { return nil }
         defer { endAndDiscardHandles() }
-        guard !activeIsTemporary, let id = activeSessionID, let userFilename, let modelFilename else {
-            return nil
-        }
+        let (userFilename, modelFilename) = Self.trackNames(id)
         let duration = max(1, Int(Date().timeIntervalSince(startedAt ?? Date()).rounded()))
         return DualTrackRecordingRef(
             id: id,
@@ -86,10 +86,38 @@ public final class DualTrackRecorder {
 
     public func reclaim(_ ref: DualTrackRecordingRef) {
         guard (try? Self.validateRelativeFilename(ref.userTrackFilename)) != nil,
-              (try? Self.validateRelativeFilename(ref.modelTrackFilename)) != nil
+              (try? Self.validateRelativeFilename(ref.modelTrackFilename)) != nil,
+              Self.trackNames(ref.id) == (ref.userTrackFilename, ref.modelTrackFilename),
+              ref.id != activeSessionID
         else { return }
-        try? FileManager.default.removeItem(at: baseDirectory.appendingPathComponent(ref.userTrackFilename))
-        try? FileManager.default.removeItem(at: baseDirectory.appendingPathComponent(ref.modelTrackFilename))
+        unlinkTrack(ref.userTrackFilename)
+        unlinkTrack(ref.modelTrackFilename)
+    }
+
+    private static func trackNames(_ id: UUID) -> (String, String) {
+        let stem = "duplex-\(id.uuidString.lowercased())"
+        return ("\(stem)-user-16k.pcm", "\(stem)-model-24k.pcm")
+    }
+
+    private static func createTrack(at url: URL) throws -> FileHandle {
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR)
+        guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
+    private func discardUnfinalized() {
+        let id = activeSessionID
+        endAndDiscardHandles()
+        if let id {
+            let (user, model) = Self.trackNames(id)
+            unlinkTrack(user)
+            unlinkTrack(model)
+        }
+    }
+
+    private func unlinkTrack(_ name: String) {
+        // Unlike removeItem, unlink cannot recurse if the expected file was replaced by a directory.
+        _ = unlink(baseDirectory.appendingPathComponent(name).path)
     }
 
     private func endAndDiscardHandles() {
@@ -97,9 +125,9 @@ public final class DualTrackRecorder {
         try? modelHandle?.close()
         userHandle = nil
         modelHandle = nil
-        userFilename = nil
-        modelFilename = nil
         activeSessionID = nil
         startedAt = nil
     }
+
+    isolated deinit { discardUnfinalized() }
 }

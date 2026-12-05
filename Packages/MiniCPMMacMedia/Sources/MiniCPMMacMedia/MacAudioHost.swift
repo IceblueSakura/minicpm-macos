@@ -2,8 +2,7 @@ import AVFoundation
 import Foundation
 import MiniCPMDuplexCore
 
-/// macOS hardware audio host scaffolding (`AVAudioEngine` + `VoiceProcessingIO` AEC + CoreAudio L3 route monitoring + dual-track recorder).
-/// Designed to evolve independently in `Packages/MiniCPMMacMedia` with real hardware verification.
+/// Owns the capture graph, hardware route policy boundary, and ordinary-session recording.
 @MainActor
 public final class MacAudioHost: MediaHost {
     public private(set) var captureTruth = HardwareCaptureTruth()
@@ -11,55 +10,156 @@ public final class MacAudioHost: MediaHost {
     public var onCaptureTruthChanged: (@MainActor (HardwareCaptureTruth) -> Void)?
     public var onRouteTransition: (@MainActor (AudioRouteTransition) -> Void)?
     public var onWaveSample: (@MainActor (WaveLevelSample) -> Void)?
+    public var onCapturedAudioUnit: (@MainActor (Data) -> Void)?
+    public var onPlayedFramesAdvanced: (@MainActor (UInt64, UInt64, UInt64) -> Void)?
 
     private let recorder: DualTrackRecorder
-    private var isEngineRunning = false
-    private var isMicMutedFlag = false
-
-    public init(recordingsDirectory: URL) {
-        self.recorder = DualTrackRecorder(baseDirectory: recordingsDirectory)
-        self.currentOutputRoute = CoreAudioRouteInspector.currentDefaultOutput().route
+    private var graph: AudioEngineGraph?
+    private var meter: Task<Void, Never>?
+    private var captureGeneration: UInt64 = 0
+    private var isMicMuted = false
+    private var isTemporary = true
+    private var lastKnownRoute: AudioOutputRoute
+    private lazy var routeObserver = CoreAudioRouteObserver { [weak self] snapshot in
+        self?.applyRoute(snapshot.route)
     }
 
-    public func refreshRoute() {
-        let next = CoreAudioRouteInspector.currentDefaultOutput().route
-        let transition = AudioRouteTransition.classify(from: currentOutputRoute, to: next)
+    public init(recordingsDirectory: URL) {
+        recorder = DualTrackRecorder(baseDirectory: recordingsDirectory)
+        let route = CoreAudioRouteInspector.currentDefaultOutput().route
+        currentOutputRoute = route
+        lastKnownRoute = route
+        routeObserver.startObserving()
+    }
+
+    public func refreshRoute() { applyRoute(CoreAudioRouteInspector.currentDefaultOutput().route) }
+
+    private func applyRoute(_ next: AudioOutputRoute) {
+        guard next != currentOutputRoute else { return }
+        // HAL can briefly report no device while switching: do not lose a prior private route.
+        let transition = AudioRouteTransition.classify(from: lastKnownRoute, to: next)
         currentOutputRoute = next
+        if next != .unknown { lastKnownRoute = next }
+        if case .privateToPublic = transition { flushPlaybackImmediately() }
         onRouteTransition?(transition)
     }
 
     public func startAudioCapture(isTemporary: Bool) throws {
-        try recorder.begin(isTemporary: isTemporary)
-        isEngineRunning = true
-        captureTruth.micCapturing = !isMicMutedFlag
-        onCaptureTruthChanged?(captureTruth)
+        if graph?.isRunning == true, self.isTemporary == isTemporary { return }
+        stopAudioCapture()
+        let generation = captureGeneration
+        let status = routeObserver.startObserving()
+        guard status == 0 else { throw CaptureError.routeObserver(status) }
+        refreshRoute()
+        // A private-to-public refresh can synchronously stop capture through the Core callback.
+        guard captureGeneration == generation else { throw CaptureError.routeInterruptedCapture }
+        let permission = AVCaptureDevice.authorizationStatus(for: .audio)
+        guard permission != .denied, permission != .restricted else { throw CaptureError.microphonePermission }
+        let graph = try AudioEngineGraph.start(muted: isMicMuted, records: !isTemporary)
+        do {
+            if !isTemporary { try recorder.begin(isTemporary: false) }
+        } catch {
+            graph.stop()
+            throw error
+        }
+        self.isTemporary = isTemporary
+        self.graph = graph
+        meter = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(83)) } catch { return }
+                self?.publishAudio()
+            }
+        }
+        updateCaptureTruth()
     }
 
     public func stopAudioCapture() {
-        isEngineRunning = false
-        captureTruth = HardwareCaptureTruth()
-        onCaptureTruthChanged?(captureTruth)
+        captureGeneration &+= 1
+        meter?.cancel()
+        meter = nil
+        if let graph {
+            graph.stop()
+            flushPlaybackImmediately()
+            let recorded = graph.microphone.drain(includeRecordingTail: true).recording
+            if !isTemporary { for chunk in recorded { recorder.appendUserPCM16k(chunk) } }
+            self.graph = nil
+        }
+        updateCaptureTruth()
     }
 
     public func setMicMuted(_ muted: Bool) {
-        isMicMutedFlag = muted
-        captureTruth.micCapturing = isEngineRunning && !muted
-        onCaptureTruthChanged?(captureTruth)
+        isMicMuted = muted
+        graph?.setMuted(muted)
+        updateCaptureTruth()
     }
 
-    public func enqueueModelPlayback(_ pcm24k: Data) {
-        recorder.appendModelPCM24k(pcm24k)
+    public func enqueueModelPlayback(_ pcm24k: Data, unitSeq: UInt64, epoch: UInt64) {
+        graph?.playback.enqueue(pcm24k, unitSeq: unitSeq, epoch: epoch)
     }
 
     public func flushPlaybackImmediately() {
-        // Real AVAudioPlayerNode / ring buffer flush lands in M1 hardware audio pass.
+        guard let playback = graph?.playback else { return }
+        let final = playback.flush()
+        let output = playback.drain()
+        publishPlayback(output.advances, recording: output.recording)
+        if output.advances.isEmpty, let final {
+            onPlayedFramesAdvanced?(final.unitSeq, final.epoch, final.playedFrames)
+        }
+        let you = captureTruth.micCapturing && graph?.isRunning == true ? lastUserLevel : 0
+        onWaveSample?(WaveLevelSample(you: you, model: 0))
     }
 
     public func finalizeRecording() -> DualTrackRecordingRef? {
-        recorder.finalize()
+        guard !isTemporary else { return nil }
+        stopAudioCapture()
+        return recorder.finalize()
     }
 
-    public func reclaimRecording(_ ref: DualTrackRecordingRef) {
-        recorder.reclaim(ref)
+    public func reclaimRecording(_ ref: DualTrackRecordingRef) { recorder.reclaim(ref) }
+
+    private var lastUserLevel = 0.0
+
+    private func updateCaptureTruth() {
+        let micCapturing = graph?.isRunning == true && !isMicMuted && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        guard captureTruth.micCapturing != micCapturing else { return }
+        captureTruth.micCapturing = micCapturing
+        if !micCapturing { lastUserLevel = 0 }
+        onCaptureTruthChanged?(captureTruth)
+    }
+
+    private func publishAudio() {
+        guard let graph else { return }
+        guard graph.isRunning else { stopAudioCapture(); return }
+        updateCaptureTruth()
+        let input = graph.microphone.drain()
+        let output = graph.playback.drain()
+        if !isTemporary { for chunk in input.recording { recorder.appendUserPCM16k(chunk) } }
+        publishPlayback(output.advances, recording: output.recording)
+        for unit in input.live where self.graph === graph && captureTruth.micCapturing { onCapturedAudioUnit?(unit) }
+        lastUserLevel = captureTruth.micCapturing ? input.rms : 0
+        onWaveSample?(WaveLevelSample(you: lastUserLevel, model: output.rms, overlap: lastUserLevel > 0.02 && output.rms > 0.02))
+    }
+
+    private func publishPlayback(_ advances: [PlaybackRingBuffer.Advance], recording: Data?) {
+        if !isTemporary, let recording, !recording.isEmpty { recorder.appendModelPCM24k(recording) }
+        for (seq, epoch, frames) in advances { onPlayedFramesAdvanced?(seq, epoch, frames) }
+    }
+
+    isolated deinit {
+        meter?.cancel()
+        graph?.stop()
+        routeObserver.stop()
+    }
+
+    private enum CaptureError: LocalizedError {
+        case routeObserver(Int32), routeInterruptedCapture, microphonePermission
+
+        var errorDescription: String? {
+            switch self {
+            case .routeObserver(let status): "无法监听 macOS 音频输出切换（CoreAudio \(status)）。"
+            case .routeInterruptedCapture: "音频输出已切换到扬声器，麦克风保持暂停。"
+            case .microphonePermission: "无法访问麦克风，请在「系统设置 → 隐私与安全性 → 麦克风」中授权。"
+            }
+        }
     }
 }
