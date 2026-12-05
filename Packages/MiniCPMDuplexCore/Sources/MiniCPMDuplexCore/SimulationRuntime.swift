@@ -10,6 +10,7 @@ public final class SimulationRuntime: AssistantRuntime {
     public init() {}
 
     private var bundleLoaded = false
+    private var voiceProfile: VoiceProfileRequest?
     private var live: Live?
     private var turn: Task<Void, Never>?
     private var tier: VisionTier = .audioOnly
@@ -38,6 +39,7 @@ public final class SimulationRuntime: AssistantRuntime {
         if request != nil { onEvent?(.bundleLoading(stage: "validating", progress: 0.2)) }
         try checkFit(profile, nCtx: request?.params.nCtx ?? 4096)
         selectedModel = profile
+        voiceProfile = nil
         tier = request?.enableVision == true && profile.capabilities.contains(.visionStillFrame) ? .full : .audioOnly
         bundleLoaded = true
         onEvent?(.bundleReady(modelName: profile.displayName, helperFootprintBytes: profile.estimatedWeightBytes))
@@ -49,7 +51,16 @@ public final class SimulationRuntime: AssistantRuntime {
     public func unloadBundle() async throws {
         guard live == nil, turn == nil else { throw StoreActionRejection.invalidState }
         bundleLoaded = false
+        voiceProfile = nil
         onEvent?(.bundleUnloaded(helperFootprintBytes: nil))
+    }
+
+    public func setVoice(_ profile: VoiceProfileRequest) async throws {
+        guard bundleLoaded, live == nil, turn == nil else { throw StoreActionRejection.invalidState }
+        guard selectedModel.capabilities.contains(.voiceCloning) else { throw StoreActionRejection.capabilityUnavailable(.voiceCloning) }
+        let state = profile.simulatedState(reusing: voiceProfile)
+        voiceProfile = profile
+        onEvent?(.voiceState(state, footprintBytes: footprint))
     }
 
     private var vision: VisionRuntimeState {
@@ -80,25 +91,37 @@ public final class SimulationRuntime: AssistantRuntime {
         offerCredit()
     }
     public func pushAudioUnit(_ pcm16k: Data, imageJPEG: Data?, forceListen: Bool) async throws {
-        guard var session = live, !session.suspended, pressure != .critical, pcm16k.count == 32_000 else {
+        try await pushMediaUnit(pcm16k: pcm16k, imageJPEG: imageJPEG, maxSliceNums: 1, userText: nil, forceListen: forceListen)
+    }
+
+    public func pushMediaUnit(pcm16k: Data?, imageJPEG: Data?, maxSliceNums: Int, userText: String?, forceListen: Bool) async throws {
+        guard var session = live, !session.suspended, pressure != .critical,
+              pcm16k.map({ $0.count == 32_000 }) ?? true,
+              pcm16k != nil || imageJPEG?.isEmpty == false || userText?.isEmpty == false else {
             throw StoreActionRejection.invalidState
         }
         session.units += 1
         let seq = session.units, epoch = session.epoch, state = vision
         let frame: VisionFrameStatus? = imageJPEG.map { _ in
             if !state.visionLoaded { return .skippedAudioOnly }
-            return seq.isMultiple(of: UInt64(state.effectiveStride)) ? .encoded : .skippedThrottled
+            return pcm16k == nil || seq.isMultiple(of: UInt64(state.effectiveStride)) ? .encoded : .skippedThrottled
         }
-        let speak = !forceListen && !session.forceListen && seq > UInt64(max(0, session.params.startupListenUnits)) &&
+        let directReply = if frame == .encoded && pcm16k == nil { "我已收到高清画面，可以根据画面继续讨论。" }
+            else if let userText, !userText.isEmpty { "我已收到文字补充：\(userText)" }
+            else { "" }
+        let audioReply = seq > UInt64(max(0, session.params.startupListenUnits)) &&
             Double((seq - 1) % 5) >= 2 + min(2, max(0, session.params.listenProbScale))
-        let apm = 28 + Double(seq % 7), vpm: Double? = frame == .encoded ? 71 : nil
-        let wall = apm + (vpm ?? 0) + 67 + (speak ? 212 : 0)
+        let speak = !forceListen && !session.forceListen && (!directReply.isEmpty || (pcm16k != nil && audioReply))
+        let reply = speak ? (directReply.isEmpty ? "我在听，可以继续。" : directReply) : ""
+        let apm = pcm16k.map { _ in 28 + Double(seq % 7) }, vpm: Double? = frame == .encoded ? 71 : nil
+        let wall = (apm ?? 0) + (vpm ?? 0) + 67 + (speak ? 212 : 0)
         let metrics = LiveUnitMetrics(msApm: apm, msVpm: vpm, msLlmPrefill: 43, msLlmDecode: speak ? 91 : 24,
                                       msTts: speak ? 69 : nil, msT2wMel: speak ? 32 : nil, msT2wVocoder: speak ? 44 : nil,
-                                      msUnitWall: wall, pendingUnits: 0, rtf: wall / 1000, visionFrame: frame)
+                                      msUnitWall: wall, pendingUnits: 0, rtf: pcm16k.map { _ in wall / 1000 }, visionFrame: frame,
+                                      visionSlices: frame == .encoded ? min(max(1, maxSliceNums), 4) : nil)
         if speak { session.speakUnits += 1; session.firstAudioMs = session.firstAudioMs ?? wall }
         live = session
-        onEvent?(.decision(kind: speak ? .speak : .listen, text: speak ? "我在听，可以继续。" : "",
+        onEvent?(.decision(kind: speak ? .speak : .listen, text: reply,
                            kv: session.kv, metrics: metrics, unitSeq: seq, epoch: epoch))
         onEvent?(.unitMetrics(metrics, helperFootprintBytes: footprint, unitSeq: seq, epoch: epoch))
         if speak { onEvent?(.audioPCM24k(unitSeq: seq, epoch: epoch, data: Data(count: 24_000), final: true)) }
@@ -133,6 +156,7 @@ public final class SimulationRuntime: AssistantRuntime {
     }
     public func abortAndTerminate() async {
         if live != nil { live = nil; onEvent?(.closed(summary: nil, helperFootprintBytes: nil)) }
+        voiceProfile = nil
         if bundleLoaded { bundleLoaded = false; onEvent?(.bundleUnloaded(helperFootprintBytes: nil)) }
         await cancelTurnGeneration()
         onEvent?(.processReaped)

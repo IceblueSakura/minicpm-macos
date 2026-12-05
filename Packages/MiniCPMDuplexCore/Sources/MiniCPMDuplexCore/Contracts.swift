@@ -50,6 +50,7 @@ public enum RuntimeEvent: Sendable, Equatable {
     case unitMetrics(LiveUnitMetrics, helperFootprintBytes: UInt64?, unitSeq: UInt64? = nil, epoch: UInt64? = nil)
     case audioPCM24k(unitSeq: UInt64, epoch: UInt64, data: Data, final: Bool)
     case visionState(VisionRuntimeState, footprintBytes: UInt64?)
+    case voiceState(VoiceRuntimeState, footprintBytes: UInt64?)
     case playbackAcked(unitSeq: UInt64, epoch: UInt64, playedFrames: UInt64)
     case turnTextDelta(messageID: UUID, delta: String, isThinking: Bool)
     case turnCompleted(messageID: UUID, metrics: TurnMetrics, footprintBytes: UInt64?)
@@ -78,6 +79,8 @@ public protocol AssistantRuntime: AnyObject {
     func unloadBundle() async throws
     func startLiveSession(_ request: SessionStartRequest) async throws
     func pushAudioUnit(_ pcm16k: Data, imageJPEG: Data?, forceListen: Bool) async throws
+    func pushMediaUnit(pcm16k: Data?, imageJPEG: Data?, maxSliceNums: Int, userText: String?, forceListen: Bool) async throws
+    func setVoice(_ profile: VoiceProfileRequest) async throws
     func interrupt() async throws
     func setForceListen(_ enabled: Bool) async throws
     func updateLiveParams(listenProbScale: Double) async throws
@@ -101,6 +104,13 @@ public protocol AssistantRuntime: AnyObject {
 }
 
 public extension AssistantRuntime {
+    func pushMediaUnit(pcm16k: Data?, imageJPEG: Data?, maxSliceNums: Int, userText: String?, forceListen: Bool) async throws {
+        guard let pcm16k else { throw StoreActionRejection.capabilityUnavailable(.duplexTextInject) }
+        try await pushAudioUnit(pcm16k, imageJPEG: imageJPEG, forceListen: forceListen)
+    }
+    func setVoice(_ profile: VoiceProfileRequest) async throws {
+        throw StoreActionRejection.capabilityUnavailable(.voiceCloning)
+    }
     func ackPlayback(unitSeq: UInt64, epoch: UInt64, playedFrames: UInt64) async throws {}
     func setVisionEnabled(_ enabled: Bool) async throws {
         try await setVisionTier(enabled ? .full : .audioOnly, stride: nil)

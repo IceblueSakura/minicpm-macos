@@ -1,10 +1,13 @@
 import AppKit
+import CoreGraphics
+import ImageIO
 import MiniCPMDesign
 import MiniCPMDuplexCore
 import MiniCPMDuplexUI
 import MiniCPMMacMedia
 import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 @Observable
@@ -67,7 +70,7 @@ struct MiniCPMApp: App {
         let createdStore = DuplexSessionStore(
             runtime: adapter,
             mediaHost: mediaHost,
-            platformVerified: [.liveVoice, .visionStillFrame, .localDirectoryImport]
+            platformVerified: [.liveVoice, .visionStillFrame, .screenSharing, .duplexTextInject, .voiceCloning, .localDirectoryImport]
         )
         adapter.onSystemPressureChanged = { [weak createdStore] level in
             Task { await createdStore?.applySystemPressure(level) }
@@ -159,7 +162,8 @@ private struct MiniCPMCommands: Commands {
 private struct MacMainWindowView: View {
     @Environment(\.openWindow) private var openWindow
     @SceneStorage("mac.showsInspector") private var showsInspector = false
-    @State private var importErrorMessage: String?
+    @State private var actionErrorMessage: String?
+    @State private var isPerformingVoiceAction = false
     @Bindable var prefs: AppPreferences
     @Bindable var store: DuplexSessionStore
     let companion: MacCompanionPanelController
@@ -169,12 +173,19 @@ private struct MacMainWindowView: View {
             store: store,
             onChooseModelDirectory: { Task { await pickModelDirectory() } },
             onToggleCompanionHUD: toggleCompanion,
-            onOpenPerformanceMonitor: openPerformanceMonitor
+            onOpenPerformanceMonitor: openPerformanceMonitor,
+            onCaptureHDScreenFrame: captureHDScreenFrame,
+            onChooseHDImageFrame: chooseHDImageFrame
         )
         .frame(minWidth: 680, minHeight: 520)
         .inspector(isPresented: $showsInspector) {
-            DuplexInspectorView(store: store, onOpenPerformanceMonitor: openPerformanceMonitor)
-                .inspectorColumnWidth(min: 260, ideal: 296, max: 360)
+            DuplexInspectorView(
+                store: store,
+                onOpenPerformanceMonitor: openPerformanceMonitor,
+                onChooseVoiceFile: { Task { await pickVoiceFile() } },
+                onResetDefaultVoice: { Task { await resetDefaultVoice() } }
+            )
+            .inspectorColumnWidth(min: 260, ideal: 296, max: 360)
         }
         .toolbar {
             ToolbarItemGroup {
@@ -191,10 +202,10 @@ private struct MacMainWindowView: View {
                     .keyboardShortcut("i")
             }
         }
-        .alert("无法导入本地模型", isPresented: Binding(
-            get: { importErrorMessage != nil },
-            set: { if !$0 { importErrorMessage = nil } }
-        ), presenting: importErrorMessage) { _ in
+        .alert("操作未完成", isPresented: Binding(
+            get: { actionErrorMessage != nil },
+            set: { if !$0 { actionErrorMessage = nil } }
+        ), presenting: actionErrorMessage) { _ in
             Button("好", role: .cancel) {}
         } message: { message in
             Text(message)
@@ -240,6 +251,168 @@ private struct MacMainWindowView: View {
         companion.toggle()
     }
 
+    private func captureHDScreenFrame() async throws -> Data {
+        guard store.runtime is SimulationRuntime else {
+            return try await ScreenFrameCapture.captureDisplayJPEG()
+        }
+        guard let context = CGContext(data: nil, width: 320, height: 180, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
+            throw ScreenFrameCapture.CaptureError.encodingFailed
+        }
+        context.setFillColor(red: 0.15, green: 0.19, blue: 0.20, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 320, height: 180))
+        context.setFillColor(red: 0.81, green: 0.77, blue: 0.65, alpha: 1)
+        for (row, width) in [240, 180, 210].enumerated() {
+            context.fill(CGRect(x: 32, y: 122 - row * 32, width: width, height: 12))
+        }
+        guard let image = context.makeImage() else { throw ScreenFrameCapture.CaptureError.encodingFailed }
+        return try ScreenFrameCapture.encodeBoundedJPEG(image)
+    }
+
+    private func chooseHDImageFrame() async throws -> Data {
+        let url = try await chooseFile(title: "选取高清图片", allowedContentTypes: [.png, .jpeg])
+        defer { url.stopAccessingSecurityScopedResource() }
+        try Task.checkCancellation()
+        return try await Self.loadHDImage(url)
+    }
+
+    @concurrent
+    private nonisolated static func loadHDImage(_ url: URL) async throws -> Data {
+        let data = try Data(contentsOf: url)
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let type = CGImageSourceGetType(source), CGImageSourceGetCount(source) > 0,
+              type == UTType.jpeg.identifier as CFString || type == UTType.png.identifier as CFString else {
+            throw WindowActionError.invalidImage
+        }
+        let ext = url.pathExtension.lowercased()
+        if (ext == "jpg" || ext == "jpeg"), type == UTType.jpeg.identifier as CFString, data.count <= 4 * 1024 * 1024 {
+            return data
+        }
+        // Match the capture encoder's long edge without decoding an oversized image at full resolution.
+        let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                       kCGImageSourceCreateThumbnailWithTransform: true,
+                       kCGImageSourceThumbnailMaxPixelSize: 1600] as CFDictionary
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else {
+            throw WindowActionError.invalidImage
+        }
+        return try ScreenFrameCapture.encodeBoundedJPEG(image)
+    }
+
+    private func chooseFile(title: String, allowedContentTypes: [UTType]) async throws -> URL {
+        let panel = NSOpenPanel()
+        panel.title = title
+        panel.allowedContentTypes = allowedContentTypes
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        let response = await withCheckedContinuation { continuation in
+            panel.begin { continuation.resume(returning: $0) }
+        }
+        guard response == .OK, let url = panel.url else { throw CancellationError() }
+        return url
+    }
+
+    private func pickVoiceFile() async {
+        await runVoiceAction {
+            let isSimulation = store.runtime is SimulationRuntime
+            guard isSimulation || !store.isTemporary else { throw WindowActionError.temporaryVoiceCache }
+            let url = try await chooseFile(title: "选择参考音色 WAV", allowedContentTypes: [.wav])
+            defer { url.stopAccessingSecurityScopedResource() }
+            try requireVoiceSwitchAvailable()
+            let displayName = url.deletingPathExtension().lastPathComponent
+            let referenceURL: URL
+            if isSimulation {
+                referenceURL = url
+            } else {
+                // The toolbar can change temporary mode while the open panel is awaiting a selection.
+                guard !store.isTemporary else { throw WindowActionError.temporaryVoiceCache }
+                referenceURL = try Self.cacheVoiceFile(url, named: displayName)
+            }
+            try await store.setVoiceProfile(VoiceProfileRequest(displayName: displayName, referenceAudioURL: referenceURL))
+        }
+    }
+
+    private func resetDefaultVoice() async {
+        await runVoiceAction {
+            let url: URL
+            if store.runtime is SimulationRuntime {
+                url = URL(fileURLWithPath: "/tmp/minicpm-sim/default_ref_audio.wav")
+            } else {
+                guard let bundled = Bundle.main.url(forResource: "default_ref_audio", withExtension: "wav") else {
+                    throw OmniDuplexAdapter.AdapterError.missingReferenceAudio
+                }
+                url = bundled
+            }
+            try await store.setVoiceProfile(VoiceProfileRequest(displayName: "默认参考音色", referenceAudioURL: url))
+        }
+    }
+
+    private func runVoiceAction(_ action: () async throws -> Void) async {
+        guard !isPerformingVoiceAction else { return }
+        isPerformingVoiceAction = true
+        defer { isPerformingVoiceAction = false }
+        do {
+            try requireVoiceSwitchAvailable()
+            try await action()
+        } catch is CancellationError {
+            // Dismissing the file picker is not a failure.
+        } catch let rejection as StoreActionRejection {
+            actionErrorMessage = Self.actionMessage(rejection)
+        } catch {
+            actionErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func requireVoiceSwitchAvailable() throws {
+        guard !store.isLiveNonEnded else { throw StoreActionRejection.liveSessionBlocksGlobalSwitch }
+        guard case .loaded = store.bundleState, !store.isGeneratingTurn, store.canReloadOrStartModel else {
+            throw StoreActionRejection.invalidState
+        }
+        guard store.capabilities.allows(.voiceCloning) else { throw StoreActionRejection.capabilityUnavailable(.voiceCloning) }
+    }
+
+    private static func cacheVoiceFile(_ url: URL, named displayName: String) throws -> URL {
+        let source = url.resolvingSymlinksInPath()
+        guard try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw WindowActionError.invalidVoiceFile
+        }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_ "))
+        let sanitized = displayName.components(separatedBy: allowed.inverted).joined(separator: "_")
+        let name = String(sanitized.unicodeScalars.prefix(60)).trimmingCharacters(in: .whitespaces)
+        let manager = FileManager.default
+        let directory = try manager.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                        appropriateFor: nil, create: true)
+            .appendingPathComponent("MiniCPM/Voices", isDirectory: true)
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        let filename = "\(name.isEmpty ? "voice" : name).wav"
+        let destination = directory.appendingPathComponent(filename)
+        // Stage the copy on the same volume before making it visible to the inherited sandbox helper.
+        let staging = try manager.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                      appropriateFor: directory, create: true)
+        defer { try? manager.removeItem(at: staging) }
+        let staged = staging.appendingPathComponent(filename)
+        try manager.copyItem(at: source, to: staged)
+        if manager.fileExists(atPath: destination.path) {
+            _ = try manager.replaceItemAt(destination, withItemAt: staged, backupItemName: nil, options: .usingNewMetadataOnly)
+        } else {
+            try manager.moveItem(at: staged, to: destination)
+        }
+        return destination
+    }
+
+    private enum WindowActionError: LocalizedError {
+        case invalidImage, invalidVoiceFile, temporaryVoiceCache
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidImage: "无法读取图片，请选择有效的 PNG 或 JPEG 文件。"
+            case .invalidVoiceFile: "无法读取参考音色，请选择可读取的 WAV 文件。"
+            case .temporaryVoiceCache: "临时对话禁止写入本地音色缓存，请先关闭临时对话模式。"
+            }
+        }
+    }
+
     private func pickModelDirectory() async {
         let panel = NSOpenPanel()
         panel.title = "选择本地模型目录"
@@ -256,7 +429,7 @@ private struct MacMainWindowView: View {
                 validation = try OmniDuplexAdapter.validateOmniDirectory(directory)
             } catch {
                 directory.stopAccessingSecurityScopedResource()
-                importErrorMessage = error.localizedDescription
+                actionErrorMessage = error.localizedDescription
                 return
             }
             do {
@@ -269,22 +442,22 @@ private struct MacMainWindowView: View {
             } catch let rejection as StoreActionRejection {
                 // The store rejected before calling the adapter, so it did not consume the grant.
                 directory.stopAccessingSecurityScopedResource()
-                importErrorMessage = Self.modelImportMessage(rejection)
+                actionErrorMessage = Self.actionMessage(rejection)
             } catch {
-                importErrorMessage = error.localizedDescription
+                actionErrorMessage = error.localizedDescription
             }
         } else if store.runtime is SimulationRuntime {
             defer { directory.stopAccessingSecurityScopedResource() }
             do {
                 try await store.loadModel(simulationLoadRequest(directory: directory))
             } catch let rejection as StoreActionRejection {
-                importErrorMessage = Self.modelImportMessage(rejection)
+                actionErrorMessage = Self.actionMessage(rejection)
             } catch {
-                importErrorMessage = error.localizedDescription
+                actionErrorMessage = error.localizedDescription
             }
         } else {
             directory.stopAccessingSecurityScopedResource()
-            importErrorMessage = "当前推理引擎不支持导入本地模型。"
+            actionErrorMessage = "当前推理引擎不支持导入本地模型。"
         }
     }
 
@@ -297,7 +470,7 @@ private struct MacMainWindowView: View {
         )
     }
 
-    private static func modelImportMessage(_ rejection: StoreActionRejection) -> String {
+    private static func actionMessage(_ rejection: StoreActionRejection) -> String {
         switch rejection {
         case .liveSessionBlocksGlobalSwitch: "请先结束实时会话。"
         case .waitingForHelperReap: "本机推理进程正在回收，请稍后重试。"
@@ -305,7 +478,7 @@ private struct MacMainWindowView: View {
         case .capabilityUnavailable: "当前模型、推理引擎或设备不支持此操作。"
         case .insufficientMemory(.contextTooLong): "请缩短上下文长度以满足模型限制与内存预算。"
         case .insufficientMemory: "当前模型超出安全内存预算。"
-        case .invalidState: "当前运行状态不允许导入，请等待正在进行的操作结束后重试。"
+        case .invalidState: "当前运行状态不允许此操作，请等待正在进行的操作结束后重试。"
         }
     }
 }

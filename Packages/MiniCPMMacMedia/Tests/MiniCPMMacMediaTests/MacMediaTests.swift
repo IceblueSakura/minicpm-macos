@@ -1,12 +1,39 @@
 import CoreAudio
+import CoreGraphics
 import Foundation
+import ImageIO
 import MiniCPMDuplexCore
 import Testing
+import UniformTypeIdentifiers
 @testable import MiniCPMMacMedia
 
 @MainActor
 @Suite("MiniCPMMacMedia Route & I5/I9 Storage Guarantees")
 struct MacMediaTests {
+    @Test("Screen frame JPEG caps both resolution and byte count in memory")
+    func testBoundedScreenJPEG() throws {
+        let context = try #require(CGContext(data: nil, width: 1920, height: 960, bitsPerComponent: 8, bytesPerRow: 0,
+                                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.setFillColor(red: 0.25, green: 0.5, blue: 0.75, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 1920, height: 960))
+        let image = try #require(context.makeImage())
+
+        let jpeg = try ScreenFrameCapture.encodeBoundedJPEG(image)
+        #expect(jpeg.count <= 4 * 1024 * 1024)
+        let source = try #require(CGImageSourceCreateWithData(jpeg as CFData, nil))
+        #expect(CGImageSourceGetType(source) as String? == UTType.jpeg.identifier)
+        let decoded = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        #expect(decoded.width == 1600 && decoded.height == 800)
+
+        let compressed = try ScreenFrameCapture.encodeBoundedJPEG(image, maxBytes: 2048)
+        #expect(jpeg.count > 2048 && compressed.count <= 2048)
+        let compressedSource = try #require(CGImageSourceCreateWithData(compressed as CFData, nil))
+        #expect(CGImageSourceCreateImageAtIndex(compressedSource, 0, nil) != nil)
+        #expect(throws: ScreenFrameCapture.CaptureError.byteLimitTooSmall) {
+            try ScreenFrameCapture.encodeBoundedJPEG(image, maxBytes: 1)
+        }
+    }
+
     @Test("L3 route classification distinguishes private headphones from speakers")
     func testRouteClassification() {
         #expect(CoreAudioRouteInspector.classify(name: "AirPods Pro", transportType: kAudioDeviceTransportTypeBluetooth) == .privateHeadphones)

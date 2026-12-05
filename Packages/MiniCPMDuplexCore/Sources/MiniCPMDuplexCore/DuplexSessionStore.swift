@@ -56,6 +56,7 @@ public final class DuplexSessionStore {
     public private(set) var pauseReason: LivePauseReason?
     public private(set) var currentPressure: PressureLevel = .nominal
     public private(set) var visionState: VisionRuntimeState?
+    public private(set) var voiceState: VoiceRuntimeState?
     private var currentVisionFrame: VisionFrameStatus?
 
     // Hardware capture truth (Invariant L1)
@@ -81,11 +82,19 @@ public final class DuplexSessionStore {
     public private(set) var lastPlaybackAck: (unitSeq: UInt64, epoch: UInt64, playedFrames: UInt64)?
 
     private typealias PlaybackPosition = (unitSeq: UInt64, epoch: UInt64, playedFrames: UInt64)
+    private struct DirectUnit {
+        let id = UUID()
+        let imageJPEG: Data?
+        let maxSliceNums: Int
+        let userText: String?
+        var requestingVisionTier = false
+    }
+    @ObservationIgnored private var pendingDirectUnit: DirectUnit?
     @ObservationIgnored private var pendingAudioUnit: Data?
     @ObservationIgnored private var pendingImageJPEG: Data?
     @ObservationIgnored private var lastConsumedCredit: UInt64?
     @ObservationIgnored private var currentMetricsUnit: UInt64?
-    @ObservationIgnored private var inputTask: Task<Void, Never>?
+    @ObservationIgnored private var inputTask: Task<Void, any Error>?
     @ObservationIgnored private var playbackAckTask: Task<Void, Never>?
     @ObservationIgnored private var pendingPlaybackAcks: [PlaybackPosition] = []
     @ObservationIgnored private var latestPlayedPosition: PlaybackPosition?
@@ -235,6 +244,17 @@ public final class DuplexSessionStore {
         }
     }
 
+    public func setVoiceProfile(_ profile: VoiceProfileRequest) async throws {
+        guard !isLiveNonEnded else { throw StoreActionRejection.liveSessionBlocksGlobalSwitch }
+        guard !isGeneratingTurn, !modelOperationInProgress, case .loaded = bundleState else {
+            throw StoreActionRejection.invalidState
+        }
+        guard capabilities.allows(.voiceCloning) else { throw StoreActionRejection.capabilityUnavailable(.voiceCloning) }
+        modelOperationInProgress = true
+        defer { modelOperationInProgress = false }
+        try await runtime.setVoice(profile)
+    }
+
     public func startLiveSession(systemPrompt: String = "") async throws {
         guard capabilities.allows(.liveVoice) else { throw StoreActionRejection.capabilityUnavailable(.liveVoice) }
         guard case .loaded = bundleState, !isLiveNonEnded, !liveClosing, !isSuspending, !isResuming,
@@ -254,6 +274,7 @@ public final class DuplexSessionStore {
         lastPlaybackAck = nil
         livePeakMemoryBytes = nil
         liveLastRTF = nil
+        visionState = nil
         resetLivePipeline(epoch: 0)
 
         let request = SessionStartRequest(sessionID: UUID().uuidString, scene: scene, systemPrompt: systemPrompt, params: params)
@@ -269,6 +290,7 @@ public final class DuplexSessionStore {
     public func interruptResponse() async throws {
         guard lifecycle == .active, !liveClosing, !playbackControlInProgress else { return }
         playbackControlInProgress = true
+        pendingDirectUnit = nil
         defer { finishPlaybackControl() }
         try await stopPlaybackAndFlushAcks()
         guard lifecycle == .active, !liveClosing else { return }
@@ -319,6 +341,7 @@ public final class DuplexSessionStore {
         lifecycle = .paused
         mediaHost.stopAudioCapture()
         turnState = .paused
+        pendingDirectUnit = nil
         pendingAudioUnit = nil
         pendingImageJPEG = nil
         currentVisionFrame = nil
@@ -329,7 +352,7 @@ public final class DuplexSessionStore {
     private func suspendAfterPausing() async {
         defer { isSuspending = false }
         let session = liveSessionID
-        await inputTask?.value
+        _ = await inputTask?.result
         guard lifecycle == .paused, liveSessionID == session, !liveClosing else { return }
         do { try await runtime.suspend() } catch { lastRuntimeError = error.localizedDescription }
     }
@@ -375,8 +398,9 @@ public final class DuplexSessionStore {
         mediaHost.flushPlaybackImmediately()
         lastRecording = isTemporary ? nil : mediaHost.finalizeRecording()
         if isTemporary { transcript.removeAll() }
+        pendingDirectUnit = nil
         pendingAudioUnit = nil
-        await inputTask?.value
+        _ = await inputTask?.result
         if isLiveNonEnded {
             do { try await runtime.finish() } catch { lastRuntimeError = error.localizedDescription }
         }
@@ -404,6 +428,7 @@ public final class DuplexSessionStore {
         residentModelIDs.removeAll()
         bundleState = .unloaded
         visionState = nil
+        voiceState = nil
         footprint.helperBytes = nil
         do {
             try await runtime.selectModelProfile(profile)
@@ -581,6 +606,59 @@ public final class DuplexSessionStore {
 
     // MARK: - Live Input, Vision & Playback
 
+    public func injectDuplexText(_ text: String) async throws {
+        guard lifecycle == .active, !liveClosing else { throw StoreActionRejection.invalidState }
+        guard capabilities.allows(.duplexTextInject) else { throw StoreActionRejection.capabilityUnavailable(.duplexTextInject) }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw StoreActionRejection.invalidState }
+        try validateDirectText(trimmed)
+        try await enqueueDirectUnit(.init(imageJPEG: nil, maxSliceNums: 1, userText: trimmed),
+                                    label: "文字补充", transcriptText: trimmed)
+    }
+
+    public func sendHDVisionFrame(_ jpeg: Data, maxSliceNums: Int = 4, note: String? = nil) async throws {
+        guard lifecycle == .active, !liveClosing else { throw StoreActionRejection.invalidState }
+        guard capabilities.allows(.visionStillFrame) else { throw StoreActionRejection.capabilityUnavailable(.visionStillFrame) }
+        guard !jpeg.isEmpty, jpeg.count <= 4 * 1024 * 1024, (1...9).contains(maxSliceNums) else {
+            throw StoreActionRejection.invalidState
+        }
+        let trimmed = note?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanNote = trimmed.flatMap { $0.isEmpty ? nil : $0 }
+        if let cleanNote { try validateDirectText(cleanNote) }
+
+        let needsVision = visionState?.visionLoaded != true || visionState?.effectiveTier == .audioOnly
+        try await enqueueDirectUnit(.init(imageJPEG: jpeg, maxSliceNums: maxSliceNums, userText: cleanNote,
+                                          requestingVisionTier: needsVision), label: "高清看图",
+                                    transcriptText: cleanNote ?? "已发送高清画面（最多 \(maxSliceNums) 切片）")
+    }
+
+    private func validateDirectText(_ text: String) throws {
+        guard text.utf8.count <= 8192, !text.utf8.contains(0) else { throw StoreActionRejection.invalidState }
+    }
+
+    private func enqueueDirectUnit(_ unit: DirectUnit, label: String, transcriptText: String) async throws {
+        // Keep the one queued explicit submission rather than silently replacing it with a later action.
+        guard lifecycle == .active, !liveClosing, pendingDirectUnit == nil else { throw StoreActionRejection.invalidState }
+        pendingDirectUnit = unit
+        if unit.requestingVisionTier {
+            // Reserve the slot across suspension so a concurrently arriving credit doesn't go to audio.
+            do { try await setVisionTier(.full, stride: nil) } catch {
+                if pendingDirectUnit?.id == unit.id {
+                    pendingDirectUnit = nil
+                    scheduleInputPush()
+                }
+                throw error
+            }
+            guard pendingDirectUnit?.id == unit.id else { throw StoreActionRejection.invalidState }
+            pendingDirectUnit?.requestingVisionTier = false
+        }
+        if !isTemporary {
+            transcript.append(.init(elapsedSeconds: elapsedSeconds,
+                                    kind: .userNote(label: label, text: transcriptText, hasSnapshot: unit.imageJPEG != nil)))
+        }
+        if let task = scheduleInputPush() { try await task.value }
+    }
+
     /// Selects the local preview/source. MediaHost remains authoritative about hardware capture.
     public func setVisionChannel(_ channel: LiveVisionChannel) throws {
         if channel.isSendingFrames {
@@ -614,6 +692,10 @@ public final class DuplexSessionStore {
         if tier != .audioOnly { try requireVisionCapability() }
         guard stride.map({ $0 > 0 }) ?? true else { throw StoreActionRejection.invalidState }
         try await runtime.setVisionTier(tier, stride: stride)
+        if tier == .audioOnly, pendingDirectUnit?.imageJPEG != nil {
+            pendingDirectUnit = nil
+            scheduleInputPush()
+        }
     }
 
     public func setVisionPolicy(_ policy: VisionPolicyConfig) async throws {
@@ -646,6 +728,7 @@ public final class DuplexSessionStore {
         currentEpoch = epoch
         nextCreditSeq = nil
         lastConsumedCredit = nil
+        pendingDirectUnit = nil
         pendingAudioUnit = nil
         pendingImageJPEG = nil
         currentVisionFrame = nil
@@ -664,27 +747,64 @@ public final class DuplexSessionStore {
         resetLivePipeline(epoch: currentEpoch)
     }
 
-    private func scheduleAudioPush() {
-        guard inputTask == nil, lifecycle == .active, !liveClosing, !playbackControlInProgress,
-              micOn, hardwareCapture.micCapturing, pendingAudioUnit != nil, hasInputCredit else { return }
-        inputTask = Task { [weak self] in await self?.pushCapturedAudio() }
+    private var readyDirectUnit: DirectUnit? {
+        guard let unit = pendingDirectUnit, !unit.requestingVisionTier else { return nil }
+        if unit.imageJPEG != nil {
+            guard let visionState, !visionState.pending else { return nil }
+            // A tier command only accepts the request; wait for the applied state. An idle-unloaded
+            // encoder is the exception: the engine reloads it on admission of the next image.
+            let wakesOnImage = visionState.reason == .idleUnload
+                && visionState.requestedTier.map { $0 != .audioOnly } == true
+            guard visionState.visionLoaded && visionState.effectiveTier != .audioOnly || wakesOnImage else { return nil }
+        }
+        return unit
     }
 
-    private func pushCapturedAudio() async {
+    private var readyCapturedAudio: Data? {
+        guard micOn, hardwareCapture.micCapturing else { return nil }
+        // Reserve the next credit for a pending HD upgrade, but keep voice moving if pressure blocks VPM.
+        guard pendingDirectUnit == nil || currentPressure == .serious || visionState?.pressure == .serious else { return nil }
+        return pendingAudioUnit
+    }
+
+    @discardableResult
+    private func scheduleInputPush() -> Task<Void, any Error>? {
+        guard inputTask == nil, lifecycle == .active, !liveClosing, !playbackControlInProgress, hasInputCredit,
+              readyDirectUnit != nil || readyCapturedAudio != nil else { return nil }
+        let task = Task { [weak self] in
+            guard let self else { return }
+            try await self.pushNextInput()
+        }
+        inputTask = task
+        return task
+    }
+
+    private func pushNextInput() async throws {
         defer {
             inputTask = nil
-            scheduleAudioPush()
+            scheduleInputPush()
         }
-        guard lifecycle == .active, !liveClosing, !playbackControlInProgress, micOn, hardwareCapture.micCapturing,
-              let data = pendingAudioUnit, let seq = nextCreditSeq else { return }
-        let image = isSendingVisionFrames ? pendingImageJPEG : nil
+        guard lifecycle == .active, !liveClosing, !playbackControlInProgress, let seq = nextCreditSeq else { return }
+        let direct = readyDirectUnit
+        let pcm = direct == nil ? readyCapturedAudio : nil
+        guard direct != nil || pcm != nil else { return }
         nextCreditSeq = nil
         lastConsumedCredit = seq
-        pendingAudioUnit = nil
-        pendingImageJPEG = nil
-        do { try await runtime.pushAudioUnit(data, imageJPEG: image, forceListen: forceListen) } catch {
+        do {
+            if let direct {
+                pendingDirectUnit = nil
+                try await runtime.pushMediaUnit(pcm16k: nil, imageJPEG: direct.imageJPEG, maxSliceNums: direct.maxSliceNums,
+                                                userText: direct.userText, forceListen: forceListen)
+            } else if let pcm {
+                let image = isSendingVisionFrames ? pendingImageJPEG : nil
+                pendingAudioUnit = nil
+                pendingImageJPEG = nil
+                try await runtime.pushAudioUnit(pcm, imageJPEG: image, forceListen: forceListen)
+            }
+        } catch {
             // The engine may already have admitted this unit. Never replay it under the same credit.
             lastRuntimeError = error.localizedDescription
+            throw error
         }
     }
 
@@ -745,7 +865,7 @@ public final class DuplexSessionStore {
 
     private func finishPlaybackControl() {
         playbackControlInProgress = false
-        scheduleAudioPush()
+        scheduleInputPush()
         schedulePlaybackAcks()
     }
 
@@ -799,7 +919,7 @@ public final class DuplexSessionStore {
             guard let self, self.lifecycle == .active, !self.liveClosing, self.micOn,
                   self.hardwareCapture.micCapturing, data.count == 32_000 else { return }
             self.pendingAudioUnit = data
-            self.scheduleAudioPush()
+            self.scheduleInputPush()
         }
 
         mediaHost.onPlayedFramesAdvanced = { [weak self] seq, epoch, frames in
@@ -841,6 +961,7 @@ public final class DuplexSessionStore {
             bundleState = .unloaded
             residentModelIDs.removeAll()
             visionState = nil
+            voiceState = nil
             updateFootprint(bytes)
 
         case .sessionReady(let id, let kv, let bytes, let epoch):
@@ -868,7 +989,7 @@ public final class DuplexSessionStore {
                   lastConsumedCredit.map({ seq > $0 }) ?? true,
                   nextCreditSeq.map({ seq > $0 }) ?? true else { return }
             nextCreditSeq = seq
-            scheduleAudioPush()
+            scheduleInputPush()
 
         case .decision(let kind, let text, let kv, let metrics, let seq, let epoch):
             guard lifecycle == .active, !liveClosing, (epoch ?? currentEpoch) == currentEpoch else { return }
@@ -901,6 +1022,12 @@ public final class DuplexSessionStore {
             visionState = state
             updateFootprint(bytes)
             updateQualityTier()
+            scheduleInputPush()
+
+        case .voiceState(let state, let bytes):
+            guard case .loaded = bundleState else { return }
+            voiceState = state
+            updateFootprint(bytes)
 
         case .audioPCM24k(let seq, let epoch, let data, _):
             if lifecycle == .active, !liveClosing, !playbackControlInProgress, epoch == currentEpoch, !data.isEmpty {
@@ -973,6 +1100,7 @@ public final class DuplexSessionStore {
             activeTurnID = nil
             residentModelIDs.removeAll()
             visionState = nil
+            voiceState = nil
             updateFootprint(nil)
             if quarantined {
                 bundleState = .quarantined(reason: reason, waitingForReap: true)
@@ -982,6 +1110,7 @@ public final class DuplexSessionStore {
             }
 
         case .processReaped:
+            voiceState = nil
             if case .quarantined(let reason, _) = bundleState { bundleState = .failed(reason: reason) }
         }
     }

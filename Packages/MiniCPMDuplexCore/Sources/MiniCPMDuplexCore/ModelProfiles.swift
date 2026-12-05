@@ -60,7 +60,8 @@ public enum ModelCatalog {
         id: "minicpm-o-4.5", displayName: "MiniCPM-o 4.5", shortName: "o 4.5", family: .omniDuplex,
         summary: "全双工实时语音、看屏幕与多模态伴侣。", parameterLabel: "9.4B 全模态", quantizationLabel: "Q4_K_M",
         estimatedWeightBytes: 3_650_000_000, estimatedVisionEncoderBytes: 1_180_000_000, contextLengthMax: 8192,
-        capabilities: [.liveVoice, .visionStillFrame, .screenSharing, .duplexTextInject, .turnBasedText, .turnBasedVisionDocs, .localDirectoryImport],
+        capabilities: [.liveVoice, .visionStillFrame, .screenSharing, .duplexTextInject, .voiceCloning,
+                       .turnBasedText, .turnBasedVisionDocs, .localDirectoryImport],
         minimumRecommendedMemoryGiB: 16
     )
     public static let text15B = ModelProfile(

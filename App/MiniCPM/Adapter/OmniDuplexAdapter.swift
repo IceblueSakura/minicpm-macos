@@ -13,6 +13,7 @@ public struct OmniModelDirectoryValidation: Sendable, Equatable {
 public final class OmniDuplexAdapter: AssistantRuntime {
     public enum AdapterError: LocalizedError {
         case missingHelperExecutable, missingReferenceAudio, invalidTuning, invalidModelDirectory(String)
+        case voiceSwitchFailed(String)
 
         public var errorDescription: String? {
             switch self {
@@ -20,11 +21,13 @@ public final class OmniDuplexAdapter: AssistantRuntime {
             case .missingReferenceAudio: "应用缺少默认参考音色文件（default_ref_audio.wav）。"
             case .invalidTuning: "模型或会话参数超出推理组件支持的整数范围，请恢复默认参数。"
             case .invalidModelDirectory(let reason): "无法导入 MiniCPM-o 4.5：\(reason)"
+            case .voiceSwitchFailed(let reason): "无法切换参考音色：\(reason)"
             }
         }
     }
 
-    public let capabilities: Set<RuntimeCapability> = [.liveVoice, .visionStillFrame, .localDirectoryImport]
+    public let capabilities: Set<RuntimeCapability> = [.liveVoice, .visionStillFrame, .screenSharing, .duplexTextInject,
+                                                       .voiceCloning, .localDirectoryImport]
     public var onEvent: (@MainActor (RuntimeEvent) -> Void)?
     public var onSystemPressureChanged: (@MainActor (PressureLevel) -> Void)? {
         didSet {
@@ -41,6 +44,7 @@ public final class OmniDuplexAdapter: AssistantRuntime {
     private let log = Logger(subsystem: "MiniCPM", category: "OmniDuplexAdapter")
     private var acceptsSessionControls = false
     private var pendingLoad: (ResidentHelperHost.ModelDirectoryBookmark, String, URL, ResidentHelperHost.BundleLoadOptions)?
+    private var pendingVoice: (displayName: String, completion: CheckedContinuation<Void, any Error>)?
     private var activeModelName = "MiniCPM-o 4.5"
 
     public init() { _ = pressureMonitor }
@@ -107,6 +111,24 @@ public final class OmniDuplexAdapter: AssistantRuntime {
     public func pushAudioUnit(_ pcm16k: Data, imageJPEG: Data?, forceListen: Bool) async throws {
         try host.pushMedia(pcm16le: pcm16k, imageBytes: imageJPEG, forceListen: forceListen)
     }
+
+    public func pushMediaUnit(pcm16k: Data?, imageJPEG: Data?, maxSliceNums: Int, userText: String?, forceListen: Bool) async throws {
+        try host.pushUnit(pcm16le: pcm16k, imageBytes: imageJPEG, maxSliceNums: maxSliceNums, userText: userText, forceListen: forceListen)
+    }
+
+    public func setVoice(_ profile: VoiceProfileRequest) async throws {
+        guard pendingVoice == nil else { throw StoreActionRejection.invalidState }
+        try await withCheckedThrowingContinuation { (completion: CheckedContinuation<Void, any Error>) in
+            do {
+                try host.setVoice(.init(referenceAudio: profile.referenceAudioURL, promptCache: profile.promptCacheURL,
+                                        promptBundleDirectory: profile.promptBundleDirectoryURL))
+                pendingVoice = (profile.displayName, completion)
+            } catch {
+                completion.resume(throwing: error)
+            }
+        }
+    }
+
     public func interrupt() async throws { try host.interrupt() }
     public func setForceListen(_ enabled: Bool) async throws { try host.setForceListen(enabled) }
     public func updateLiveParams(listenProbScale: Double) async throws { try host.updateRuntimeParams(.init(listenProbScale: listenProbScale)) }
@@ -145,15 +167,33 @@ public final class OmniDuplexAdapter: AssistantRuntime {
         case .reaped(_, let clean, let reason):
             pendingLoad = nil
             acceptsSessionControls = false
+            failPendingVoice(reason ?? "推理组件已退出。")
             if !clean { onEvent?(.faulted(quarantined: false, reason: reason ?? "helper_exited")) }
             onEvent?(.processReaped)
         case .unresponsive(let reason):
             acceptsSessionControls = false
+            failPendingVoice(reason)
             onEvent?(.faulted(quarantined: true, reason: reason))
         case .control:
+            if let detail = event.voiceDetail {
+                let request = pendingVoice
+                pendingVoice = nil
+                let name = request?.displayName ?? URL(fileURLWithPath: detail.referenceAudioPath).lastPathComponent
+                onEvent?(.voiceState(.init(displayName: name, referenceAudioPath: detail.referenceAudioPath,
+                                           promptSource: detail.promptSource, lastTransitionMs: detail.transitionMs),
+                                     footprintBytes: detail.footprintBytes))
+                request?.completion.resume()
+                return
+            }
             guard let control = event.decodedControl else { return }
             handleControl(control, vision: event.visionDetail)
         }
+    }
+
+    private func failPendingVoice(_ reason: String) {
+        let request = pendingVoice
+        pendingVoice = nil
+        request?.completion.resume(throwing: AdapterError.voiceSwitchFailed(reason))
     }
 
     private func handleControl(_ control: ResidentHelperHost.ControlEvent, vision: ResidentHelperHost.VisionDetail?) {
@@ -194,8 +234,10 @@ public final class OmniDuplexAdapter: AssistantRuntime {
             onEvent?(.closed(summary: mapped, helperFootprintBytes: bytes))
         case .faulted(_, _, _, let life, let reason):
             acceptsSessionControls = false
+            failPendingVoice(reason)
             onEvent?(.faulted(quarantined: life == "quarantined", reason: reason))
             if life == "quarantined" { host.terminate() }
+        case .rejected(_, "set_voice", let reason): failPendingVoice(reason)
         case .rejected(_, _, let reason): onEvent?(.faulted(quarantined: false, reason: reason))
         case .status(_, _, _, let bytes, _, _, _), .visionState(_, _, _, _, _, _, let bytes, _):
             guard let v = vision, let tier = VisionTier(rawValue: v.effectiveTier.rawValue) else { return }
@@ -214,6 +256,6 @@ public final class OmniDuplexAdapter: AssistantRuntime {
     private static func mapMetrics(_ m: ResidentHelperHost.UnitMetrics) -> LiveUnitMetrics {
         .init(msApm: m.msApm, msVpm: m.msVpm, msLlmPrefill: m.msLlmPrefill, msLlmDecode: m.msLlmDecode, msTts: m.msTts,
               msT2wMel: m.msT2wMel, msT2wVocoder: m.msT2wVocoder, msUnitWall: m.msUnitWall, pendingUnits: m.pendingUnits, rtf: m.rtf,
-              visionFrame: m.visionFrame.flatMap { VisionFrameStatus(rawValue: $0.rawValue) })
+              visionFrame: m.visionFrame.flatMap { VisionFrameStatus(rawValue: $0.rawValue) }, visionSlices: m.visionSlices)
     }
 }

@@ -132,6 +132,46 @@ public struct L1VisionStatus: Sendable, Equatable {
     }
 }
 
+public struct VoiceProfileRequest: Sendable, Equatable {
+    public let displayName: String
+    public let referenceAudioURL: URL
+    public let promptCacheURL: URL?
+    public let promptBundleDirectoryURL: URL?
+
+    public init(
+        displayName: String, referenceAudioURL: URL, promptCacheURL: URL? = nil,
+        promptBundleDirectoryURL: URL? = nil
+    ) {
+        self.displayName = displayName
+        self.referenceAudioURL = referenceAudioURL
+        self.promptCacheURL = promptCacheURL
+        self.promptBundleDirectoryURL = promptBundleDirectoryURL
+    }
+
+    func simulatedState(reusing previous: Self?) -> VoiceRuntimeState {
+        let hit = referenceAudioURL == previous?.referenceAudioURL && promptCacheURL == previous?.promptCacheURL
+            && promptBundleDirectoryURL == previous?.promptBundleDirectoryURL
+        return VoiceRuntimeState(displayName: displayName, referenceAudioPath: referenceAudioURL.path,
+                                 promptSource: promptBundleDirectoryURL != nil ? "prompt_bundle" :
+                                     (promptCacheURL != nil ? "prompt_cache" : "default"),
+                                 lastTransitionMs: hit ? 0.2 : 22)
+    }
+}
+
+public struct VoiceRuntimeState: Sendable, Equatable {
+    public let displayName: String
+    public let referenceAudioPath: String
+    public let promptSource: String
+    public let lastTransitionMs: Double?
+
+    public init(displayName: String, referenceAudioPath: String, promptSource: String, lastTransitionMs: Double? = nil) {
+        self.displayName = displayName
+        self.referenceAudioPath = referenceAudioPath
+        self.promptSource = promptSource
+        self.lastTransitionMs = lastTransitionMs
+    }
+}
+
 public enum LiveQualityTier: String, Sendable, Equatable {
     case normal
     case throttled
@@ -196,6 +236,7 @@ public struct LiveUnitMetrics: Sendable, Equatable {
     public let pendingUnits: Int?
     public let rtf: Double?
     public let visionFrame: VisionFrameStatus?
+    public let visionSlices: Int?
 
     public init(
         msApm: Double? = nil,
@@ -208,7 +249,8 @@ public struct LiveUnitMetrics: Sendable, Equatable {
         msUnitWall: Double? = nil,
         pendingUnits: Int? = nil,
         rtf: Double? = nil,
-        visionFrame: VisionFrameStatus? = nil
+        visionFrame: VisionFrameStatus? = nil,
+        visionSlices: Int? = nil
     ) {
         self.msApm = msApm
         self.msVpm = msVpm
@@ -221,6 +263,7 @@ public struct LiveUnitMetrics: Sendable, Equatable {
         self.pendingUnits = pendingUnits
         self.rtf = rtf
         self.visionFrame = visionFrame
+        self.visionSlices = visionSlices
     }
 }
 

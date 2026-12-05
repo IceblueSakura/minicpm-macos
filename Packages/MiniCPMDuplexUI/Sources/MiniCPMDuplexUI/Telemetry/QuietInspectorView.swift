@@ -8,10 +8,19 @@ public struct DuplexInspectorView: View {
     @Environment(\.minicpmTheme) private var theme
     private let store: DuplexSessionStore
     private let onOpenPerformanceMonitor: (() -> Void)?
+    private let onChooseVoiceFile: (() -> Void)?
+    private let onResetDefaultVoice: (() -> Void)?
 
-    public init(store: DuplexSessionStore, onOpenPerformanceMonitor: (() -> Void)? = nil) {
+    public init(
+        store: DuplexSessionStore,
+        onOpenPerformanceMonitor: (() -> Void)? = nil,
+        onChooseVoiceFile: (() -> Void)? = nil,
+        onResetDefaultVoice: (() -> Void)? = nil
+    ) {
         self.store = store
         self.onOpenPerformanceMonitor = onOpenPerformanceMonitor
+        self.onChooseVoiceFile = onChooseVoiceFile
+        self.onResetDefaultVoice = onResetDefaultVoice
     }
 
     public var body: some View {
@@ -23,8 +32,11 @@ public struct DuplexInspectorView: View {
                     InstrumentSection(title: "KV 上下文") { contextTape(kv) }
                 }
                 InstrumentSection(title: "会话节奏") { pace }
-                if store.l1VisionStatus != nil || store.visionState != nil {
+                if store.l1VisionStatus != nil || store.visionState != nil || store.latestMetrics?.visionSlices != nil {
                     InstrumentSection(title: "视觉与压力") { vision }
+                }
+                if store.capabilities.allows(.voiceCloning) {
+                    InstrumentSection(title: "参考音色") { voice }
                 }
                 InstrumentSection(title: "运行参数") { InspectorTuningControls(store: store) }
             }
@@ -138,9 +150,40 @@ public struct DuplexInspectorView: View {
             }
             reading("生效档位", tier, numeric: false)
         }
+        if let slices = store.latestMetrics?.visionSlices {
+            reading("视觉切片", "\(slices) 块")
+        }
         let pressure = store.visionState?.pressure ?? store.currentPressure
         reading("压力等级", pressure.instrumentLabel, numeric: false)
             .foregroundStyle(pressure.instrumentColor(theme))
+    }
+
+    @ViewBuilder
+    private var voice: some View {
+        reading("当前音色", store.voiceState?.displayName ?? "默认参考音色", numeric: false)
+        if let ms = store.voiceState?.lastTransitionMs {
+            reading("切换耗时", InstrumentText.ms(ms))
+        }
+        if onChooseVoiceFile != nil || (store.voiceState != nil && onResetDefaultVoice != nil) {
+            HStack(spacing: 8) {
+                if let onChooseVoiceFile {
+                    Button("切换参考音色…", action: onChooseVoiceFile)
+                }
+                if store.voiceState != nil, let onResetDefaultVoice {
+                    Button("恢复默认", action: onResetDefaultVoice)
+                }
+            }
+            .controlSize(.small)
+            .buttonStyle(.bordered)
+            .disabled(!canSwitchVoice)
+        }
+        Text("免重载权重切换参考音色；实时会话期间不可切换")
+            .font(.caption).foregroundStyle(theme.ink2)
+    }
+
+    private var canSwitchVoice: Bool {
+        guard case .loaded = store.bundleState else { return false }
+        return store.canReloadOrStartModel && !store.isGeneratingTurn
     }
 
     private func reading(_ label: String, _ value: String, numeric: Bool = true) -> some View {

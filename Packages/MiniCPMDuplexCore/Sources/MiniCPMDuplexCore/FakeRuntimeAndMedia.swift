@@ -27,8 +27,10 @@ public final class FakeAssistantRuntime: AssistantRuntime {
     var onPlaybackAck: (@MainActor () async throws -> Void)?
     var onInterrupt: (@MainActor () -> Void)?
     var onForceListen: (@MainActor (Bool) -> Void)?
+    var onVisionTier: (@MainActor () async -> Void)?
     var onCancelTurn: (@MainActor () async -> Void)?
     private var epoch: UInt64 = 0
+    private var voiceProfile: VoiceProfileRequest?
 
     public init(capabilities: Set<RuntimeCapability> = Set(ModelCatalog.all.flatMap(\.capabilities))) {
         self.capabilities = capabilities
@@ -40,12 +42,22 @@ public final class FakeAssistantRuntime: AssistantRuntime {
             throw err
         }
         loadedRequests.append(request)
+        voiceProfile = nil
         onEvent?(.bundleLoading(stage: "validating", progress: 0.2))
         onEvent?(.bundleLoading(stage: "warming_up", progress: 0.9))
         onEvent?(.bundleReady(modelName: request.modelFilename, helperFootprintBytes: nil))
     }
 
-    public func unloadBundle() async throws { onEvent?(.bundleUnloaded(helperFootprintBytes: nil)) }
+    public func unloadBundle() async throws {
+        voiceProfile = nil
+        onEvent?(.bundleUnloaded(helperFootprintBytes: nil))
+    }
+
+    public func setVoice(_ profile: VoiceProfileRequest) async throws {
+        let state = profile.simulatedState(reusing: voiceProfile)
+        voiceProfile = profile
+        onEvent?(.voiceState(state, footprintBytes: nil))
+    }
 
     public func startLiveSession(_ request: SessionStartRequest) async throws {
         epoch = 0
@@ -56,6 +68,23 @@ public final class FakeAssistantRuntime: AssistantRuntime {
     public func pushAudioUnit(_ pcm16k: Data, imageJPEG: Data?, forceListen: Bool) async throws {
         pushedAudioUnits.append(pcm16k)
         await onAudioPush?(pcm16k)
+    }
+
+    public func pushMediaUnit(pcm16k: Data?, imageJPEG: Data?, maxSliceNums: Int, userText: String?, forceListen: Bool) async throws {
+        guard pcm16k != nil || imageJPEG?.isEmpty == false || userText?.isEmpty == false else {
+            throw StoreActionRejection.invalidState
+        }
+        if let pcm16k { try await pushAudioUnit(pcm16k, imageJPEG: imageJPEG, forceListen: forceListen) }
+        let hasImage = imageJPEG != nil
+        let metrics = LiveUnitMetrics(msApm: pcm16k.map { _ in 25 }, msVpm: hasImage ? 48 : nil,
+                                      visionFrame: hasImage ? .encoded : nil,
+                                      visionSlices: hasImage ? min(max(1, maxSliceNums), 4) : nil)
+        let reply = if hasImage { "已收到高清画面。" }
+            else if let userText, !userText.isEmpty { "已收到文字补充：\(userText)" }
+            else { "" }
+        let speak = !forceListen && !reply.isEmpty
+        onEvent?(.decision(kind: speak ? .speak : .listen, text: speak ? reply : "", kv: nil, metrics: metrics))
+        onEvent?(.unitMetrics(metrics, helperFootprintBytes: nil))
     }
 
     public func interrupt() async throws {
@@ -77,7 +106,10 @@ public final class FakeAssistantRuntime: AssistantRuntime {
         try await setVisionTier(enabled ? .full : .audioOnly, stride: nil)
     }
 
-    public func setVisionTier(_ tier: VisionTier, stride: Int?) async throws { visionTiers.append((tier, stride)) }
+    public func setVisionTier(_ tier: VisionTier, stride: Int?) async throws {
+        visionTiers.append((tier, stride))
+        await onVisionTier?()
+    }
     public func setVisionPolicy(_ policy: VisionPolicyConfig) async throws { visionPolicies.append(policy) }
     public func setPressure(_ level: PressureLevel) async throws { pressureUpdates.append(level) }
     public func sendTurnMessage(_ request: TurnMessageRequest) async throws { sentTurnRequests.append(request) }
@@ -89,6 +121,7 @@ public final class FakeAssistantRuntime: AssistantRuntime {
 
     public func selectModelProfile(_ profile: ModelProfile) async throws {
         selectedProfiles.append(profile)
+        voiceProfile = nil
         onEvent?(.bundleReady(modelName: profile.displayName, helperFootprintBytes: nil))
     }
 
@@ -109,7 +142,10 @@ public final class FakeAssistantRuntime: AssistantRuntime {
         onEvent?(.closed(summary: nil, helperFootprintBytes: nil))
     }
 
-    public func abortAndTerminate() async { onEvent?(.processReaped) }
+    public func abortAndTerminate() async {
+        voiceProfile = nil
+        onEvent?(.processReaped)
+    }
     public func emit(_ event: RuntimeEvent) { onEvent?(event) }
 }
 

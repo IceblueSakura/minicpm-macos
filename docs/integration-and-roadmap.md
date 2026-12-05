@@ -46,14 +46,18 @@ flowchart LR
 ### 轨道 A：真实接入 `omni-duplex`，闭环 `F0-1`（M1 门 1–6）
 
 1. **推进 Submodule 与 Adapter 对接（已完成）**：
-   - `vendor/omni-duplex` 已推进至 `6f775d7`（包含已封版预集成基线 `1a2346e` 与文档收敛）。
+   - `vendor/omni-duplex` 已推进至 `b264e83`（包含已封版预集成基线 `1a2346e` 与 Stage 4 `E1` / `E2` 所需的引擎协议）。
    - 已在 [OmniDuplexAdapter.swift](../App/MiniCPM/Adapter/OmniDuplexAdapter.swift) 补齐 `pushMedia`（图像帧传递）、`ackPlayback`（播放前沿确认，配合 `F0-2` 因果回滚）、`VisionPolicy`、`SystemPressureMonitor`、`L1VisionIndicator`、`visionFrame` 遥测、`closed.summary_metrics`、8 项必备权重目录校验与动态 `footprintBytes`。
-2. **补全 `Packages/MiniCPMMacMedia` 真实硬件链路（音频/路由/双轨录制已完成，视频采集后续）**：
+2. **补全 `Packages/MiniCPMMacMedia` 真实硬件链路（音频/路由/双轨录制已完成，连续视觉采集后续）**：
    - 已落地 `AVAudioEngine` + `VoiceProcessingIO` 外放回声消除（16 kHz 采集 + 24 kHz 环形播放、`flushPlaybackImmediately()` 打断瞬时清空、12 Hz 双轨电平采样，本机探针实测启用）；
    - 已将 `mac-media-probe` 升级为 `AudioObjectAddPropertyListenerBlock` 实时路由监听（耳机切外放立即触发 `L3` 自动暂停）；
-   - 已落地普通会话双轨录制与 `I5` 临时对话零句柄旁路、`I9` 7 秒撤销清理（注：`MediaHost` 当前只有 `start/stopAudioCapture`，`L3`/热压力暂停后恢复会开启新录制分段而非续写暂停前分段，后续可按需细化 `pauseAudioCapture`），以及后续 `ScreenCaptureKit` / 相机 `L1` 送帧采集 **[待实测]**。
+   - 已落地普通会话双轨录制与 `I5` 临时对话零句柄旁路、`I9` 7 秒撤销清理（注：`MediaHost` 当前只有 `start/stopAudioCapture`，`L3`/热压力暂停后恢复会开启新录制分段而非续写暂停前分段，后续可按需细化 `pauseAudioCapture`）。连续屏幕 / 相机采集及其 `L1` 送帧确认留待后续。
 3. **签名沙盒端到端验收（Finder 启动，打包已通、真实权重待实测）**：
    - 已通过 [build-signed-app.sh](../scripts/build-signed-app.sh) 生成自包含签名 `.app` 并通过 `codesign --verify --strict --deep`；下一步在真实 `.app` 中导入本地 `MiniCPM-o-4_5-gguf` 目录，对照 `../omni-duplex/docs/requirements-and-duplex-session.md` 逐项实测 M1 门 1–6 **[待实测]**。
+4. **Stage 4 `E1` / `E2` App 接入（已完成）**：
+   - 实时工作区支持通话中注入文字补充，暂停后可手动恢复；「高清看图」支持选图或按需通过 `ScreenCaptureKit` 截取主屏单帧，每帧最多 4 切片，可附文字。截图与图片转换仅在内存中处理；模拟模式使用合成画面，不请求屏幕录制权限。
+   - `⌘I` 检查器按需显示 `visionSlices` 和音色切换耗时，未上报时不显示；模型驻留且未生成、未进入实时会话时可动态切换 WAV 参考音色或恢复默认，无须重载权重。真实模式下临时对话禁写自选音色缓存。
+   - 签名沙盒中的实际屏幕录制权限、真实权重的高清送帧与音色切换 **[待实测]**。
 
 ### 轨道 B：App 体验驱动的多模型与精密性能面板验证（已完成并实机界面验证）
 

@@ -7,11 +7,12 @@ import Testing
 struct MultiModelAndTelemetryTests {
     private let attachment = TurnAttachment(filename: "chart.png", kind: .image, byteCount: 4096)
 
-    private func makeLiveStore() async throws -> (DuplexSessionStore, FakeAssistantRuntime, FakeMediaHost) {
+    private func makeLiveStore(isTemporary: Bool = false) async throws -> (DuplexSessionStore, FakeAssistantRuntime, FakeMediaHost) {
         let runtime = FakeAssistantRuntime()
         let media = FakeMediaHost()
         let store = DuplexSessionStore(runtime: runtime, mediaHost: media, platformVerified: runtime.capabilities,
                                        simulatedMemoryCapGiB: 16)
+        store.isTemporary = isTemporary
         try await store.switchModel(to: ModelCatalog.omni45)
         try await store.startLiveSession()
         return (store, runtime, media)
@@ -38,6 +39,132 @@ struct MultiModelAndTelemetryTests {
         #expect(await received.next() == older)
         #expect(runtime.pushedAudioUnits == [latest, older])
         await store.endLiveSession()
+    }
+
+    @Test(arguments: [false, true])
+    func duplexTextUsesNextCreditAheadOfAudioAndHonorsTemporaryMode(isTemporary: Bool) async throws {
+        let (store, runtime, media) = try await makeLiveStore(isTemporary: isTemporary)
+        let pcm = Data(count: 32_000)
+        let (units, published) = AsyncStream<LiveUnitMetrics>.makeStream()
+        let (audio, captured) = AsyncStream<Data>.makeStream()
+        defer { published.finish(); captured.finish() }
+        runtime.onAudioPush = { captured.yield($0) }
+        let forward = runtime.onEvent
+        runtime.onEvent = { event in
+            forward?(event)
+            if case .unitMetrics(let metrics, _, _, _) = event { published.yield(metrics) }
+        }
+        media.simulateCapturedAudioUnit(pcm)
+        try await store.injectDuplexText("  补充内容\n")
+        #expect(store.latestMetrics == nil && runtime.pushedAudioUnits.isEmpty)
+
+        runtime.emit(.inputCredit(nextUnitSeq: 1, prefetch: true, epoch: 0))
+        var received = units.makeAsyncIterator()
+        let metrics = try #require(await received.next())
+        #expect(metrics.msApm == nil && metrics.msVpm == nil && metrics.visionSlices == nil)
+        #expect(!store.hasInputCredit && runtime.pushedAudioUnits.isEmpty)
+        let expected: [LiveTranscriptEntry.Kind] = isTemporary ? [] : [
+            .userNote(label: "文字补充", text: "补充内容", hasSnapshot: false),
+            .model(text: "已收到文字补充：补充内容", interrupted: false)
+        ]
+        #expect(store.transcript.map(\.kind) == expected)
+        #expect(media.recorderOpenedCount == (isTemporary ? 0 : 1))
+
+        runtime.emit(.inputCredit(nextUnitSeq: 1, prefetch: false, epoch: 0))
+        #expect(!store.hasInputCredit)
+        runtime.emit(.inputCredit(nextUnitSeq: 2, prefetch: false, epoch: 0))
+        var pushed = audio.makeAsyncIterator()
+        #expect(await pushed.next() == pcm)
+        await store.endLiveSession()
+    }
+
+    @Test func prefetchedCreditWaitsForInFlightAudioBeforeSendingText() async throws {
+        let (store, runtime, media) = try await makeLiveStore()
+        let (audioPushes, audioParked) = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
+        let (directPushes, directPublished) = AsyncStream<LiveUnitMetrics>.makeStream()
+        defer { audioParked.finish(); directPublished.finish() }
+        runtime.onAudioPush = { _ in await withCheckedContinuation { audioParked.yield($0) } }
+        let forward = runtime.onEvent
+        runtime.onEvent = { event in
+            forward?(event)
+            if case .unitMetrics(let metrics, _, _, _) = event { directPublished.yield(metrics) }
+        }
+        media.simulateCapturedAudioUnit(Data(count: 32_000))
+        runtime.emit(.inputCredit(nextUnitSeq: 1, prefetch: false, epoch: 0))
+        var audio = audioPushes.makeAsyncIterator()
+        let release = try #require(await audio.next())
+        runtime.emit(.inputCredit(nextUnitSeq: 2, prefetch: true, epoch: 0))
+        do {
+            defer { release.resume() }
+            try await store.injectDuplexText("等待当前单元")
+            #expect(store.nextCreditSeq == 2 && store.latestMetrics == nil)
+        }
+
+        var direct = directPushes.makeAsyncIterator()
+        #expect(await direct.next() != nil)
+        #expect(!store.hasInputCredit && runtime.pushedAudioUnits.count == 1)
+        await store.endLiveSession()
+    }
+
+    @Test func hdFrameWaitsForVisionUpgradeAndConsumesExactlyOneCredit() async throws {
+        let (store, runtime, media) = try await makeLiveStore()
+        runtime.emit(.visionState(.init(visionLoaded: false, effectiveTier: .audioOnly, effectiveStride: 0), footprintBytes: nil))
+        let (units, published) = AsyncStream<LiveUnitMetrics>.makeStream()
+        let (visionRequests, requested) = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
+        defer { published.finish(); requested.finish() }
+        runtime.onVisionTier = { await withCheckedContinuation { requested.yield($0) } }
+        let forward = runtime.onEvent
+        runtime.onEvent = { event in
+            forward?(event)
+            if case .unitMetrics(let metrics, _, _, _) = event { published.yield(metrics) }
+        }
+        async let submitting: Void = store.sendHDVisionFrame(Data([1]), maxSliceNums: 3, note: " 看右上角 ")
+        var visionRequest = visionRequests.makeAsyncIterator()
+        let release = try #require(await visionRequest.next())
+        #expect(runtime.visionTiers.map(\.tier) == [.full])
+        media.simulateCapturedAudioUnit(Data(count: 32_000))
+        runtime.emit(.inputCredit(nextUnitSeq: 1, prefetch: true, epoch: 0))
+        runtime.emit(.visionState(.init(visionLoaded: false, effectiveTier: .audioOnly, effectiveStride: 0,
+                                        requestedTier: .full, pending: true), footprintBytes: nil))
+        release.resume()
+        try await submitting
+        #expect(store.nextCreditSeq == 1 && store.latestMetrics == nil)
+        runtime.emit(.visionState(.init(visionLoaded: true, effectiveTier: .full, effectiveStride: 1), footprintBytes: nil))
+
+        var received = units.makeAsyncIterator()
+        let metrics = try #require(await received.next())
+        #expect(store.visionState?.effectiveTier == .full && store.l1VisionStatus?.isModelSeeingFrames == true)
+        #expect(metrics.msApm == nil && metrics.msVpm != nil && metrics.visionSlices == 3)
+        #expect(!store.hasInputCredit && runtime.pushedAudioUnits.isEmpty)
+        #expect(store.transcript.first?.kind == .userNote(label: "高清看图", text: "看右上角", hasSnapshot: true))
+        await store.endLiveSession()
+    }
+
+    @Test func voiceSwitchRequiresIdleLoadedBundleAndClearsWithBundle() async throws {
+        let (store, runtime, _) = try await makeLiveStore()
+        let voice = VoiceProfileRequest(displayName: "参考音色", referenceAudioURL: URL(fileURLWithPath: "/voices/reference.wav"),
+                                        promptCacheURL: URL(fileURLWithPath: "/voices/prompt.gguf"))
+        await #expect(throws: StoreActionRejection.liveSessionBlocksGlobalSwitch) { try await store.setVoiceProfile(voice) }
+        #expect(store.voiceState == nil)
+        await store.endLiveSession()
+
+        store.draftText = "生成中"
+        try await store.sendDraftMessage()
+        await #expect(throws: StoreActionRejection.invalidState) { try await store.setVoiceProfile(voice) }
+        await store.cancelTurnGeneration()
+
+        try await store.setVoiceProfile(voice)
+        #expect(store.voiceState == VoiceRuntimeState(displayName: "参考音色", referenceAudioPath: "/voices/reference.wav",
+                                                      promptSource: "prompt_cache", lastTransitionMs: 22))
+        try await store.setVoiceProfile(voice)
+        #expect(store.voiceState?.lastTransitionMs == 0.2)
+        try await store.unloadModel()
+        #expect(store.voiceState == nil)
+        await #expect(throws: StoreActionRejection.invalidState) { try await store.setVoiceProfile(voice) }
+        try await store.switchModel(to: ModelCatalog.omni45)
+        try await store.setVoiceProfile(voice)
+        runtime.emit(.processReaped)
+        #expect(store.voiceState == nil)
     }
 
     @Test func playbackAcksDeduplicateAndFlushBeforeControlCommands() async throws {
