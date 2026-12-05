@@ -1,0 +1,77 @@
+# MiniCPM macOS 集成路线与需求反馈闭环
+
+本文档记录 `minicpm-macos` 与 [`minicpm-design`](../../minicpm-design/README.md)、[`omni-duplex`](../../omni-duplex/README.md) 在 2026-12-05 收敛后的工程协作边界、双轨联调路线以及面向 `omni-duplex` 的**需求反馈台账（Feedback Register）**。
+
+> **当前战略切换**：`omni-duplex` 预集成里程碑（`F0-2` / `F0-3` / `F1-1a` / `F1-1b`）已于 `1a2346e` 封版并**停止脱离客户端的独立并行开发**；后续所有引擎协议调整与性能优化，均由本仓库在真实 macOS 桌面场景下发现的体验需求按需拉动。
+
+---
+
+## 1. 三仓职责与反馈闭环（2026-12-05 收敛基线）
+
+```mermaid
+flowchart LR
+    DESIGN["minicpm-design\n产品规格 · I1–I10 / L1–L5\nDTCG Tokens · 23 张定稿渲染"] -->|"scripts/sync-tokens.sh\n单向同步校验后 Token"| MAC["minicpm-macos\n16G+/32G 多模型个人助手\nMiniCPM5 / MiniCPM-V / MiniCPM-o\n⌘I 检查器 · ⌥⌘P 性能监测窗"]
+    OMNI["omni-duplex\n预集成已封版 1a2346e\n停止独立并行开发"] == "git submodule\nvendor/omni-duplex（显式 bump SHA）" ==> MAC
+    MAC -. "真机接入 + 仿真器探索\n沉淀具体痛点入下方台账" .-> OMNI
+```
+
+| 仓库 | 当前角色 | 变更约束 |
+|---|---|---|
+| `../minicpm-design` | 上层产品、交互原型、不变式（`I1–I10` / `L1–L5`）与 DTCG Token 权威源 | 设计由目标体验驱动，不被引擎快照绑死；视觉样式调整先过 `node tools/tokens.mjs` 再单向同步本仓 |
+| **`minicpm-macos`（本仓）** | 面向 16 GiB+（32 GiB M5 基准）的独立 macOS 桌面个人助手，承担“探索真实使用需求 + 闭环全双工真机体验”主战场 | 唯一允许 `import OmniSessionHost` 的文件固定为 [OmniDuplexAdapter.swift](../App/MiniCPM/Adapter/OmniDuplexAdapter.swift)；硬件 I/O 归 `MiniCPMMacMedia` |
+| `../omni-duplex` | C++/Metal/TLA+ 全双工内核、沙盒 Helper 与 `OmniSessionHost` | 停止闭门堆功能/调优；仅当本仓台账记录明确需求并经验证后，显式 bump `vendor/omni-duplex` SHA |
+
+---
+
+## 2. 收敛后的产品与技术边界
+
+1. **多模型按需分工（不限于 Omni）**：
+   - 支持在同一对话流内按任务显式切换专才模型：纯文本/写脚本/长文（如 `MiniCPM5-15B-A2.5B`）、视觉/OCR/文档（如 `MiniCPM-V 4.5 8B` / `V 4.7 35B-A3B`）、全双工语音/看屏幕（如 `MiniCPM-o 4.5`）。
+   - 提供一等公民切模型入口（`⌘K` 快捷选择器 + 顶栏 + 输入框旁内联胶囊），展示友好名称、能力标签与当前设备内存适配状态；遇到能力缺口时保留草稿/附件并就地一步引导切模型，**绝不静默切换模型或 `RunPlace`（`I2` / `L4`）**。
+2. **现阶段纯本机、API 严格后置**：
+   - 不开发任何 API Key 表单、在线请求通道或云端切换 UI；仅在 [Capabilities.swift](../Packages/MiniCPMDuplexCore/Sources/MiniCPMDuplexCore/Capabilities.swift) 与规则层保留 `RunPlace` / `I1` / `I2` 作为未来可选回退的防返工护栏。
+3. **主体极简 + 两级“安静精密仪器”性能面板**：
+   - 桌面伴侣浮条（`⇧⌘L`）零数字、非抢焦、无拟人；主对话区保持安静，回答末尾仅留一行等宽刻度。
+   - 按需展开两级原生 `Swift Charts` 精密面板（继承 6 套“纸与器”主题、禁止赛博霓虹与卡片套卡片、缺失字段隐藏绝不补 `0`）：
+     - **一级 `⌘I` 右侧微距检查器**：单轮耗时瀑布条、KV 上下文槽位条、实时 `tok/s` / `RTF` 微折线与 Hover 读数；
+     - **二级 `⌥⌘P` 独立性能监测窗（规划）**：16G/32G 统一内存预算地图（权重 + KV + 编码器 + App + 余量 + 一键释放）、吞吐/延迟/热状态时间轴、同机多模型实测对照卡。
+4. **16 GiB+ 主力机型与 32 GiB M5 基准治理**：
+   - **16 GiB 基线（安全推理预算约 9–10.5 GiB）**：默认严格单槽常驻（`I4` 排空卸载切换），强化加载前内存估算与菜单栏“一键释放模型内存”。
+   - **32 GiB+ 基准（安全预算约 21–24 GiB，以本机 Apple M5 32 GiB 为准）**：解锁 35B MoE 级多模态与超长上下文，并在 `SimulationRuntime` 内支持“在 32 GiB 本机模拟 16 GiB 上限”验证边界体验；未来可探索受明确内存预算约束的只读权重常驻池（仍严守 `I4` 单计算槽与排空栅栏）。
+
+---
+
+## 3. 双轨接入与验证路线
+
+### 轨道 A：真实接入 `omni-duplex`，闭环 `F0-1`（M1 门 1–6）
+
+1. **推进 Submodule 与 Adapter 对接**：
+   - 待用户授权更新子模块时，将 `vendor/omni-duplex` 从当前 `30ef7e4` 推进至已封版基线 `1a2346e`。
+   - 在 [OmniDuplexAdapter.swift](../App/MiniCPM/Adapter/OmniDuplexAdapter.swift) 补齐 `1a2346e` 已就绪接口映射：`pushMedia`（图像帧传递）、`ackPlayback`（播放前沿确认，配合 `F0-2` 因果回滚）、`VisionPolicy`、`SystemPressureMonitor`、`L1VisionIndicator`、`visionFrame` 遥测、`closed.summary_metrics` 与动态 `footprintBytes`。
+2. **补全 `Packages/MiniCPMMacMedia` 真实硬件链路**：
+   - 落地 `AVAudioEngine` + `VoiceProcessingIO` 外放回声消除（16 kHz 采集 + 24 kHz 环形播放、`flushPlaybackImmediately()` 打断瞬时清空、12 Hz 双轨电平采样）；
+   - 将 `mac-media-probe` 既有静态设备探测升级为 `AudioObjectAddPropertyListenerBlock` 实时路由监听（耳机切外放立即触发 `L3` 自动暂停）；
+   - 落地普通会话统一时间轴双轨录制与 `I5` 临时对话零句柄旁路、`I9` 7 秒撤销清理，以及后续 `ScreenCaptureKit` / 相机 `L1` 送帧采集 **[待实测]**。
+3. **签名沙盒端到端验收（Finder 启动）**：
+   - 通过 [build-signed-app.sh](../scripts/build-signed-app.sh) 生成脱离开发目录的自包含签名 `.app`（外传 `--helper` 或用 `LLAMA_CPP_OMNI_DIR` 从 submodule 构建），对照 `../omni-duplex/docs/requirements-and-duplex-session.md` 逐项验证 M1 门 1–6（外放无自激、10–20 分钟稳态滑窗淘汰、拔耳机 `L3`、双轨回放 vs `I5` 零落盘、`Quarantined -> reaped` 隔离、测量真值）。
+
+### 轨道 B：App 体验驱动的多模型与精密性能面板验证
+
+1. **模型档案与高保真仿真器（`Packages/MiniCPMDuplexCore`）**：
+   - 新增 `ModelProfile`（区分纯文本/代码、视觉/文档、全双工三类模型能力、16G/32G 内存拟合规则与常驻状态）与平级 `TurnBasedTransport`；
+   - 将当前 Fake 替身升级为高保真 `SimulationRuntime`（真实曲线的各阶段耗时、KV 水位、`RTF`/`tok/s` 波动、热压力升降载及 16 GiB 预算帽模拟），不依赖权重先行验证多模型工作流。
+2. **Chart Token 扩展与精密面板 UI（`minicpm-design` → `MiniCPMDesign` → `MiniCPMDuplexUI`）**：
+   - 在 `minicpm-design` 基于 Flexoki / Radix 方法扩展通过 OKLCH 对比度门禁的图表序列语义色（严禁占用朱砂），经 `scripts/sync-tokens.sh` 同步进 `MiniCPMDesign`；
+   - 在 `MiniCPMDuplexUI` 落地对话内 `⌘K` 切模型 + 能力缺口一步引导、升级版 `⌘I` 微距检查器（`Swift Charts` 瀑布/KV/微图）与 `⌥⌘P` 独立性能监测窗（16G/32G 统一内存地图与本机对照卡）。
+
+---
+
+## 4. `omni-duplex` 需求反馈台账（Feedback Register）
+
+> 规则：凡拟由本仓反馈回 `../omni-duplex` 的改动（无论是协议缺口、新算子特性，还是拉动既有 `F1-2`–`F2-3` / `P0–P2`），均先在此表登记来自真实 `.app` 试跑的一手现象、期望与可测量标准，经用户确认后再在 `omni-duplex` 定向修改。
+
+| 编号 | 来源场景（App 观测） | 具体问题 / 真实诉求 | 对 `omni-duplex` 的拟议调整方向 | 关联既有规划项 | 状态 |
+|---|---|---|---|---|---|
+| `FB-01` | 轨道 A 实机外放 AEC + 手动/自动打断 | 检验 `VoiceProcessingIO` 外放场景下，本地已入队但未送至声卡的帧是否会被 `ackPlayback` 误判，从而影响因果裁剪字句精度 **[待实测]** | 核对 24 kHz 实际硬件播放前沿与 `ackPlayback` 样本差校准边界，必要时微调确认容差或辅助时戳 | `F0-2` / `F0-1`（门 4） | 待实测验证 |
+| `FB-02` | 轨道 A/B `⌥⌘P` 统一内存地图展示 | 验证仅拿到单一 `helper_footprint_bytes` 总数是否足够向极客解释 16G/32G 下“LLM 权重 / KV / 编码器 / 声码器”各自占比 | 若用户调优确实需要分项对比，评估按需接口上报各活跃组件估计或实测常驻字节数（缺失仍省略） | `F0-3` / `P1-1` | 待实测评估 |
+| `FB-03` | 轨道 B 多模型对话中途切模型 + 首音体感 | 在真实对话中穿插 `MiniCPM-o` 实时语音、单工长回答或切换 `MiniCPM5` 时，测量 `ModelBundle` 热驻留与 `first_pcm_s ~1.80 s` 对流畅度的实际影响 | 依据实测切模型卡顿和开口等待体感，裁决优先拉动 `P0-1`（流式条件切片降首音）、`F1-4`（同底座 `TurnBasedSession`）还是 `P1-4`（滑窗重算优化） | `P0-1` / `F1-4` / `P1-4` | 待实测裁决 |
