@@ -9,17 +9,24 @@ public struct ConversationSidebarView: View {
     private let onOpenPerformanceMonitor: (() -> Void)?
     private let onOpenSettings: (() -> Void)?
     private let onDeleteConversation: (UUID) -> Void
+    private let mediaBridge: WorkspaceMediaBridge
+    @State private var renameTarget: ConversationSummary?
+    @State private var showsRename = false
+    @State private var proposedTitle = ""
+    @State private var revealError: String?
 
     public init(
         store: DuplexSessionStore,
         onOpenPerformanceMonitor: (() -> Void)? = nil,
         onOpenSettings: (() -> Void)? = nil,
-        onDeleteConversation: @escaping (UUID) -> Void
+        onDeleteConversation: @escaping (UUID) -> Void,
+        mediaBridge: WorkspaceMediaBridge = .init()
     ) {
         self.store = store
         self.onOpenPerformanceMonitor = onOpenPerformanceMonitor
         self.onOpenSettings = onOpenSettings
         self.onDeleteConversation = onDeleteConversation
+        self.mediaBridge = mediaBridge
     }
 
     public var body: some View {
@@ -39,6 +46,15 @@ public struct ConversationSidebarView: View {
             Divider()
             memoryStatusFooter
         }
+        .alert("重命名对话", isPresented: $showsRename, presenting: renameTarget) { summary in
+            TextField("对话名称", text: $proposedTitle)
+            Button("取消", role: .cancel) {}
+            Button("重命名") { store.renameConversation(summary.id, title: proposedTitle) }
+                .disabled(proposedTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .alert("无法显示工作区", isPresented: Binding(get: { revealError != nil }, set: { if !$0 { revealError = nil } })) {
+            Button("好", role: .cancel) {}
+        } message: { Text(revealError ?? "") }
     }
 
     private var searchField: some View {
@@ -76,7 +92,7 @@ public struct ConversationSidebarView: View {
             Button("撤销") {
                 store.undoConversationDeletion()
             }
-            .buttonStyle(.link)
+            .minicpmTextAction(theme.jade)
             .font(.caption)
         }
         .padding(.horizontal, 10)
@@ -99,10 +115,21 @@ public struct ConversationSidebarView: View {
                         conversationRow(summary)
                             .tag(summary.id)
                             .contextMenu {
+                                Button("重命名对话") {
+                                    renameTarget = summary
+                                    proposedTitle = summary.title
+                                    showsRename = true
+                                }
+                                Button("在访达中显示工作区") {
+                                    do { try mediaBridge.revealWorkspace?(summary.id) }
+                                    catch { revealError = error.localizedDescription }
+                                }
+                                .disabled(!canReveal(summary))
+                                Divider()
                                 Button("删除对话", role: .destructive) {
                                     onDeleteConversation(summary.id)
                                 }
-                                .disabled(summary.id == store.liveConversationID)
+                                .disabled(store.isLiveNonEnded)
                             }
                     }
                 }
@@ -140,20 +167,45 @@ public struct ConversationSidebarView: View {
 
     private func rowSubtitle(_ summary: ConversationSummary, isLive: Bool) -> String {
         if isLive { return "实时通话进行中" }
+        let media = [
+            summary.callCount > 0 ? "\(summary.callCount) 段通话" : nil,
+            summary.imageCount > 0 ? "\(summary.imageCount) 张图" : nil,
+            summary.documentCount > 0 ? "\(summary.documentCount) 份文档" : nil,
+        ].compactMap { $0 }
+        if !media.isEmpty { return media.joined(separator: " · ") }
         if summary.messageCount == 0 { return "新对话" }
         return "\(summary.messageCount) 条记录"
+    }
+
+    private func canReveal(_ summary: ConversationSummary) -> Bool {
+        guard mediaBridge.revealWorkspace != nil, !(store.isTemporary && store.activeConversationID == summary.id) else { return false }
+        return mediaBridge.hasWorkspace?(summary.id) == true
     }
 
     private var memoryStatusFooter: some View {
         let fit = store.memoryFit(for: store.selectedModel)
         let resident = store.isModelLoaded
-        let measured = store.footprint.helperBytes ?? fit.estimatedTotalBytes
-        let ratio = fit.safeBudgetBytes > 0 ? min(1.0, Double(measured) / Double(fit.safeBudgetBytes)) : 0
-        let barColor: Color = switch fit.level {
-        case .fits: theme.jade
-        case .tight: theme.amber
-        case .contextTooLong, .modelTooLarge: theme.cinnabar
+        let helperBytes = InstrumentText.residentHelperBytes(for: store.selectedModel, in: store)
+        let memoryLabel = InstrumentText.modelMemoryLabel(for: store.selectedModel, fit: fit, in: store)
+        let reading: String
+        let fill: (fraction: Double, color: Color)?
+        if case .loading(_, let progress) = store.bundleState {
+            if let progress, progress.isFinite {
+                let fraction = min(1, max(0, progress))
+                reading = "载入中… \(fraction.formatted(.percent.precision(.fractionLength(0))))"
+                fill = (fraction, theme.chartSlate)
+            } else {
+                reading = "载入中…"
+                fill = nil
+            }
+        } else {
+            reading = resident ? memoryLabel : "未载入 · \(memoryLabel)"
+            if let helperBytes, fit.safeBudgetBytes > 0 {
+                let ratio = Double(helperBytes) / Double(fit.safeBudgetBytes)
+                fill = (min(1, ratio), ratio > 1 ? theme.cinnabar : ratio >= 0.85 ? theme.amber : theme.jade)
+            } else { fill = nil }
         }
+        let help = memoryStatusHelp(reading: reading, fit: fit, helperBytes: helperBytes)
 
         return HStack(spacing: 4) {
             Button {
@@ -167,15 +219,14 @@ public struct ConversationSidebarView: View {
                         Text(store.selectedModel.shortName)
                             .font(.caption.weight(.medium))
                             .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text(InstrumentText.gib(measured))
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
                     }
+                    Text(reading).font(.caption2.monospacedDigit()).foregroundStyle(theme.ink2)
                     GeometryReader { proxy in
                         ZStack(alignment: .leading) {
-                            Capsule().fill(.quaternary)
-                            Capsule().fill(barColor).frame(width: max(4, proxy.size.width * ratio))
+                            Capsule().fill(theme.line.opacity(0.55))
+                            if let fill, fill.fraction > 0 {
+                                Capsule().fill(fill.color).frame(width: proxy.size.width * fill.fraction)
+                            }
                         }
                     }
                     .frame(height: 4)
@@ -184,7 +235,7 @@ public struct ConversationSidebarView: View {
             }
             .buttonStyle(.plain)
             .disabled(onOpenPerformanceMonitor == nil)
-            .help("打开性能监测窗 (⌥⌘P)")
+            .help(help)
 
             if let onOpenSettings {
                 Button(action: onOpenSettings) {
@@ -201,5 +252,21 @@ public struct ConversationSidebarView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
+    }
+
+    private func memoryStatusHelp(reading: String, fit: MemoryFitAssessment, helperBytes: UInt64?) -> String {
+        let memory = fit.breakdown
+        let state = store.isModelLoaded ? "已载入 · \(reading)" : reading
+        var lines = [state, "内存预估：权重 \(InstrumentText.memory(memory.weightsBytes))"]
+        if memory.multimodalEncodersBytes > 0 {
+            lines.append("多模态组件（含视觉） \(InstrumentText.memory(memory.multimodalEncodersBytes))")
+        }
+        lines.append("KV Cache \(InstrumentText.memory(memory.kvCacheBytes))")
+        if let helperBytes {
+            lines.append("Helper \(store.runtime is SimulationRuntime ? "模拟" : "实测") \(InstrumentText.memory(helperBytes))")
+        }
+        if let appBytes = store.footprint.appBytes { lines.append("App 实测 \(InstrumentText.memory(appBytes))") }
+        if onOpenPerformanceMonitor != nil { lines.append("打开性能监测窗（⌥⌘P）") }
+        return lines.joined(separator: "\n")
     }
 }

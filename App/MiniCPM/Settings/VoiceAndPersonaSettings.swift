@@ -104,7 +104,7 @@ struct VoiceAndPersonaSettingsPage: View {
                                 prefs.userCallName = ""
                                 prefs.customSystemPrompt = ""
                             }
-                            .buttonStyle(.link)
+                            .minicpmTextAction(theme.ink2)
                             .controlSize(.small)
                         }
                     }

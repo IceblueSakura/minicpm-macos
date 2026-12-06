@@ -30,12 +30,10 @@ public struct DuplexInspectorView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 InspectorOverviewSection(store: store, onOpenPerformanceMonitor: onOpenPerformanceMonitor)
-                InstrumentSection(title: "阶段耗时") { InspectorWaterfallSection(store: store) }
-                if let kv = store.latestKv {
-                    InstrumentSection(title: store.showsTechInfo ? "KV 上下文" : "对话记忆") {
-                        InspectorContextSection(kv: kv, showsTechInfo: store.showsTechInfo)
-                    }
+                if store.isModelLoaded || InspectorSubsystemSection.hasVision(store.selectedModel.capabilities) {
+                    InstrumentSection(title: "端侧子模块") { InspectorSubsystemSection(store: store) }
                 }
+                InstrumentSection(title: "阶段耗时") { InspectorWaterfallSection(store: store) }
                 InstrumentSection(title: "会话节奏") { InspectorPaceSection(store: store) }
                 if store.l1VisionStatus != nil || store.visionState != nil || store.latestMetrics?.visionSlices != nil {
                     InstrumentSection(title: "视觉与压力") { InspectorVisionSection(store: store) }
@@ -61,29 +59,35 @@ private struct InspectorOverviewSection: View {
     let onOpenPerformanceMonitor: (() -> Void)?
 
     var body: some View {
+        let isSimulation = store.runtime is SimulationRuntime
         VStack(alignment: .leading, spacing: 8) {
             Text("运行详情").font(.headline).accessibilityAddTraits(.isHeader)
+            Text(store.hardwareProfile.compactDescription())
+                .font(.caption.monospacedDigit()).foregroundStyle(theme.ink2)
             Label(store.selectedModel.displayName, systemImage: store.selectedModel.family.symbolName)
                 .font(.callout.weight(.medium))
             Text(store.place == .local ? "这台设备" : (store.remoteURL.isEmpty ? "远程地址未设置" : "远程 · \(store.remoteURL)"))
                 .font(.caption).foregroundStyle(theme.ink2)
-            if store.runtime is SimulationRuntime {
+            if isSimulation {
                 Text("模拟运行 · 非真实硬件测量").font(.caption).foregroundStyle(theme.ink2)
             }
             if store.footprint.appBytes != nil || store.footprint.helperBytes != nil {
-                Text(store.showsTechInfo ? "内存占用 · phys_footprint" : "内存占用").font(.caption).foregroundStyle(theme.ink2)
+                Text(InstrumentText.processFootprintTitle(isSimulation: isSimulation, showsTechInfo: store.showsTechInfo))
+                    .font(.caption).foregroundStyle(theme.ink2)
                 HStack(alignment: .top, spacing: 16) {
                     if let bytes = store.footprint.appBytes {
-                        footprint(store.showsTechInfo ? "App" : "界面", bytes: bytes)
+                        let label = store.showsTechInfo ? "App" : "界面"
+                        footprint(isSimulation ? "\(label) 实测" : label, bytes: bytes)
                     }
                     if let bytes = store.footprint.helperBytes {
-                        footprint(store.showsTechInfo ? "Helper" : "引擎", bytes: bytes)
+                        let label = store.showsTechInfo ? "Helper" : "引擎"
+                        footprint(isSimulation ? "\(label) 模拟" : label, bytes: bytes)
                     }
                 }
             }
             if let onOpenPerformanceMonitor {
                 Button("打开性能监测窗 (⌥⌘P)", action: onOpenPerformanceMonitor)
-                    .buttonStyle(.link).font(.caption)
+                    .minicpmTextAction(theme.jade).font(.caption)
             }
         }
     }
@@ -152,10 +156,49 @@ private struct InspectorWaterfallSection: View {
     }
 }
 
+private struct InspectorSubsystemSection: View {
+    @Environment(\.minicpmTheme) private var theme
+    let store: DuplexSessionStore
+
+    static func hasVision(_ capabilities: Set<RuntimeCapability>) -> Bool {
+        !capabilities.isDisjoint(with: [.visionStillFrame, .visionLiveStream, .turnBasedVisionDocs])
+    }
+
+    var body: some View {
+        if Self.hasVision(store.selectedModel.capabilities) {
+            inspectorReading("视觉模块", visionLabel, numeric: false, theme: theme)
+        }
+        if store.isModelLoaded {
+            let limit = "n_ctx \(store.params.nCtx.formatted()) token"
+            inspectorReading("对话记忆上限", store.pendingReloadRequired ? "\(limit) · 待重载" : limit, theme: theme)
+            if let kv = store.latestKv {
+                InspectorContextSection(kv: kv, showsTechInfo: store.showsTechInfo, isLive: store.isLiveNonEnded)
+            }
+        }
+    }
+
+    private var visionLabel: String {
+        guard store.isModelLoaded else { return "未加载" }
+        guard Self.hasVision(store.capabilities.effective) else { return "当前引擎不可用" }
+        guard let state = store.visionState else {
+            return store.capabilities.allows(.turnBasedVisionDocs) && !store.capabilities.allows(.liveVoice)
+                ? "按需处理图片与文档" : "状态未报告"
+        }
+        guard state.visionLoaded else { return "音频模式（未载入视觉）" }
+        switch state.effectiveTier {
+        case .audioOnly: return "音频模式"
+        case .throttled:
+            return state.effectiveStride > 0 ? "节流看屏（每 \(state.effectiveStride.formatted()) 秒 1 帧）" : "节流看屏"
+        case .full: return "全视觉就绪"
+        }
+    }
+}
+
 private struct InspectorContextSection: View {
     @Environment(\.minicpmTheme) private var theme
     let kv: LiveKvTelemetry
     let showsTechInfo: Bool
+    let isLive: Bool
 
     var body: some View {
         let system = min(max(kv.systemPreserved, 0), max(kv.used, 0))
@@ -168,10 +211,14 @@ private struct InspectorContextSection: View {
         ].compactMap { $0 }
         let pct = kv.capacity > 0 ? Int((Double(used) / Double(kv.capacity) * 100).rounded()) : 0
         VStack(alignment: .leading, spacing: 7) {
-            inspectorReading("已用 / 总容量", "\(kv.used.formatted()) / \(kv.capacity.formatted()) (\(pct)%)", theme: theme)
+            inspectorReading(isLive ? "已用 / 总容量" : "最近已用 / 总容量",
+                             "\(kv.used.formatted()) / \(kv.capacity.formatted()) (\(pct)%)", theme: theme)
             InstrumentStackChart(title: showsTechInfo ? "KV 上下文分配" : "对话记忆分配",
                                  unit: showsTechInfo ? "token" : "记忆槽位", segments: segments)
-            if kv.droppedTurns > 0 { inspectorReading("自动遗忘轮数", kv.droppedTurns.formatted(), theme: theme) }
+            if kv.droppedTurns > 0 {
+                Label("已丢弃 \(kv.droppedTurns.formatted()) 轮上下文", systemImage: "exclamationmark.circle")
+                    .font(.caption.monospacedDigit()).foregroundStyle(theme.amber)
+            }
             if let units = kv.rolledBackUnits, units > 0 { inspectorReading("打断回退", units.formatted(), theme: theme) }
             if showsTechInfo, let revision = kv.revision, revision > 0 { inspectorReading("修订号", revision.formatted(), theme: theme) }
         }
@@ -198,14 +245,6 @@ private struct InspectorVisionSection: View {
         if let status = store.l1VisionStatus {
             inspectorReading("本地画面预览", status.isPreviewActive ? "开启" : "关闭", numeric: false, theme: theme)
             inspectorReading("模型实际收看", status.isModelSeeingFrames ? "已收到画面" : "未发送画面", numeric: false, theme: theme)
-        }
-        if let state = store.visionState {
-            let tier: String = switch state.effectiveTier {
-            case .audioOnly: "仅语音"
-            case .throttled: "省电降频"
-            case .full: "高清视觉"
-            }
-            inspectorReading("当前视觉档位", tier, numeric: false, theme: theme)
         }
         if let slices = store.latestMetrics?.visionSlices {
             inspectorReading(store.showsTechInfo ? "视觉切片" : "图片分块", "\(slices) 块", theme: theme)

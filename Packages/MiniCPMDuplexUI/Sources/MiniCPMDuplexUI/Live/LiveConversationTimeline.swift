@@ -13,30 +13,36 @@ struct LiveConversationTimeline: View {
     var replyFont: ReplyFont = .system
     var savedModelFolderName: String? = nil
     var onLoadSavedModel: (() -> Void)? = nil
-    var replayProgress: RecordingPlaybackProgress? = nil
-    var replaySamples: [WaveBarSample] = []
-    var onToggleReplay: ((DualTrackRecordingRef) -> Void)? = nil
-    var onStopReplay: (() -> Void)? = nil
+    let replay: WorkspaceReplayPresentation
+    let media: WorkspaceMediaAccess
+    let showImage: (MediaAssetRef) -> Void
+    let onFailure: (String) -> Void
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 16) {
+        let bySession = Dictionary(store.recordings.map { ($0.liveSessionID, $0) }, uniquingKeysWith: { _, newer in newer })
+        let highlightedID = highlightedEntryID()
+        let cardIDs = Set(store.timeline.compactMap { item -> UUID? in
+            if case .liveSessionCard(let recording) = item { return recording.id }
+            return nil
+        })
+        return LazyVStack(alignment: .leading, spacing: 16) {
             if store.timeline.isEmpty, !store.isLiveNonEnded { modelStatusHero }
-            if store.pendingDeletionRecording != nil {
-                HStack {
-                    Text("已删除通话录音").foregroundStyle(theme.ink2)
-                    Spacer()
-                    Button("撤销") { store.undoRecordingDeletion() }.buttonStyle(.link)
-                }
-                .font(.callout).padding(10).background(theme.raised, in: .rect(cornerRadius: 8))
-            }
-            if let recording = store.lastRecording, !store.isLiveNonEnded { replaySummaryCard(recording) }
             ForEach(store.timeline) { item in
-                switch item {
-                case .turnMessage(let message):
-                    messageRow(message)
-                case .liveEntry(let entry):
-                    transcriptRow(entry)
+                Group {
+                    switch item {
+                    case .turnMessage(let message): messageRow(message)
+                    case .liveEntry(let entry):
+                        transcriptRow(entry, recording: entry.sessionID.flatMap { bySession[$0] }, isHighlighted: highlightedID == entry.id)
+                    case .liveSessionCard(let recording): replayCard(recording)
+                    case .modelSwitch(let event): modelSwitch(event)
+                    }
                 }
+                .id(item.id)
+            }
+            // Old documents may have a recording but no card or session IDs. Do not
+            // invent an anchor among their transcript rows.
+            ForEach(store.recordings.filter { !cardIDs.contains($0.id) }) { recording in
+                replayCard(recording).id(recording.id)
             }
             LiveReadoutBar(store: store)
         }
@@ -100,62 +106,35 @@ struct LiveConversationTimeline: View {
         }
     }
 
-    private func replaySummaryCard(_ ref: DualTrackRecordingRef) -> some View {
-        let active = replayProgress?.recordingID == ref.id ? replayProgress : nil
-        let isPlaying = active?.isPlaying == true
-        let progress = active?.progress ?? 0
-        let elapsed = Int((active?.elapsedSeconds ?? 0).rounded(.down))
-        let total = max(1, Int((active?.durationSeconds ?? Double(ref.durationSeconds)).rounded()))
-        let bars = replaySamples.isEmpty
-            ? Array(repeating: WaveBarSample(you: 0.14, model: 0.18), count: 72)
-            : replaySamples
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Label("双轨通话记录 · \(formatClock(ref.durationSeconds))", systemImage: "waveform")
-                    .font(.subheadline.weight(.medium)).monospacedDigit().foregroundStyle(theme.ink)
-                Spacer()
-                Text("上轨 你 · 下轨 MiniCPM").font(.caption).foregroundStyle(theme.ink2)
-                Button("删除记录", action: deleteRecording).buttonStyle(.link).font(.caption)
-            }
-            HStack(spacing: 10) {
-                if let onToggleReplay {
-                    Button {
-                        onToggleReplay(ref)
-                    } label: {
-                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                            .font(.caption.weight(.semibold))
-                            .frame(width: 14, height: 14)
-                    }
-                    .minicpmProminentPill()
-                    .accessibilityLabel(isPlaying ? "暂停通话录音" : "播放通话录音")
-                }
-                DualTrackWaveformView(samples: bars, style: .replay(progress: progress), isPaused: !isPlaying)
-                Text("\(formatClock(elapsed)) / \(formatClock(total))")
-                    .font(.caption.monospacedDigit()).foregroundStyle(theme.ink2)
-                    .fixedSize()
-            }
-        }
-        .padding(12).background(theme.raised, in: .rect(cornerRadius: 12))
+    private func replayCard(_ recording: DualTrackRecordingRef) -> some View {
+        WorkspaceReplayCard(recording: recording, conversationID: media.scope.conversationID,
+                            replay: replay, isLive: store.isLiveNonEnded,
+                            showsTechInfo: store.showsTechInfo, isSimulation: store.runtime is SimulationRuntime)
     }
 
-    private func formatClock(_ seconds: Int) -> String {
-        let clamped = max(0, seconds)
-        return String(format: "%02d:%02d", clamped / 60, clamped % 60)
+    private func modelSwitch(_ event: ModelSwitchEvent) -> some View {
+        HStack(spacing: 8) {
+            InstrumentHairline()
+            Text("已切换至 \(event.toModelName)")
+                .font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
+                .padding(.horizontal, 9).padding(.vertical, 4).background(theme.sunken, in: .capsule)
+            InstrumentHairline()
+        }
     }
 
-    private func deleteRecording() {
-        onStopReplay?()
-        store.commitRecordingDeletion()
-        store.deleteCurrentRecording()
-        guard let id = store.pendingDeletionRecording?.id else { return }
-        Task { [store] in
-            do { try await Task.sleep(for: .seconds(7)) } catch {
-                // Cancellation must not shorten the undo window.
-                return
-            }
-            if store.pendingDeletionRecording?.id == id { store.commitRecordingDeletion() }
+    private func highlightedEntryID() -> UUID? {
+        guard !store.isLiveNonEnded, let progress = replay.progress,
+              let session = store.recordings.first(where: { $0.id == progress.recordingID })?.liveSessionID else { return nil }
+        var latest: LiveTranscriptEntry?
+        var time = -Double.infinity
+        for entry in store.transcript where entry.sessionID == session {
+            guard let start = entry.startSeconds, start >= time, start <= progress.elapsedSeconds else { continue }
+            latest = entry
+            time = start
         }
+        guard let latest, latest.endSeconds.map({ progress.elapsedSeconds <= $0 }) ?? true else { return nil }
+        if case .gap = latest.kind { return nil }
+        return latest.id
     }
 
     @ViewBuilder
@@ -163,7 +142,7 @@ struct LiveConversationTimeline: View {
         if message.role == .user {
             VStack(alignment: .trailing, spacing: 8) {
                 if !message.text.isEmpty { Text(message.text).textSelection(.enabled) }
-                ForEach(message.attachments) { attachment in AttachmentLabel(attachment: attachment) }
+                attachments(message.attachments)
             }
             .font(.callout).foregroundStyle(theme.ink).padding(12)
             .background(theme.userBubble, in: .rect(cornerRadius: 14))
@@ -206,19 +185,25 @@ struct LiveConversationTimeline: View {
     }
 
     @ViewBuilder
-    private func transcriptRow(_ entry: LiveTranscriptEntry) -> some View {
+    private func transcriptRow(_ entry: LiveTranscriptEntry, recording: DualTrackRecordingRef?, isHighlighted: Bool) -> some View {
         switch entry.kind {
         case .model(let text, let interrupted):
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text("MiniCPM · 实时").font(.caption.weight(.semibold)).foregroundStyle(theme.jade)
                     if interrupted { Text("被你打断").font(.caption2).foregroundStyle(theme.amber) }
+                    timestamp(entry, recording: recording)
                     Spacer(minLength: 0)
-                    if !text.isEmpty {
-                        CopyReplyButton(text: text)
-                    }
+                    if !text.isEmpty { CopyReplyButton(text: text) }
                 }
                 MarkdownView(text: text, replyFont: replyFont)
+            }
+            .padding(5).frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                if isHighlighted {
+                    RoundedRectangle(cornerRadius: 10).fill(theme.jadeSoft)
+                        .strokeBorder(theme.jade.opacity(0.35), lineWidth: 0.5)
+                }
             }
         case .gap(let reason, let seconds):
             HStack(spacing: 8) {
@@ -227,14 +212,71 @@ struct LiveConversationTimeline: View {
                     .foregroundStyle(theme.ink2).fixedSize()
                 InstrumentHairline()
             }
-        case .userNote(let label, let text, let hasSnapshot):
-            VStack(alignment: .trailing, spacing: 4) {
+        case .userNote(let label, let text, let hasSnapshot, let asset):
+            userEntry(text, timestamp: timestamp(entry, recording: recording), isHighlighted: isHighlighted) {
                 Label(label, systemImage: hasSnapshot ? "photo" : "note.text").font(.caption2).foregroundStyle(theme.ink2)
-                Text(text).font(.callout).foregroundStyle(theme.ink)
+                if let asset { imageButton(asset) }
             }
-            .padding(10).background(theme.userBubble, in: .rect(cornerRadius: 14))
-            .frame(maxWidth: .infinity, alignment: .trailing)
+        case .userSpeech(let text):
+            userEntry(text, timestamp: timestamp(entry, recording: recording), isHighlighted: isHighlighted) { EmptyView() }
         }
+    }
+
+    @ViewBuilder private func attachments(_ attachments: [TurnAttachment]) -> some View {
+        let images = attachments.compactMap { $0.kind == .image ? $0.asset : nil }
+        if !images.isEmpty {
+            let cols = min(3, images.count)
+            let gridWidth = CGFloat(cols) * 96 + CGFloat(max(0, cols - 1)) * 6
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(96), spacing: 6), count: cols), spacing: 6) {
+                ForEach(images) { imageButton($0) }
+            }
+            .frame(width: gridWidth)
+        }
+        ForEach(attachments.filter { $0.kind == .document || $0.asset == nil }) { attachment in
+            let open: (() -> Void)? = if !media.scope.isTemporary, let handler = media.bridge.openPDF,
+                                         attachment.kind == .document, let asset = attachment.asset {
+                { do { try handler(media.scope.conversationID, asset) } catch { onFailure(error.localizedDescription) } }
+            } else { nil }
+            WorkspaceDocumentCard(attachment: attachment, open: open)
+        }
+    }
+
+    private func imageButton(_ asset: MediaAssetRef) -> some View {
+        Button { showImage(asset) } label: { WorkspaceThumbnail(asset: asset, media: media) }
+            .buttonStyle(.plain).accessibilityHint("预览原图")
+    }
+
+    @ViewBuilder private func timestamp(_ entry: LiveTranscriptEntry, recording: DualTrackRecordingRef?) -> some View {
+        if let seconds = entry.startSeconds {
+            let time = workspaceClock(seconds)
+            if !store.isLiveNonEnded, let recording, let seek = replay.bridge.seekReplay {
+                Button(time) { seek(recording, seconds, true) }
+                    .buttonStyle(.plain).font(.caption2.monospacedDigit()).foregroundStyle(theme.ink2)
+                    .padding(.horizontal, 4).padding(.vertical, 2).minicpmHoverHighlight(cornerRadius: 4)
+                    .help("从 \(time) 开始播放")
+            } else {
+                Text(time).font(.caption2.monospacedDigit()).foregroundStyle(theme.ink2)
+            }
+        }
+    }
+
+    private func userEntry<Timestamp: View, Leading: View>(_ text: String, timestamp: Timestamp, isHighlighted: Bool,
+                                                          @ViewBuilder leading: () -> Leading) -> some View {
+        VStack(alignment: .trailing, spacing: 5) {
+            leading()
+            Text(text).font(.callout).foregroundStyle(theme.ink).textSelection(.enabled)
+            HStack(spacing: 6) {
+                timestamp
+                if !text.isEmpty { CopyReplyButton(text: text) }
+            }
+        }
+        .padding(10)
+        .background {
+            let bubble = RoundedRectangle(cornerRadius: 10)
+            bubble.fill(theme.userBubble)
+            if isHighlighted { bubble.fill(theme.jadeSoft.opacity(0.7)).strokeBorder(theme.jade, lineWidth: 1.25) }
+        }
+        .padding(4).frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     private func pauseLabel(_ reason: LivePauseReason) -> String {
@@ -253,6 +295,7 @@ struct LiveConversationTimeline: View {
 private struct CopyReplyButton: View {
     @Environment(\.minicpmTheme) private var theme
     @State private var copied = false
+    @State private var isHovered = false
     let text: String
 
     var body: some View {
@@ -275,7 +318,10 @@ private struct CopyReplyButton: View {
             .minicpmHoverHighlight(cornerRadius: 5)
         }
         .buttonStyle(.plain)
-        .help("复制回答")
+        .opacity(isHovered || copied ? 1 : 0.8)
+        .onHover { isHovered = $0 }
+        .accessibilityLabel("复制这条消息")
+        .help("复制这条消息")
     }
 }
 

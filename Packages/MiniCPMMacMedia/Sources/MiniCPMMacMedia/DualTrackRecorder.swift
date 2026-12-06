@@ -2,13 +2,16 @@ import Darwin
 import Dispatch
 import Foundation
 import MiniCPMDuplexCore
+import OSLog
 
 public enum RecordingStorageError: LocalizedError, Sendable, Equatable {
     case invalidFilename
+    case invalidPCM
 
     public var errorDescription: String? {
         switch self {
         case .invalidFilename: "录音文件路径无效，已拒绝访问。"
+        case .invalidPCM: "录音 PCM 数据不完整或格式无效。"
         }
     }
 }
@@ -74,16 +77,21 @@ public final class DualTrackRecorder {
     }
 
     private let baseDirectory: URL
+    private let workspace: ConversationPersistenceStore
     private let writer = TrackWriter()
+    private static let logger = Logger(subsystem: "com.openbmb.minicpm", category: "DualTrackRecorder")
     private var activeSessionID: UUID?
+    private var activeConversationID: UUID?
+    private var activeDirectory: URL?
     private var activeIsTemporary: Bool = true
     private var accumulatedDuration: TimeInterval = 0
     private var segmentStartedAt: Date?
 
     public var hasActiveSession: Bool { !activeIsTemporary && activeSessionID != nil }
 
-    public init(baseDirectory: URL) {
+    public init(baseDirectory: URL, conversationsDirectory: URL? = nil) {
         self.baseDirectory = baseDirectory
+        self.workspace = ConversationPersistenceStore(directory: conversationsDirectory)
     }
 
     /// Validates filenames strictly inside `baseDirectory` (Invariant I9 path traversal guard).
@@ -100,7 +108,7 @@ public final class DualTrackRecorder {
         }
     }
 
-    public func begin(isTemporary: Bool) throws {
+    public func begin(isTemporary: Bool, conversationID: UUID? = nil, sessionID: UUID? = nil) throws {
         // Invariant I5: temporary sessions NEVER create directories or file handles.
         if isTemporary {
             activeIsTemporary = true
@@ -108,22 +116,41 @@ public final class DualTrackRecorder {
         }
 
         discardUnfinalized()
-        try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
-        let id = UUID()
-        let (userFile, modelFile) = Self.trackNames(id)
-        let userURL = baseDirectory.appendingPathComponent(userFile)
-        let modelURL = baseDirectory.appendingPathComponent(modelFile)
-        let userFD = try Self.createTrackFD(at: userURL)
-        let modelFD: Int32
+        let id = sessionID ?? UUID()
+        let workspaceID = workspace.directory == nil ? nil : conversationID
+        let directory: URL
+        if let workspaceID {
+            guard let sessions = workspace.sessionsDirectory(for: workspaceID),
+                  let session = workspace.sessionDirectory(conversationID: workspaceID, sessionID: id) else {
+                throw RecordingStorageError.invalidFilename
+            }
+            try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: session, withIntermediateDirectories: false)
+            directory = session
+        } else {
+            try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
+            directory = baseDirectory
+        }
+        let (userFile, modelFile) = Self.trackNames(id, inWorkspace: workspaceID != nil)
+        let userURL = directory.appendingPathComponent(userFile)
+        let modelURL = directory.appendingPathComponent(modelFile)
         do {
-            modelFD = try Self.createTrackFD(at: modelURL)
+            let userFD = try Self.createTrackFD(at: userURL)
+            do {
+                let modelFD = try Self.createTrackFD(at: modelURL)
+                writer.openTracks(userFD: userFD, modelFD: modelFD)
+            } catch {
+                _ = close(userFD)
+                _ = unlink(userURL.path)
+                throw error
+            }
         } catch {
-            _ = close(userFD)
-            try? FileManager.default.removeItem(at: userURL)
+            if workspaceID != nil { _ = rmdir(directory.path) }
             throw error
         }
-        writer.openTracks(userFD: userFD, modelFD: modelFD)
         activeSessionID = id
+        activeConversationID = workspaceID
+        activeDirectory = directory
         activeIsTemporary = false
         accumulatedDuration = 0
         segmentStartedAt = Date()
@@ -151,28 +178,51 @@ public final class DualTrackRecorder {
     }
 
     public func finalize() -> DualTrackRecordingRef? {
-        guard !activeIsTemporary, let id = activeSessionID else { return nil }
+        guard !activeIsTemporary, let id = activeSessionID, let directory = activeDirectory else { return nil }
+        let conversationID = activeConversationID
         let total = accumulatedDuration + (segmentStartedAt.map { max(0, Date().timeIntervalSince($0)) } ?? 0)
-        defer { endAndDiscardHandles() }
-        let (userFilename, modelFilename) = Self.trackNames(id)
+        let (userFilename, modelFilename) = Self.trackNames(id, inWorkspace: conversationID != nil)
+        endAndDiscardHandles()
+        let peaks: [WaveLevelSample]?
+        do {
+            let source = try LocalMediaDirectory(directory)
+            peaks = try PCM16Track.waveform(in: source, user: userFilename, model: modelFilename, barCount: 72)
+        } catch {
+            Self.logger.error("Failed to compute finalized recording waveform: \(error.localizedDescription, privacy: .private)")
+            peaks = nil
+        }
         let duration = max(1, Int(total.rounded()))
-        return DualTrackRecordingRef(
+        let recording = DualTrackRecordingRef(
             id: id,
             userTrackFilename: userFilename,
             modelTrackFilename: modelFilename,
-            durationSeconds: duration
+            durationSeconds: duration,
+            conversationID: conversationID,
+            waveformPeaks: peaks
         )
+        if conversationID != nil {
+            do { try workspace.saveFinalizedSession(recording) }
+            catch { Self.logger.error("Failed to save recording metadata: \(error.localizedDescription, privacy: .private)") }
+        }
+        return recording
+    }
+
+    public func persistSessionTranscription(for recording: DualTrackRecordingRef, segments: [UserTranscriptSegment]) throws {
+        try workspace.persistSessionTranscription(for: recording, segments: segments)
     }
 
     public func reclaim(_ ref: DualTrackRecordingRef) {
-        guard Self.trackNames(ref.id) == (ref.userTrackFilename, ref.modelTrackFilename),
-              ref.id != activeSessionID
+        // Workspace tracks are reclaimed as a unit by ConversationPersistenceStore.
+        guard ref.conversationID == nil, Self.trackNames(ref.id) == (ref.userTrackFilename, ref.modelTrackFilename),
+              ref.id != activeSessionID,
+              (try? FileManager.default.attributesOfItem(atPath: baseDirectory.path)[.type] as? FileAttributeType) == .typeDirectory
         else { return }
-        unlinkTrack(ref.userTrackFilename)
-        unlinkTrack(ref.modelTrackFilename)
+        Self.unlinkTrack(ref.userTrackFilename, from: baseDirectory)
+        Self.unlinkTrack(ref.modelTrackFilename, from: baseDirectory)
     }
 
-    private static func trackNames(_ id: UUID) -> (String, String) {
+    static func trackNames(_ id: UUID, inWorkspace: Bool = false) -> (String, String) {
+        if inWorkspace { return ("user-16k.pcm", "model-24k.pcm") }
         let stem = "duplex-\(id.uuidString.lowercased())"
         return ("\(stem)-user-16k.pcm", "\(stem)-model-24k.pcm")
     }
@@ -185,22 +235,27 @@ public final class DualTrackRecorder {
 
     private func discardUnfinalized() {
         let id = activeSessionID
+        let workspaceID = activeConversationID
+        let directory = activeDirectory
         endAndDiscardHandles()
-        if let id {
-            let (user, model) = Self.trackNames(id)
-            unlinkTrack(user)
-            unlinkTrack(model)
-        }
+        guard let id, let directory else { return }
+        if let workspaceID, workspace.sessionDirectory(conversationID: workspaceID, sessionID: id) == nil { return }
+        let (user, model) = Self.trackNames(id, inWorkspace: workspaceID != nil)
+        Self.unlinkTrack(user, from: directory)
+        Self.unlinkTrack(model, from: directory)
+        if workspaceID != nil { _ = rmdir(directory.path) }
     }
 
-    private func unlinkTrack(_ name: String) {
+    private static func unlinkTrack(_ name: String, from directory: URL) {
         // Unlike removeItem, unlink cannot recurse if the expected file was replaced by a directory.
-        _ = unlink(baseDirectory.appendingPathComponent(name).path)
+        _ = unlink(directory.appendingPathComponent(name).path)
     }
 
     private func endAndDiscardHandles() {
         writer.flushAndClose()
         activeSessionID = nil
+        activeConversationID = nil
+        activeDirectory = nil
         accumulatedDuration = 0
         segmentStartedAt = nil
     }

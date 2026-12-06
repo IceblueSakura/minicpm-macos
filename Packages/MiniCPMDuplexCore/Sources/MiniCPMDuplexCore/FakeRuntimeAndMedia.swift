@@ -30,6 +30,7 @@ public final class FakeAssistantRuntime: AssistantRuntime {
     var onVisionTier: (@MainActor () async -> Void)?
     var onCancelTurn: (@MainActor () async -> Void)?
     private var epoch: UInt64 = 0
+    private var liveSessionID: String?
     private var voiceProfile: VoiceProfileRequest?
 
     public init(capabilities: Set<RuntimeCapability> = Set(ModelCatalog.all.flatMap(\.capabilities))) {
@@ -60,6 +61,7 @@ public final class FakeAssistantRuntime: AssistantRuntime {
     }
 
     public func startLiveSession(_ request: SessionStartRequest) async throws {
+        liveSessionID = request.sessionID
         epoch = 0
         let kv = LiveKvTelemetry(used: 180, capacity: request.params.nCtx, systemPreserved: 180, droppedTurns: 0, droppedUnits: 0)
         onEvent?(.sessionReady(sessionID: request.sessionID, kv: kv, helperFootprintBytes: nil))
@@ -135,10 +137,13 @@ public final class FakeAssistantRuntime: AssistantRuntime {
 
     public func finish() async throws {
         finishCount += 1
-        onEvent?(.closed(summary: nil, helperFootprintBytes: nil))
+        guard let id = liveSessionID else { return }
+        liveSessionID = nil
+        onEvent?(.closed(sessionID: id, summary: nil, helperFootprintBytes: nil))
     }
 
     public func abortAndTerminate() async {
+        liveSessionID = nil
         voiceProfile = nil
         onEvent?(.processReaped)
     }
@@ -162,6 +167,8 @@ public final class FakeMediaHost: MediaHost {
     public private(set) var latestEnqueuedPlayback: (data: Data, unitSeq: UInt64, epoch: UInt64)?
     var onPlaybackFlush: (@MainActor () -> Void)?
     private var recordingTemporaryBypass = true
+    private var recordingSessionID: UUID?
+    private var recordingConversationID: UUID?
     private var audioCaptureStarted = false
     private let simulatesAudio: Bool
     private var captureTask: Task<Void, Never>?
@@ -175,9 +182,15 @@ public final class FakeMediaHost: MediaHost {
     }
 
     public func startAudioCapture(isTemporary: Bool) throws {
+        try startAudioCapture(isTemporary: isTemporary, conversationID: nil, sessionID: nil)
+    }
+
+    public func startAudioCapture(isTemporary: Bool, conversationID: UUID?, sessionID: UUID?) throws {
         if !audioCaptureStarted { playbackPosition = nil }
         audioCaptureStarted = true
         recordingTemporaryBypass = isTemporary
+        recordingSessionID = isTemporary ? nil : sessionID ?? UUID()
+        recordingConversationID = isTemporary ? nil : conversationID
         if !isTemporary { recorderOpenedCount += 1 }
         beginCaptureTask()
     }
@@ -268,8 +281,10 @@ public final class FakeMediaHost: MediaHost {
     }
 
     public func finalizeRecording() -> DualTrackRecordingRef? {
-        guard !recordingTemporaryBypass else { return nil }
-        return DualTrackRecordingRef(userTrackFilename: "user-16k.caf", modelTrackFilename: "model-24k.caf", durationSeconds: 95)
+        guard !recordingTemporaryBypass, let id = recordingSessionID else { return nil }
+        recordingSessionID = nil
+        return DualTrackRecordingRef(id: id, userTrackFilename: "user-16k.pcm", modelTrackFilename: "model-24k.pcm",
+                                     durationSeconds: 95, conversationID: recordingConversationID)
     }
 
     public func reclaimRecording(_ ref: DualTrackRecordingRef) { reclaimedRecordings.append(ref) }

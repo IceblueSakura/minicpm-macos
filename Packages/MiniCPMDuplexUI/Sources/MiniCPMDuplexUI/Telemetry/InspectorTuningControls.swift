@@ -29,7 +29,7 @@ struct InspectorTuningControls: View {
                         store.resetTuningToPreset()
                         updateListen(store.params.listenProbScale)
                     }
-                    .buttonStyle(.link)
+                    .minicpmTextAction(theme.ink2)
                 }
             }
 
@@ -82,7 +82,7 @@ struct InspectorTuningControls: View {
                     Spacer()
                     if let onReloadModel {
                         Button("立即重载", action: onReloadModel)
-                            .buttonStyle(.link)
+                            .minicpmTextAction(theme.jade)
                             .disabled(store.isLiveNonEnded || store.isGeneratingTurn)
                     }
                 }

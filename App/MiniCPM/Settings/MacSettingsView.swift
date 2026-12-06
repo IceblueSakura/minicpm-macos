@@ -41,6 +41,7 @@ struct MacSettingsView: View {
     let savedModels: SavedModelDirectoryStore
     let companion: MacCompanionPanelController
     let lifecycleMonitor: MacSystemLifecycleMonitor
+    let workspace: MacWorkspaceController
 
     var body: some View {
         HStack(spacing: 0) {
@@ -73,7 +74,7 @@ struct MacSettingsView: View {
             companion.autoShowInBackground = next
         }
         .onChange(of: prefs.preventDisplaySleepDuringLive) { _, next in
-            lifecycleMonitor.preventDisplaySleep = next
+            lifecycleMonitor.preventDisplaySleep = !workspace.isSimulation && next
         }
         .onChange(of: prefs.effectiveLiveSystemPrompt) { _, next in
             store.customSystemPrompt = next
@@ -118,6 +119,7 @@ struct MacSettingsView: View {
             )
         case .models:
             ModelSettingsPage(
+                prefs: prefs,
                 store: store,
                 savedModels: savedModels,
                 onChooseModelDirectory: chooseModelDirectory,
@@ -130,6 +132,9 @@ struct MacSettingsView: View {
             PrivacyAndDataSettingsPage(
                 prefs: prefs,
                 store: store,
+                savedModels: savedModels,
+                isSimulation: workspace.isSimulation,
+                onDeleteConversation: { try workspace.deleteConversation($0, immediately: true) },
                 onClearAllConversations: clearAllConversations,
                 onResetAllSettings: resetAllSettings
             )
@@ -205,10 +210,7 @@ struct MacSettingsView: View {
             onQuickScreenshot: {
                 Task {
                     do {
-                        let jpeg = try await MacDesktopActions.captureHDScreenFrame(
-                            isSimulation: store.runtime is SimulationRuntime
-                        )
-                        try await store.sendHDVisionFrame(jpeg, maxSliceNums: 4, note: nil)
+                        try await workspace.captureCompanionFrame()
                     } catch is CancellationError {
                     } catch {
                         actionErrorMessage = error.localizedDescription
@@ -224,28 +226,21 @@ struct MacSettingsView: View {
         NSApp.activate()
     }
 
-    private func clearAllConversations() {
-        do {
-            try store.clearAllConversations(
-                makeTemporary: prefs.defaultTemporary,
-                defaultScene: prefs.defaultScene
-            )
-        } catch {
-            actionErrorMessage = error.localizedDescription
-        }
+    private func clearAllConversations() throws {
+        try workspace.clearAllConversations(makeTemporary: prefs.defaultTemporary)
     }
 
     private func resetAllSettings() {
+        guard !store.isLiveNonEnded, !store.isGeneratingTurn else { return }
         prefs.resetToDefaults()
         savedModels.clear()
         store.showsTechInfo = prefs.savedShowsTechInfo()
         store.idleTimeoutSeconds = prefs.idleTimeoutSeconds
         store.customSystemPrompt = prefs.effectiveLiveSystemPrompt
-        store.scene = prefs.defaultScene
         if !(store.runtime is SimulationRuntime) {
             store.restoreSavedTuning(preset: prefs.preset, params: prefs.tuningParams)
         }
         companion.autoShowInBackground = prefs.autoShowCompanionInBackground
-        lifecycleMonitor.preventDisplaySleep = prefs.preventDisplaySleepDuringLive
+        lifecycleMonitor.preventDisplaySleep = !workspace.isSimulation && prefs.preventDisplaySleepDuringLive
     }
 }

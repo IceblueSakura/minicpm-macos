@@ -48,7 +48,12 @@ public final class DuplexSessionStore {
     public let telemetry: TelemetryStore
 
     public var showsTechInfo: Bool = true
+    public var hardwareProfile = DeviceHardwareProfile()
     public private(set) var lastRuntimeError: String?
+    public private(set) var activeLiveSessionUUID: UUID?
+    @ObservationIgnored public var onWillStartLiveSession: (@MainActor () -> Void)?
+    @ObservationIgnored private var liveCaptureStarted = false
+    @ObservationIgnored private(set) var deletionTask: Task<Void, Never>?
 
     public init(
         runtime: any AssistantRuntime,
@@ -105,7 +110,6 @@ public final class DuplexSessionStore {
     public var voiceState: VoiceRuntimeState? { modelSlot.voiceState }
     public var capabilityGapPrompt: CapabilityGapPrompt? { modelSlot.capabilityGapPrompt }
 
-    public var scene: SceneID { get { conversation.scene } set { conversation.scene = newValue } }
     public var isTemporary: Bool {
         get { conversation.isTemporary }
         set { conversation.setTemporary(newValue) }
@@ -123,11 +127,13 @@ public final class DuplexSessionStore {
     public var transcript: [LiveTranscriptEntry] { conversation.transcript }
     public var isGeneratingTurn: Bool { conversation.isGeneratingTurn }
     public var lastRecording: DualTrackRecordingRef? { conversation.lastRecording }
-    public var pendingDeletionRecording: DualTrackRecordingRef? { conversation.pendingDeletionRecording }
+    public var recordings: [DualTrackRecordingRef] { conversation.recordings }
+    public var temporaryMedia: TemporaryMediaVault { conversation.temporaryMedia }
 
     public var conversations: [ConversationSummary] { conversation.conversations }
     public var activeConversationID: UUID { conversation.activeConversationID }
     public var liveConversationID: UUID? { conversation.liveConversationID }
+    public var liveSessionIsTemporary: Bool { conversation.liveSessionIsTemporary }
     public var searchQuery: String {
         get { conversation.searchQuery }
         set { conversation.searchQuery = newValue }
@@ -193,19 +199,21 @@ public final class DuplexSessionStore {
 
     // MARK: - Conversation Management
 
-    public func createNewConversation(isTemporary: Bool = false, scene: SceneID? = nil) throws {
+    public func createNewConversation(isTemporary: Bool = false) throws {
         guard !conversation.isGeneratingTurn else { throw StoreActionRejection.invalidState }
         if isTemporary && live.isLiveNonEnded { throw StoreActionRejection.liveSessionBlocksGlobalSwitch }
-        conversation.createNewConversation(isTemporary: isTemporary, scene: scene)
+        conversation.createNewConversation(isTemporary: isTemporary)
         modelSlot.capabilityGapPrompt = nil
     }
 
-    public func clearAllConversations(makeTemporary: Bool = false, defaultScene: SceneID? = nil) throws {
+    public func clearAllConversations(makeTemporary: Bool = false) throws {
         guard !live.isLiveNonEnded else { throw StoreActionRejection.liveSessionBlocksGlobalSwitch }
         guard !conversation.isGeneratingTurn else { throw StoreActionRejection.invalidState }
-        conversation.clearAllConversations(makeTemporary: makeTemporary, defaultScene: defaultScene) { [mediaHost] rec in
+        try conversation.clearAllConversations(makeTemporary: makeTemporary) { [mediaHost] rec in
             mediaHost.reclaimRecording(rec)
         }
+        deletionTask?.cancel()
+        deletionTask = nil
         modelSlot.capabilityGapPrompt = nil
     }
 
@@ -225,19 +233,52 @@ public final class DuplexSessionStore {
     }
 
     public func deleteConversation(_ id: UUID) throws {
+        guard pendingDeletionConversation?.summary.id != id else { return }
         try conversation.deleteConversation(id) { [mediaHost] rec in
             mediaHost.reclaimRecording(rec)
+        }
+        guard pendingDeletionConversation?.summary.id == id else { return }
+        deletionTask?.cancel()
+        let deadline = ContinuousClock.now + .seconds(7)
+        deletionTask = Task { [weak self] in
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            guard let self, self.pendingDeletionConversation?.summary.id == id else { return }
+            self.commitConversationDeletion()
+        }
+    }
+
+    public func renameConversation(_ id: UUID, title: String) {
+        conversation.renameConversation(id, title: title)
+    }
+
+    public func deleteConversationImmediately(_ id: UUID) throws {
+        let wasPending = pendingDeletionConversation?.summary.id == id
+        try conversation.deleteConversationImmediately(id) { [mediaHost] rec in mediaHost.reclaimRecording(rec) }
+        if wasPending {
+            deletionTask?.cancel()
+            deletionTask = nil
         }
     }
 
     public func undoConversationDeletion() {
+        deletionTask?.cancel()
+        deletionTask = nil
         conversation.undoConversationDeletion()
     }
 
     public func commitConversationDeletion() {
-        conversation.commitConversationDeletion { [mediaHost] rec in
-            mediaHost.reclaimRecording(rec)
-        }
+        deletionTask?.cancel()
+        deletionTask = nil
+        do { try conversation.commitConversationDeletion { [mediaHost] rec in mediaHost.reclaimRecording(rec) } }
+        catch { lastRuntimeError = error.localizedDescription }
+    }
+
+    public func setTranscriptionState(conversationID: UUID, sessionID: UUID, state: SessionTranscriptionState) {
+        conversation.setTranscriptionState(conversationID: conversationID, sessionID: sessionID, state: state)
+    }
+
+    public func applyUserTranscription(conversationID: UUID, sessionID: UUID, segments: [UserTranscriptSegment]) {
+        conversation.applyUserTranscription(conversationID: conversationID, sessionID: sessionID, segments: segments)
     }
 
     // MARK: - Model & Session Actions
@@ -310,6 +351,7 @@ public final class DuplexSessionStore {
             throw StoreActionRejection.invalidState
         }
 
+        onWillStartLiveSession?()
         lastRuntimeError = nil
         live.lifecycle = .connecting
         live.setTurnState(.preparing)
@@ -317,7 +359,10 @@ public final class DuplexSessionStore {
         live.forceListen = false
         conversation.liveConversationID = conversation.activeConversationID
         conversation.liveSessionIsTemporary = conversation.isTemporary
-        conversation.lastRecording = nil
+        let sessionID = UUID()
+        activeLiveSessionUUID = sessionID
+        liveCaptureStarted = false
+        conversation.recordLiveStart(sessionID: sessionID)
         live.elapsedSeconds = 0
         telemetry.resetForNewLiveSession()
         live.visionState = nil
@@ -327,7 +372,7 @@ public final class DuplexSessionStore {
         let resolvedPrompt = trimmedPrompt.isEmpty
             ? live.customSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
             : trimmedPrompt
-        let request = SessionStartRequest(sessionID: UUID().uuidString, scene: conversation.scene,
+        let request = SessionStartRequest(sessionID: sessionID.uuidString,
                                           systemPrompt: resolvedPrompt, params: modelSlot.params)
         live.liveSessionID = request.sessionID
         do {
@@ -441,7 +486,10 @@ public final class DuplexSessionStore {
             try await runtime.suspend()
             throw StoreActionRejection.manualResumeRequired
         }
-        do { try mediaHost.resumeAudioCapture() } catch {
+        do {
+            if liveCaptureStarted && !conversation.liveSessionIsTemporary { try mediaHost.resumeAudioCapture() }
+            else { try startLiveAudioCapture() }
+        } catch {
             mediaHost.pauseAudioCapture()
             do { try await runtime.suspend() } catch { lastRuntimeError = error.localizedDescription }
             throw error
@@ -453,10 +501,7 @@ public final class DuplexSessionStore {
         live.lifecycle = .active
         live.setTurnState(.listening)
         syncElapsedTimer()
-        if !conversation.isTemporary {
-            conversation.appendLiveEntry(LiveTranscriptEntry(elapsedSeconds: live.elapsedSeconds,
-                                                             kind: .gap(reason: reason, durationSeconds: gapDuration)))
-        }
+        appendLiveEntry(.gap(reason: reason, durationSeconds: gapDuration))
     }
 
     public func endLiveSession() async {
@@ -464,13 +509,12 @@ public final class DuplexSessionStore {
         live.liveClosing = true
         defer { live.liveClosing = false }
         stopLiveHardwareAndBuffers()
-        let wasTemporary = conversation.liveSessionIsTemporary || conversation.isTemporary
-        let finalizedRecording = wasTemporary ? nil : mediaHost.finalizeRecording()
-        conversation.recordLiveCompletion(recording: finalizedRecording, summary: nil, wasTemporary: wasTemporary)
         _ = await live.inputTask?.result
         if live.isLiveNonEnded {
             do { try await runtime.finish() } catch { lastRuntimeError = error.localizedDescription }
         }
+        // A successful adapter emits `.closed` first. Finalize without a summary only
+        // when the terminal event was not delivered.
         if live.isLiveNonEnded { closeLivePipeline() }
     }
 
@@ -486,6 +530,8 @@ public final class DuplexSessionStore {
         }
         modelSlot.modelOperationInProgress = true
         modelSlot.loadingProfileID = profile.id
+        let previousModel = modelSlot.selectedModel
+        let conversationID = conversation.activeConversationID
         lastRuntimeError = nil
         defer {
             modelSlot.loadingProfileID = nil
@@ -513,6 +559,11 @@ public final class DuplexSessionStore {
         default: break
         }
         modelSlot.selectedModel = profile
+        if previousModel.id != profile.id {
+            conversation.recordModelSwitch(.init(fromModelID: previousModel.id, fromModelName: previousModel.displayName,
+                                                 toModelID: profile.id, toModelName: profile.displayName),
+                                           conversationID: conversationID)
+        }
         modelSlot.capabilities.model = profile.capabilities
         modelSlot.capabilities.engine = runtime.capabilities
         if !profile.capabilities.contains(.liveVoice) {
@@ -588,7 +639,7 @@ public final class DuplexSessionStore {
                 conversation.activeTurnID = nil
                 if case .turnMessage(let msg) = conversation.timeline[index],
                    msg.text.isEmpty, msg.thinkingText == nil, conversation.draftText.isEmpty, conversation.draftAttachments.isEmpty {
-                    conversation.removeTrailingTurnPair()
+                    conversation.removeTurnPair(endingAt: index)
                     conversation.draftText = originalText
                     conversation.draftAttachments = attachments
                 } else {
@@ -648,31 +699,6 @@ public final class DuplexSessionStore {
         modelSlot.applyPreset(modelSlot.preset)
     }
 
-    public func deleteCurrentRecording() {
-        if conversation.isTemporary {
-            conversation.removeTemporaryTranscript()
-            conversation.lastRecording = nil
-            conversation.pendingDeletionRecording = nil
-            return
-        }
-        conversation.pendingDeletionRecording = conversation.lastRecording
-        conversation.lastRecording = nil
-        conversation.persistActiveIfOrdinary()
-    }
-
-    public func undoRecordingDeletion() {
-        guard let pending = conversation.pendingDeletionRecording else { return }
-        conversation.lastRecording = pending
-        conversation.pendingDeletionRecording = nil
-        conversation.persistActiveIfOrdinary()
-    }
-
-    public func commitRecordingDeletion() {
-        guard let pending = conversation.pendingDeletionRecording else { return }
-        mediaHost.reclaimRecording(pending)
-        conversation.pendingDeletionRecording = nil
-    }
-
     public func advanceElapsedSecond() {
         if live.lifecycle == .active || live.lifecycle == .paused {
             live.elapsedSeconds += 1
@@ -713,7 +739,8 @@ public final class DuplexSessionStore {
                                     label: "文字补充", transcriptText: trimmed)
     }
 
-    public func sendHDVisionFrame(_ jpeg: Data, maxSliceNums: Int = 4, note: String? = nil) async throws {
+    public func sendHDVisionFrame(_ jpeg: Data, maxSliceNums: Int = 4, note: String? = nil,
+                                  snapshotAsset: MediaAssetRef? = nil) async throws {
         guard live.lifecycle == .active, !live.liveClosing else { throw StoreActionRejection.invalidState }
         guard modelSlot.capabilities.allows(.visionStillFrame) else {
             throw StoreActionRejection.capabilityUnavailable(.visionStillFrame)
@@ -728,14 +755,15 @@ public final class DuplexSessionStore {
         let needsVision = live.visionState?.visionLoaded != true || live.visionState?.effectiveTier == .audioOnly
         try await enqueueDirectUnit(.init(imageJPEG: jpeg, maxSliceNums: maxSliceNums, userText: cleanNote,
                                           requestingVisionTier: needsVision), label: "高清看图",
-                                    transcriptText: cleanNote ?? "已发送高清画面")
+                                    transcriptText: cleanNote ?? "已发送高清画面", snapshotAsset: snapshotAsset)
     }
 
     private func validateDirectText(_ text: String) throws {
         guard text.utf8.count <= 8192, !text.utf8.contains(0) else { throw StoreActionRejection.invalidState }
     }
 
-    private func enqueueDirectUnit(_ unit: LiveDuplexController.DirectUnit, label: String, transcriptText: String) async throws {
+    private func enqueueDirectUnit(_ unit: LiveDuplexController.DirectUnit, label: String, transcriptText: String,
+                                   snapshotAsset: MediaAssetRef? = nil) async throws {
         guard live.lifecycle == .active, !live.liveClosing, live.pendingDirectUnit == nil else {
             throw StoreActionRejection.invalidState
         }
@@ -751,10 +779,8 @@ public final class DuplexSessionStore {
             guard live.pendingDirectUnit?.id == unit.id else { throw StoreActionRejection.invalidState }
             live.pendingDirectUnit?.requestingVisionTier = false
         }
-        if !conversation.isTemporary {
-            conversation.appendLiveEntry(.init(elapsedSeconds: live.elapsedSeconds,
-                                               kind: .userNote(label: label, text: transcriptText, hasSnapshot: unit.imageJPEG != nil)))
-        }
+        appendLiveEntry(.userNote(label: label, text: transcriptText, hasSnapshot: unit.imageJPEG != nil,
+                                  snapshotAsset: snapshotAsset))
         live.keepLiveSessionAlive()
         if let task = scheduleInputPush() { try await task.value }
     }
@@ -825,10 +851,29 @@ public final class DuplexSessionStore {
         }
     }
 
-    private func closeLivePipeline() {
+    private func startLiveAudioCapture() throws {
+        let temporary = conversation.liveSessionIsTemporary
+        try mediaHost.startAudioCapture(isTemporary: temporary, conversationID: temporary ? nil : conversation.liveConversationID,
+                                        sessionID: activeLiveSessionUUID)
+        liveCaptureStarted = true
+    }
+
+    private func appendLiveEntry(_ kind: LiveTranscriptEntry.Kind) {
+        guard let sessionID = activeLiveSessionUUID else { return }
+        conversation.appendLiveEntry(.init(elapsedSeconds: live.elapsedSeconds, kind: kind,
+                                           sessionID: sessionID, startSeconds: Double(live.elapsedSeconds)))
+    }
+
+    private func closeLivePipeline(summary: LiveSessionSummary? = nil) {
         live.lifecycle = .ended
         syncElapsedTimer()
         stopLiveHardwareAndBuffers()
+        if let sessionID = activeLiveSessionUUID {
+            let recording = liveCaptureStarted && !conversation.liveSessionIsTemporary ? mediaHost.finalizeRecording() : nil
+            conversation.recordLiveCompletion(sessionID: sessionID, recording: recording, summary: summary)
+        }
+        activeLiveSessionUUID = nil
+        liveCaptureStarted = false
         live.forceListen = false
         live.pauseReason = nil
         live.liveSessionID = nil
@@ -1024,10 +1069,12 @@ public final class DuplexSessionStore {
             modelSlot.bundleState = .loaded(modelName: name, helperFootprintBytes: bytes)
             modelSlot.residentModelIDs = [modelSlot.loadingProfileID ?? modelSlot.selectedModel.id]
             modelSlot.capabilities.engine = runtime.capabilities
+            telemetry.latestKv = nil
             telemetry.updateFootprint(bytes, isLiveNonEnded: live.isLiveNonEnded)
 
         case .bundleUnloaded(let bytes):
             modelSlot.bundleState = .unloaded
+            telemetry.latestKv = nil
             modelSlot.residentModelIDs.removeAll()
             live.visionState = nil
             modelSlot.voiceState = nil
@@ -1118,7 +1165,7 @@ public final class DuplexSessionStore {
                 return
             }
             do {
-                try mediaHost.startAudioCapture(isTemporary: conversation.isTemporary)
+                try startLiveAudioCapture()
                 mediaHost.setMicMuted(!live.micOn)
             } catch {
                 lastRuntimeError = error.localizedDescription
@@ -1147,12 +1194,10 @@ public final class DuplexSessionStore {
             if let kv { telemetry.latestKv = kv }
             telemetry.updateFootprint(bytes, isLiveNonEnded: true)
 
-        case .closed(let summary, let bytes):
-            guard live.isLiveNonEnded else { return }
+        case .closed(let id, let summary, let bytes):
+            guard live.isLiveNonEnded, live.liveSessionID == id else { return }
             telemetry.recordLiveClosed(summary: summary, selectedModel: modelSlot.selectedModel, helperBytes: bytes)
-            conversation.recordLiveCompletion(recording: nil, summary: summary,
-                                            wasTemporary: conversation.liveSessionIsTemporary || conversation.isTemporary)
-            closeLivePipeline()
+            closeLivePipeline(summary: summary)
 
         default:
             break
@@ -1185,10 +1230,7 @@ public final class DuplexSessionStore {
                 live.setTurnState(.responding)
                 telemetry.lastTelemetrySource = .live
                 live.keepLiveSessionAlive()
-                if !conversation.isTemporary, !text.isEmpty {
-                    conversation.appendLiveEntry(LiveTranscriptEntry(elapsedSeconds: live.elapsedSeconds,
-                                                                     kind: .model(text: text, interrupted: false)))
-                }
+                if !text.isEmpty { appendLiveEntry(.model(text: text, interrupted: false)) }
             }
 
         case .unitMetrics(let metrics, let bytes, let seq, let epoch):
@@ -1233,6 +1275,7 @@ public final class DuplexSessionStore {
             conversation.activeTurnID = nil
             telemetry.recordTurnCompletion(metrics: metrics, selectedModel: modelSlot.selectedModel,
                                            helperBytes: bytes, pressure: live.currentPressure)
+            conversation.recordTurnCompletion(id: id)
 
         default:
             break

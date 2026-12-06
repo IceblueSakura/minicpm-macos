@@ -6,11 +6,13 @@ import SwiftUI
 /// The main conversation surface; window and Inspector ownership remain with the app shell.
 public struct LiveWorkspaceView: View {
     @Environment(\.minicpmTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsModelSwitcher = false
     @State private var failure: String?
-    @State private var liveTextDraft = ""
-    @State private var isSendingLiveText = false
-    @State private var isSendingHDFrame = false
+    @State private var displayMode: DisplayMode = .conversation
+    @State private var scrollTarget: UUID?
+    @State private var lightbox: MediaLightboxSelection?
+    private enum DisplayMode: Hashable { case conversation, flow }
     private let store: DuplexSessionStore
     private let onChooseModelDirectory: () -> Void
     private let onToggleCompanionHUD: () -> Void
@@ -24,8 +26,9 @@ public struct LiveWorkspaceView: View {
     private let onReloadModel: (() -> Void)?
     private let replayProgress: RecordingPlaybackProgress?
     private let replaySamples: [WaveBarSample]
-    private let onToggleReplay: ((DualTrackRecordingRef) -> Void)?
-    private let onStopReplay: (() -> Void)?
+    private let mediaBridge: WorkspaceMediaBridge
+    private let replayBridge: WorkspaceReplayBridge
+    private let modelSwitcherDirectories: ModelSwitcherDirectoryAccess
 
     public init(
         store: DuplexSessionStore,
@@ -41,8 +44,10 @@ public struct LiveWorkspaceView: View {
         onReloadModel: (() -> Void)? = nil,
         replayProgress: RecordingPlaybackProgress? = nil,
         replaySamples: [WaveBarSample] = [],
-        onToggleReplay: ((DualTrackRecordingRef) -> Void)? = nil,
-        onStopReplay: (() -> Void)? = nil
+        onToggleReplay: (@MainActor (DualTrackRecordingRef) -> Void)? = nil,
+        mediaBridge: WorkspaceMediaBridge = .init(),
+        replayBridge: WorkspaceReplayBridge = .init(),
+        modelSwitcherDirectories: ModelSwitcherDirectoryAccess = .init()
     ) {
         self.store = store
         self.onChooseModelDirectory = onChooseModelDirectory
@@ -57,32 +62,23 @@ public struct LiveWorkspaceView: View {
         self.onReloadModel = onReloadModel
         self.replayProgress = replayProgress
         self.replaySamples = replaySamples
-        self.onToggleReplay = onToggleReplay
-        self.onStopReplay = onStopReplay
+        self.mediaBridge = mediaBridge
+        var replay = replayBridge
+        if replay.toggleReplay == nil { replay.toggleReplay = onToggleReplay }
+        self.replayBridge = replay
+        self.modelSwitcherDirectories = modelSwitcherDirectories
     }
 
     public var body: some View {
+        let scope = WorkspaceScope(store)
+        let media = WorkspaceMediaAccess(bridge: mediaBridge, store: store, scope: scope)
+        let replay = WorkspaceReplayPresentation(bridge: replayBridge, progress: replayProgress,
+                                                  fallbackRecordingID: replayProgress?.recordingID ?? store.lastRecording?.id,
+                                                  fallbackSamples: replaySamples)
         VStack(spacing: 0) {
             quietBar
             InstrumentHairline()
-            ScrollView {
-                LiveConversationTimeline(
-                    store: store,
-                    onChooseModelDirectory: onChooseModelDirectory,
-                    onToggleCompanionHUD: onToggleCompanionHUD,
-                    onOpenModelSwitcher: openModelSwitcher,
-                    replyFont: replyFont,
-                    savedModelFolderName: savedModelFolderName,
-                    onLoadSavedModel: onLoadSavedModel,
-                    replayProgress: replayProgress,
-                    replaySamples: replaySamples,
-                    onToggleReplay: onToggleReplay,
-                    onStopReplay: onStopReplay
-                )
-                .padding(.horizontal, 24).padding(.vertical, 20)
-                .frame(maxWidth: 760, alignment: .leading)
-                .frame(maxWidth: .infinity)
-            }
+            conversationScroll(media: media, replay: replay).id(scope)
             VStack(alignment: .leading, spacing: 10) {
                 WorkspaceStatusBanner(
                     store: store,
@@ -97,15 +93,13 @@ public struct LiveWorkspaceView: View {
                 } else if store.isLiveNonEnded {
                     LiveControlsBar(
                         store: store,
-                        liveTextDraft: $liveTextDraft,
-                        isSendingLiveText: $isSendingLiveText,
-                        isSendingHDFrame: $isSendingHDFrame,
+                        media: media,
                         onCaptureHDScreenFrame: onCaptureHDScreenFrame,
                         onChooseHDImageFrame: onChooseHDImageFrame,
                         onFailure: { failure = $0 }
                     )
                 } else if store.capabilities.allows(.turnBasedText) {
-                    TurnComposerView(store: store) { failure = $0 }
+                    TurnComposerView(store: store, media: media, showImage: { openLightbox($0, in: media) }) { failure = $0 }
                 } else {
                     LiveLaunchBar(
                         store: store,
@@ -119,16 +113,87 @@ public struct LiveWorkspaceView: View {
             }
             .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 14)
             .frame(maxWidth: 760).frame(maxWidth: .infinity)
+            .id(scope)
         }
         .minicpmPaperBackground()
         .sheet(isPresented: $showsModelSwitcher) {
-            ModelSwitcherSheet(store: store, onChooseModelDirectory: onChooseModelDirectory)
+            ModelSwitcherSheet(store: store, directoryAccess: modelSwitcherDirectories, onChooseModelDirectory: onChooseModelDirectory)
+        }
+        .sheet(item: $lightbox) { selection in
+            MediaLightboxView(selection: selection, media: .init(bridge: mediaBridge, store: store, scope: selection.scope))
+        }
+        .onChange(of: scope) {
+            lightbox = nil
+            displayMode = .conversation
+            scrollTarget = nil
+            failure = nil
+            replayBridge.stopReplay?()
+        }
+        .onChange(of: store.isLiveNonEnded) { _, live in
+            if live { replayBridge.stopReplay?() }
         }
     }
+
+    private func conversationScroll(media: WorkspaceMediaAccess, replay: WorkspaceReplayPresentation) -> some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                Group {
+                    if displayMode == .flow, hasFlowHistory {
+                        ConversationFlowTraceView(timeline: store.timeline, recordings: store.recordings, media: media,
+                                                  replay: replay, isLive: store.isLiveNonEnded) { id in
+                            displayMode = .conversation
+                            scrollTarget = id
+                        }
+                    } else {
+                        LiveConversationTimeline(store: store, onChooseModelDirectory: onChooseModelDirectory,
+                                                 onToggleCompanionHUD: onToggleCompanionHUD, onOpenModelSwitcher: openModelSwitcher,
+                                                 replyFont: replyFont, savedModelFolderName: savedModelFolderName,
+                                                 onLoadSavedModel: onLoadSavedModel, replay: replay, media: media,
+                                                 showImage: { openLightbox($0, in: media) }, onFailure: { failure = $0 })
+                    }
+                }
+                .padding(.horizontal, 24).padding(.vertical, 20)
+                .frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
+            }
+            .task(id: scrollTarget) {
+                guard let target = scrollTarget, displayMode == .conversation else { return }
+                await Task.yield()
+                guard !Task.isCancelled, media.isCurrent else { return }
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { reader.scrollTo(target, anchor: .top) }
+                scrollTarget = nil
+            }
+        }
+    }
+
+    private func openLightbox(_ asset: MediaAssetRef, in media: WorkspaceMediaAccess) {
+        guard media.isCurrent else { return }
+        let history = store.timeline.flatMap { entry -> [MediaAssetRef] in
+            switch entry {
+            case .turnMessage(let message): message.attachments.compactMap(\.asset)
+            case .liveEntry(let live):
+                if case .userNote(_, _, _, let asset?) = live.kind { [asset] } else { [] }
+            case .liveSessionCard, .modelSwitch: []
+            }
+        }
+        var seen: Set<UUID> = []
+        let assets = (history + store.draftAttachments.compactMap(\.asset) + [asset])
+            .filter { $0.kind == .image && seen.insert($0.id).inserted }
+        guard !assets.isEmpty else { return }
+        lightbox = .init(scope: media.scope, assets: assets, initiallySelected: asset.id)
+    }
+
+    private var hasFlowHistory: Bool { !store.timeline.isEmpty || !store.recordings.isEmpty }
 
     private var quietBar: some View {
         HStack(spacing: 10) {
             ModelInlinePill(store: store, action: openModelSwitcher)
+            if hasFlowHistory {
+                Picker("工作区视图", selection: $displayMode) {
+                    Text("对话").tag(DisplayMode.conversation)
+                    Text("流图").tag(DisplayMode.flow)
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+            }
             Spacer(minLength: 8)
             Label(privacyLabel, systemImage: "shield")
                 .font(.caption).foregroundStyle(theme.ink2).lineLimit(1).help(privacyLabel)
@@ -193,7 +258,7 @@ private struct WorkspaceStatusBanner: View {
                     : "后台推理服务已重置，请重新载入模型。"
             ) {
                 if !waiting {
-                    Button("重新选择目录…", action: onChooseModelDirectory).buttonStyle(.link)
+                    Button("重新选择目录…", action: onChooseModelDirectory).minicpmTextAction(theme.jade)
                 }
             }
         } else if let err = failure ?? store.lastRuntimeError {
@@ -207,7 +272,7 @@ private struct WorkspaceStatusBanner: View {
                     failure = nil
                     store.dismissRuntimeError()
                 }
-                .buttonStyle(.link)
+                .minicpmTextAction(theme.ink2)
             }
         } else if case .failed(let reason) = store.bundleState, !store.timeline.isEmpty {
             bannerRow(
@@ -216,7 +281,7 @@ private struct WorkspaceStatusBanner: View {
                 background: theme.cinnabarSoft,
                 text: RuntimeCopy.faultReason(reason, technical: store.showsTechInfo)
             ) {
-                Button("重新载入", action: onLoadSavedModel ?? onChooseModelDirectory).buttonStyle(.link)
+                Button("重新载入", action: onLoadSavedModel ?? onChooseModelDirectory).minicpmTextAction(theme.jade)
             }
         } else if case .loading(let stage, let progress) = store.bundleState, !store.timeline.isEmpty {
             HStack(spacing: 10) {
@@ -242,15 +307,15 @@ private struct WorkspaceStatusBanner: View {
         } else if !store.isModelLoaded, store.capabilities.allows(.turnBasedText), !store.timeline.isEmpty, !store.isLiveNonEnded {
             bannerRow(icon: "cube", tint: theme.ink2, background: theme.raised, text: "当前未载入模型。") {
                 if let folder = savedModelFolderName, let load = onLoadSavedModel {
-                    Button("载入上次模型（\(folder)）", action: load).buttonStyle(.link)
+                    Button("载入上次模型（\(folder)）", action: load).minicpmTextAction(theme.jade)
                 } else {
-                    Button("选择模型目录…", action: onChooseModelDirectory).buttonStyle(.link)
+                    Button("选择模型目录…", action: onChooseModelDirectory).minicpmTextAction(theme.jade)
                 }
             }
         } else if store.pendingReloadRequired, !store.isLiveNonEnded {
             bannerRow(icon: "arrow.clockwise", tint: theme.amber, background: theme.amberSoft, text: "参数已改动，将在重新载入模型后生效。") {
                 if let reload = onReloadModel {
-                    Button("立即重载", action: reload).buttonStyle(.link)
+                    Button("立即重载", action: reload).minicpmTextAction(theme.jade)
                         .disabled(store.isGeneratingTurn)
                 }
             }
@@ -368,151 +433,5 @@ private struct ReadOnlyOtherLiveBar: View {
         }
         .padding(12)
         .glassEffect(.regular, in: .rect(cornerRadius: 18))
-    }
-}
-
-private struct LiveControlsBar: View {
-    @Environment(\.minicpmTheme) private var theme
-    let store: DuplexSessionStore
-    @Binding var liveTextDraft: String
-    @Binding var isSendingLiveText: Bool
-    @Binding var isSendingHDFrame: Bool
-    let onCaptureHDScreenFrame: (() async throws -> Data)?
-    let onChooseHDImageFrame: (() async throws -> Data)?
-    let onFailure: (String?) -> Void
-    @State private var hdFrameTask: Task<Void, Never>?
-
-    var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 12) {
-                LiveTurnBadge(store: store)
-                LiveWaveformStrip(store: store, style: .regular)
-            }
-            if store.lifecycle == .paused {
-                LivePauseBanner(store: store, compact: false) { onFailure($0) }
-            }
-            if store.capabilities.allows(.duplexTextInject) {
-                InstrumentHairline()
-                HStack(spacing: 8) {
-                    TextField("通话中发文字补充…", text: $liveTextDraft)
-                        .textFieldStyle(.plain)
-                        .onSubmit(sendLiveText)
-                        .disabled(store.lifecycle != .active)
-                    Button("发送", action: sendLiveText)
-                        .buttonStyle(.bordered)
-                        .disabled(!canSendLiveText)
-                }
-            }
-            InstrumentHairline()
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    voiceControls
-                    liveFrameControls
-                    Spacer(minLength: 8)
-                    endLiveButton
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) { voiceControls }
-                    HStack(spacing: 8) {
-                        liveFrameControls
-                        Spacer(minLength: 8)
-                        endLiveButton
-                    }
-                }
-            }
-        }
-        .controlSize(.small)
-        .padding(12)
-        .glassEffect(.regular, in: .rect(cornerRadius: 18))
-        .overlay {
-            if store.isActivelyCapturing {
-                RoundedRectangle(cornerRadius: 18).strokeBorder(theme.cinnabar.opacity(0.6), lineWidth: 1.25)
-                    .allowsHitTesting(false)
-            }
-        }
-        .onDisappear { hdFrameTask?.cancel() }
-    }
-
-    @ViewBuilder
-    private var voiceControls: some View {
-        Button("停下回应") { runLiveAction { try await store.interruptResponse() } }
-            .buttonStyle(.bordered)
-            .disabled(store.lifecycle != .active)
-        Button(store.forceListen ? "取消先听我说" : "先听我说") {
-            runLiveAction { try await store.setForceListen(!store.forceListen) }
-        }
-        .buttonStyle(.bordered)
-        .disabled(store.lifecycle != .active)
-        Button(store.micOn ? "静音麦" : "取消静音") { store.setMicMuted(store.micOn) }
-            .buttonStyle(.bordered)
-            .disabled(!store.isLiveNonEnded)
-    }
-
-    @ViewBuilder
-    private var liveFrameControls: some View {
-        let captureScreen = store.capabilities.allows(.screenSharing) ? onCaptureHDScreenFrame : nil
-        if store.capabilities.allows(.visionStillFrame), captureScreen != nil || onChooseHDImageFrame != nil {
-            let suffix = store.showsTechInfo ? "（最多 4 切片）" : ""
-            Menu("发图看图") {
-                if let captureScreen {
-                    Button("截取当前屏幕\(suffix)", systemImage: "macwindow") { sendHDFrame(using: captureScreen) }
-                }
-                if let onChooseHDImageFrame {
-                    Button("选取本地图片\(suffix)", systemImage: "photo") { sendHDFrame(using: onChooseHDImageFrame) }
-                }
-            }
-            .fixedSize()
-            .disabled(store.lifecycle != .active || isSendingHDFrame || isSendingLiveText)
-        }
-    }
-
-    private var endLiveButton: some View {
-        Button("结束会话") { Task { await store.endLiveSession() } }
-            .font(.callout.weight(.semibold))
-            .minicpmProminentPill(background: theme.cinnabar, foreground: theme.onCinnabar)
-    }
-
-    private var canSendLiveText: Bool {
-        store.lifecycle == .active && !isSendingLiveText && !isSendingHDFrame &&
-            !liveTextDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private func sendLiveText() {
-        guard canSendLiveText else { return }
-        let draft = liveTextDraft
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        isSendingLiveText = true
-        runLiveAction {
-            defer { isSendingLiveText = false }
-            try await store.injectDuplexText(text)
-            if liveTextDraft == draft { liveTextDraft = "" }
-        }
-    }
-
-    private func sendHDFrame(using acquireJPEG: @escaping () async throws -> Data) {
-        guard store.lifecycle == .active, !isSendingHDFrame, !isSendingLiveText else { return }
-        let draft = liveTextDraft
-        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let note = trimmed.isEmpty || !store.capabilities.allows(.duplexTextInject) ? nil : trimmed
-        isSendingHDFrame = true
-        hdFrameTask = runLiveAction {
-            defer {
-                isSendingHDFrame = false
-                hdFrameTask = nil
-            }
-            try Task.checkCancellation()
-            let jpeg = try await acquireJPEG()
-            try Task.checkCancellation()
-            try await store.sendHDVisionFrame(jpeg, maxSliceNums: 4, note: note)
-            if note != nil, liveTextDraft == draft { liveTextDraft = "" }
-        }
-    }
-
-    @discardableResult
-    private func runLiveAction(_ action: @escaping @MainActor () async throws -> Void) -> Task<Void, Never> {
-        onFailure(nil)
-        return Task {
-            do { try await action() } catch is CancellationError {} catch { onFailure(error.localizedDescription) }
-        }
     }
 }

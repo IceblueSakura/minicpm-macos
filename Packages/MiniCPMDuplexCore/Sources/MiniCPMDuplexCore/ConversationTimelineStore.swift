@@ -19,21 +19,29 @@ public final class ConversationTimelineStore {
     }
 
     @ObservationIgnored public let persistence: ConversationPersistenceStore
+    @ObservationIgnored public let temporaryMedia = TemporaryMediaVault()
+    @ObservationIgnored public var onWillChangeActiveConversation: (@MainActor () -> Void)?
+    @ObservationIgnored public var onDidDeleteConversation: (@MainActor (UUID) -> Void)?
 
-    public internal(set) var conversations: [ConversationSummary] = []
-    public internal(set) var activeConversationID: UUID
+    public private(set) var conversations: [ConversationSummary] = []
+    public private(set) var activeConversationID: UUID
     public internal(set) var liveConversationID: UUID?
-    var liveSessionIsTemporary: Bool = false
+    var liveSessionIsTemporary = false
     public var searchQuery: String = ""
 
-    public var scene: SceneID = .work
-    public var isTemporary: Bool = false
+    public private(set) var isTemporary = false
     public var draftText: String = ""
     public var draftAttachments: [TurnAttachment] = []
-    public internal(set) var timeline: [TimelineEntry] = []
-    public internal(set) var lastRecording: DualTrackRecordingRef?
-    public internal(set) var pendingDeletionRecording: DualTrackRecordingRef?
-    public internal(set) var pendingDeletionConversation: PendingConversationDeletion?
+    public private(set) var timeline: [TimelineEntry] = []
+    public private(set) var recordings: [DualTrackRecordingRef] = []
+    public var lastRecording: DualTrackRecordingRef? { recordings.last }
+    /// Includes drafts of deletion still eligible for undo and data awaiting persistence.
+    public var retainedRecordings: [DualTrackRecordingRef] {
+        recordings + inMemoryDocuments.values.flatMap(\.recordings) +
+            (pendingDeletionConversation?.document.recordings ?? []) + conversations.compactMap(\.lastRecording)
+    }
+    public private(set) var pendingDeletionConversation: PendingConversationDeletion?
+    public private(set) var persistenceError: String?
 
     var activeTurnID: UUID?
     var isCancellingTurn = false
@@ -48,19 +56,12 @@ public final class ConversationTimelineStore {
         let persistence = ConversationPersistenceStore(directory: persistenceDirectory)
         self.persistence = persistence
         let index = persistence.loadIndex()
-        self.conversations = index
-        self.persistedIDs = Set(index.map(\.id))
-
-        if let first = index.first, let doc = persistence.loadDocument(id: first.id) {
-            self.activeConversationID = doc.id
-            self.inMemoryDocuments[doc.id] = doc
-            self.apply(document: doc)
-        } else {
-            let fresh = ConversationDocument()
-            self.activeConversationID = fresh.id
-            self.apply(document: fresh)
-            self.conversations = [fresh.summary]
-        }
+        conversations = index
+        persistedIDs = Set(index.map(\.id))
+        let document = index.lazy.compactMap { persistence.loadDocument(id: $0.id) }.first ?? ConversationDocument()
+        activeConversationID = document.id
+        apply(document: document)
+        if !persistedIDs.contains(document.id) { conversations.insert(document.summary, at: 0) }
     }
 
     public var messages: [TurnMessage] {
@@ -110,342 +111,361 @@ public final class ConversationTimelineStore {
     }
 
     public func setTemporary(_ temporary: Bool) {
-        guard isTemporary != temporary else { return }
-        isTemporary = temporary
-        if temporary {
-            if currentDocumentSnapshot().isEmptyContent && !persistedIDs.contains(activeConversationID) {
-                conversations.removeAll { $0.id == activeConversationID }
-            }
-        } else {
-            let doc = currentDocumentSnapshot()
-            updateSummary(inList: doc.summary, persist: !doc.isEmptyContent && persistence.directory != nil)
-        }
+        guard isTemporary != temporary, liveConversationID == nil, !isGeneratingTurn else { return }
+        createNewConversation(isTemporary: temporary)
     }
 
-    public func createNewConversation(isTemporary: Bool = false, scene: SceneID? = nil) {
+    public func createNewConversation(isTemporary: Bool = false) {
         commitCurrentBeforeSwitch()
-        let resolvedScene = scene ?? self.scene
-        self.scene = resolvedScene
-        let fresh = ConversationDocument(scene: resolvedScene)
-        activeConversationID = fresh.id
-        self.isTemporary = isTemporary
-        apply(document: fresh)
-        if !isTemporary {
-            conversations.insert(fresh.summary, at: 0)
-        }
+        activateFreshConversation(isTemporary: isTemporary)
     }
 
     public func clearAllConversations(
-        makeTemporary: Bool = false,
-        defaultScene: SceneID? = nil,
-        reclaimRecording: (DualTrackRecordingRef) -> Void
-    ) {
-        var reclaimed: [UUID: DualTrackRecordingRef] = [:]
-        for ref in [pendingDeletionConversation?.document.lastRecording, pendingDeletionRecording, lastRecording].compactMap({ $0 }) {
-            reclaimed[ref.id] = ref
-        }
-        for summary in conversations {
-            if let ref = summary.lastRecording { reclaimed[ref.id] = ref }
-        }
-        for doc in inMemoryDocuments.values {
-            if let ref = doc.lastRecording { reclaimed[ref.id] = ref }
-        }
-        for ref in reclaimed.values {
-            reclaimRecording(ref)
-        }
+        makeTemporary: Bool = false, reclaimRecording: (DualTrackRecordingRef) -> Void
+    ) throws {
+        guard liveConversationID == nil else { throw StoreActionRejection.liveSessionBlocksGlobalSwitch }
+        var refs = conversations.flatMap { document(for: $0.id)?.recordings ?? [] }
+        refs += pendingDeletionConversation?.document.recordings ?? []
+        try persistence.deleteAllDocuments()
+        var reclaimed: Set<UUID> = []
+        for ref in refs where reclaimed.insert(ref.id).inserted { reclaimRecording(ref) }
 
+        temporaryMedia.clear()
         pendingDeletionConversation = nil
-        pendingDeletionRecording = nil
         persistedIDs.removeAll()
         inMemoryDocuments.removeAll()
-        persistence.deleteAllDocuments()
-
-        let resolvedScene = defaultScene ?? scene
-        scene = resolvedScene
-        let fresh = ConversationDocument(scene: resolvedScene)
-        activeConversationID = fresh.id
-        isTemporary = makeTemporary
-        apply(document: fresh)
-        conversations = makeTemporary ? [] : [fresh.summary]
+        conversations.removeAll()
+        activateFreshConversation(isTemporary: makeTemporary)
     }
 
     public func selectConversation(_ id: UUID) {
-        guard id != activeConversationID else { return }
-        guard let idx = conversations.firstIndex(where: { $0.id == id }) else { return }
+        guard id != activeConversationID, let document = document(for: id) else { return }
         commitCurrentBeforeSwitch()
-        isTemporary = false
-        activeConversationID = id
-        if let doc = inMemoryDocuments[id] ?? persistence.loadDocument(id: id) {
-            inMemoryDocuments[id] = doc
-            apply(document: doc)
-        } else {
-            let summary = conversations[idx]
-            apply(document: ConversationDocument(id: summary.id, title: summary.title, scene: summary.scene,
-                                                 createdAt: summary.createdAt, updatedAt: summary.updatedAt,
-                                                 lastRecording: summary.lastRecording))
-        }
+        activate(document)
     }
 
     public func returnToLiveConversation() {
-        guard let liveID = liveConversationID else { return }
-        selectConversation(liveID)
+        guard let liveConversationID else { return }
+        selectConversation(liveConversationID)
+    }
+
+    public func renameConversation(_ id: UUID, title: String) {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, var doc = document(for: id), doc.title != title else { return }
+        doc.title = title
+        saveOrdinary(doc, touch: true)
     }
 
     public func deleteConversation(_ id: UUID, reclaimRecording: (DualTrackRecordingRef) -> Void) throws {
-        guard liveConversationID != id else { throw StoreActionRejection.liveSessionBlocksGlobalSwitch }
-        guard let index = conversations.firstIndex(where: { $0.id == id }) else { return }
-        if pendingDeletionConversation != nil {
-            commitConversationDeletion(reclaimRecording: reclaimRecording)
-        }
-        let doc: ConversationDocument
-        if id == activeConversationID {
-            doc = currentDocumentSnapshot()
-        } else {
-            doc = inMemoryDocuments[id] ?? persistence.loadDocument(id: id) ?? ConversationDocument(
-                id: conversations[index].id,
-                title: conversations[index].title,
-                scene: conversations[index].scene,
-                createdAt: conversations[index].createdAt,
-                updatedAt: conversations[index].updatedAt,
-                lastRecording: conversations[index].lastRecording
-            )
-        }
-        let summary = conversations.remove(at: index)
-        pendingDeletionConversation = PendingConversationDeletion(summary: summary, document: doc, index: index)
-
-        if id == activeConversationID {
-            if let next = conversations.first {
-                activeConversationID = next.id
-                isTemporary = false
-                if let nextDoc = inMemoryDocuments[next.id] ?? persistence.loadDocument(id: next.id) {
-                    inMemoryDocuments[next.id] = nextDoc
-                    apply(document: nextDoc)
-                } else {
-                    apply(document: ConversationDocument(id: next.id, title: next.title, scene: next.scene,
-                                                         createdAt: next.createdAt, updatedAt: next.updatedAt,
-                                                         lastRecording: next.lastRecording))
-                }
-            } else {
-                let fresh = ConversationDocument(scene: scene)
-                activeConversationID = fresh.id
-                isTemporary = false
-                apply(document: fresh)
-                conversations = [fresh.summary]
-            }
-        }
-        savePersistedIndex()
+        try checkDeletion(id)
+        guard let index = conversations.firstIndex(where: { $0.id == id }), let doc = document(for: id) else { return }
+        try commitConversationDeletion(reclaimRecording: reclaimRecording)
+        pendingDeletionConversation = PendingConversationDeletion(summary: conversations.remove(at: index), document: doc, index: index)
+        replaceActiveIfDeleted(id)
+        // Keep the durable index unchanged during undo. A restart before commit cancels the deletion.
     }
 
     public func undoConversationDeletion() {
         guard let pending = pendingDeletionConversation else { return }
         pendingDeletionConversation = nil
-        let targetIndex = min(pending.index, conversations.count)
-        conversations.insert(pending.summary, at: targetIndex)
-        savePersistedIndex()
+        inMemoryDocuments[pending.document.id] = pending.document
+        conversations.insert(pending.summary, at: min(pending.index, conversations.count))
     }
 
-    public func commitConversationDeletion(reclaimRecording: (DualTrackRecordingRef) -> Void) {
+    public func commitConversationDeletion(reclaimRecording: (DualTrackRecordingRef) -> Void) throws {
         guard let pending = pendingDeletionConversation else { return }
-        pendingDeletionConversation = nil
-        persistedIDs.remove(pending.summary.id)
-        inMemoryDocuments.removeValue(forKey: pending.summary.id)
-        persistence.deleteDocument(id: pending.summary.id)
-        if let rec = pending.document.lastRecording {
-            reclaimRecording(rec)
-        }
-        savePersistedIndex()
+        try deleteConversationImmediately(pending.summary.id, reclaimRecording: reclaimRecording)
     }
 
-    // MARK: - Timeline Mutations & Persistence
+    public func deleteConversationImmediately(_ id: UUID, reclaimRecording: (DualTrackRecordingRef) -> Void) throws {
+        try checkDeletion(id)
+        let pending = pendingDeletionConversation?.summary.id == id ? pendingDeletionConversation : nil
+        guard let doc = pending?.document ?? document(for: id) else { return }
+        try persistence.deleteWorkspace(id: id)
+        doc.recordings.forEach(reclaimRecording)
+        if pending != nil { pendingDeletionConversation = nil }
+        persistedIDs.remove(id)
+        inMemoryDocuments.removeValue(forKey: id)
+        conversations.removeAll { $0.id == id }
+        replaceActiveIfDeleted(id)
+        savePersistedIndex()
+        onDidDeleteConversation?(id)
+    }
+
+    // MARK: - Timeline mutations
 
     func appendTurnMessage(_ message: TurnMessage) {
         timeline.append(.turnMessage(message))
         if message.role == .user, activeTitle == "新对话" {
-            updateTitleIfNeeded(from: message.text)
+            let title = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !title.isEmpty { activeTitle = String(title.prefix(28)) }
         }
-        touchAndPersistActiveIfOrdinary()
+        persistActiveIfOrdinary()
     }
 
     func mutateTurnMessage(at index: Int, _ body: (inout TurnMessage) -> Void) {
         guard timeline.indices.contains(index), case .turnMessage(var message) = timeline[index] else { return }
         body(&message)
         timeline[index] = .turnMessage(message)
-        if !message.isStreaming {
-            touchAndPersistActiveIfOrdinary()
-        }
+        if !message.isStreaming { persistActiveIfOrdinary() }
     }
 
-    func removeTrailingTurnPair() {
-        guard timeline.count >= 2 else { return }
-        timeline.removeLast(2)
-        touchAndPersistActiveIfOrdinary()
+    func removeTurnPair(endingAt index: Int) {
+        timeline.removeSubrange((index - 1)...index)
+        persistActiveIfOrdinary()
     }
 
     func activeTurnIndex(for id: UUID) -> Int? {
-        guard id == activeTurnID, let index = timeline.indices.last,
-              case .turnMessage(let msg) = timeline[index], msg.id == id else { return nil }
-        return index
-    }
-
-    func appendLiveEntry(_ entry: LiveTranscriptEntry) {
-        let targetIsTemporary = (liveConversationID == nil || liveConversationID == activeConversationID)
-            ? isTemporary
-            : liveSessionIsTemporary
-        guard !targetIsTemporary else { return }
-        if let liveID = liveConversationID, liveID != activeConversationID {
-            var doc = inMemoryDocuments[liveID] ?? persistence.loadDocument(id: liveID) ?? ConversationDocument(id: liveID)
-            doc.timeline.append(.liveEntry(entry))
-            doc.updatedAt = .now
-            if doc.title == "新对话" {
-                doc.title = titleSuggestion(for: entry) ?? "实时对话"
-            }
-            inMemoryDocuments[doc.id] = doc
-            persistedIDs.insert(doc.id)
-            if persistence.directory != nil {
-                persistence.saveDocument(doc)
-            }
-            updateSummary(inList: doc.summary, persist: persistence.directory != nil)
-            return
-        }
-        timeline.append(.liveEntry(entry))
-        if activeTitle == "新对话" {
-            activeTitle = titleSuggestion(for: entry) ?? "实时对话"
-        }
-        touchAndPersistActiveIfOrdinary()
-    }
-
-    func recordLiveCompletion(recording: DualTrackRecordingRef?, summary: LiveSessionSummary?, wasTemporary: Bool) {
-        if wasTemporary {
-            removeTemporaryTranscript()
-            lastRecording = nil
-            return
-        }
-        if let liveID = liveConversationID, liveID != activeConversationID {
-            var doc = inMemoryDocuments[liveID] ?? persistence.loadDocument(id: liveID) ?? ConversationDocument(id: liveID)
-            if let recording { doc.lastRecording = recording }
-            if let summary { doc.lastSummary = summary }
-            doc.updatedAt = .now
-            inMemoryDocuments[doc.id] = doc
-            persistedIDs.insert(doc.id)
-            if persistence.directory != nil {
-                persistence.saveDocument(doc)
-            }
-            updateSummary(inList: doc.summary, persist: persistence.directory != nil)
-            return
-        }
-        if let recording { lastRecording = recording }
-        if let summary { activeLastSummary = summary }
-        touchAndPersistActiveIfOrdinary()
-    }
-
-    func removeTemporaryTranscript() {
-        timeline.removeAll {
-            if case .liveEntry = $0 { return true }
+        guard id == activeTurnID else { return nil }
+        return timeline.lastIndex {
+            if case .turnMessage(let message) = $0 { return message.id == id }
             return false
         }
     }
 
-    func persistActiveIfOrdinary() {
-        touchAndPersistActiveIfOrdinary()
+    func recordTurnCompletion(id: UUID) {
+        guard !isTemporary else { return }
+        appendTrace(.turnCompleted(messageID: id), for: activeConversationID)
     }
 
-    // MARK: - Private Helpers
+    func recordModelSwitch(_ event: ModelSwitchEvent, conversationID: UUID) {
+        guard var doc = document(for: conversationID), !doc.isEmptyContent else { return }
+        doc.timeline.append(.modelSwitch(event))
+        saveOrdinary(doc, touch: true)
+        appendTrace(.modelSwitched(event), for: conversationID)
+    }
 
-    private func commitCurrentBeforeSwitch() {
-        if isTemporary {
-            // I5: leaving a temporary conversation discards everything with zero disk touch.
-            timeline.removeAll()
-            draftText = ""
-            draftAttachments.removeAll()
-            lastRecording = nil
-            pendingDeletionRecording = nil
-            activeLastSummary = nil
+    func recordLiveStart(sessionID: UUID) {
+        guard !liveSessionIsTemporary, let id = liveConversationID, var doc = document(for: id) else { return }
+        if doc.title == "新对话" { doc.title = "实时对话" }
+        saveOrdinary(doc, touch: true)
+        appendTrace(.liveSessionStarted(sessionID: sessionID), for: id)
+    }
+
+    func appendLiveEntry(_ entry: LiveTranscriptEntry) {
+        guard let id = liveConversationID else { return }
+        if liveSessionIsTemporary {
+            // Only confirmed, vault-backed snapshots stay visible in this temporary conversation.
+            guard id == activeConversationID, isTemporary,
+                  case .userNote(_, _, _, let asset?) = entry.kind,
+                  asset.storedFilename == nil, asset.thumbnailFilename == nil, temporaryMedia[asset.id] != nil else { return }
+            timeline.append(.liveEntry(entry))
             return
         }
+        guard var doc = document(for: id) else { return }
+        doc.timeline.append(.liveEntry(entry))
+        saveOrdinary(doc, touch: true)
+    }
+
+    public func containsLiveSnapshot(conversationID: UUID, assetID: UUID) -> Bool {
+        let entries: [TimelineEntry]
+        if conversationID == activeConversationID { entries = timeline }
+        else if let pending = pendingDeletionConversation, pending.document.id == conversationID { entries = pending.document.timeline }
+        else { entries = document(for: conversationID)?.timeline ?? [] }
+        return entries.contains {
+            guard case .liveEntry(let entry) = $0, case .userNote(_, _, _, let asset?) = entry.kind else { return false }
+            return asset.id == assetID
+        }
+    }
+
+    func recordLiveCompletion(sessionID: UUID, recording: DualTrackRecordingRef?, summary: LiveSessionSummary?) {
+        guard !liveSessionIsTemporary, let id = liveConversationID, var doc = document(for: id) else { return }
+        var recording = recording
+        if recording?.id != sessionID { recording?.sessionID = sessionID }
+        recording?.summary = summary
+        if let recording {
+            doc.recordings.append(recording)
+            let position = doc.timeline.firstIndex { $0.belongsToLiveSession(sessionID) } ?? doc.timeline.endIndex
+            doc.timeline.insert(.liveSessionCard(recording), at: position)
+        }
+        if let summary { doc.lastSummary = summary }
+        saveOrdinary(doc, touch: true)
+        if let recording { saveSession(recording, for: id) }
+        appendTrace(.liveSessionEnded(sessionID: sessionID), for: id)
+    }
+
+    // MARK: - Transcription writeback
+
+    public func setTranscriptionState(conversationID: UUID, sessionID: UUID, state: SessionTranscriptionState) {
+        updateTranscription(conversationID: conversationID, sessionID: sessionID, state: state)
+    }
+
+    public func applyUserTranscription(conversationID: UUID, sessionID: UUID, segments: [UserTranscriptSegment]) {
+        updateTranscription(conversationID: conversationID, sessionID: sessionID, state: .completed) { doc in
+            doc.timeline.removeAll {
+                guard case .liveEntry(let entry) = $0, entry.sessionID == sessionID,
+                      case .userSpeech = entry.kind else { return false }
+                return true
+            }
+            var ids: Set<UUID> = []
+            let speech = segments.compactMap { segment -> TimelineEntry? in
+                guard let elapsed = Int(exactly: segment.startSeconds.rounded(.down)), segment.startSeconds >= 0,
+                      segment.endSeconds.isFinite, segment.endSeconds >= segment.startSeconds,
+                      ids.insert(segment.id).inserted else { return nil }
+                return .liveEntry(.init(id: segment.id, elapsedSeconds: elapsed, kind: .userSpeech(text: segment.text),
+                                        sessionID: sessionID, startSeconds: segment.startSeconds, endSeconds: segment.endSeconds))
+            }
+            let indices = doc.timeline.indices.filter { doc.timeline[$0].belongsToLiveSession(sessionID) }
+            // Swift's stable sort keeps existing entries first on ties, then the input segment order.
+            let merged = (indices.map { doc.timeline[$0] } + speech).sorted { $0.liveOffset < $1.liveOffset }
+            for (index, entry) in zip(indices, merged) { doc.timeline[index] = entry }
+            let anchor = indices.last ?? doc.timeline.firstIndex {
+                if case .liveSessionCard(let recording) = $0 { return recording.liveSessionID == sessionID }
+                return false
+            }
+            doc.timeline.insert(contentsOf: merged.dropFirst(indices.count), at: anchor.map { $0 + 1 } ?? doc.timeline.endIndex)
+            if doc.title == "新对话" || doc.title == "实时对话" {
+                for item in merged {
+                    guard case .liveEntry(let entry) = item, case .userSpeech(let text) = entry.kind else { continue }
+                    let title = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !title.isEmpty { doc.title = String(title.prefix(24)); break }
+                }
+            }
+            return merged.compactMap { item in
+                guard case .liveEntry(let entry) = item, case .userSpeech(let text) = entry.kind,
+                      let start = entry.startSeconds, let end = entry.endSeconds else { return nil }
+                return UserTranscriptSegment(id: entry.id, startSeconds: start, endSeconds: end, text: text)
+            }
+        }
+    }
+
+    private func updateTranscription(conversationID: UUID, sessionID: UUID, state: SessionTranscriptionState,
+                                     merge: (inout ConversationDocument) -> [UserTranscriptSegment]? = { _ in nil }) {
+        // Only a visible ordinary conversation with a matching finalized recording admits writeback.
+        guard var doc = document(for: conversationID),
+              persistence.directory == nil || persistence.hasStoredDocument(id: conversationID),
+              let index = doc.recordings.firstIndex(where: { $0.liveSessionID == sessionID }) else { return }
+        doc.recordings[index].transcriptionState = state
+        let recording = doc.recordings[index]
+        if let card = doc.timeline.firstIndex(where: {
+            if case .liveSessionCard(let ref) = $0 { return ref.liveSessionID == sessionID }
+            return false
+        }) {
+            doc.timeline[card] = .liveSessionCard(recording)
+        }
+        let segments = merge(&doc)
+        // Background processing should not reorder the user's sidebar history.
+        saveOrdinary(doc)
+        saveSession(recording, for: conversationID, transcriptionSegments: segments)
+    }
+
+    // MARK: - Persistence and activation
+
+    private func checkDeletion(_ id: UUID) throws {
+        guard liveConversationID != id else { throw StoreActionRejection.liveSessionBlocksGlobalSwitch }
+        if activeConversationID == id, isGeneratingTurn { throw StoreActionRejection.invalidState }
+    }
+
+    private func replaceActiveIfDeleted(_ id: UUID) {
+        guard activeConversationID == id else { return }
+        if let next = conversations.first, let doc = document(for: next.id) { activate(doc) }
+        else { activateFreshConversation(isTemporary: false) }
+    }
+
+    private func activateFreshConversation(isTemporary: Bool) {
+        let fresh = ConversationDocument()
+        activate(fresh, isTemporary: isTemporary)
+        if !isTemporary { conversations.insert(fresh.summary, at: 0) }
+    }
+
+    private func activate(_ doc: ConversationDocument, isTemporary: Bool = false) {
+        if doc.id != activeConversationID { onWillChangeActiveConversation?() }
+        temporaryMedia.clear()
+        activeConversationID = doc.id
+        self.isTemporary = isTemporary
+        apply(document: doc)
+    }
+
+    func seedInMemoryDocuments(_ documents: [ConversationDocument]) {
+        guard persistence.directory == nil, let first = documents.first else { return }
+        inMemoryDocuments = Dictionary(uniqueKeysWithValues: documents.map { ($0.id, $0) })
+        conversations = documents.map(\.summary)
+        activate(first)
+    }
+
+    private func commitCurrentBeforeSwitch() {
+        guard !isTemporary else { return }
         let doc = currentDocumentSnapshot()
-        if !doc.isEmptyContent || persistedIDs.contains(doc.id) {
+        if !doc.isEmptyContent || persistedIDs.contains(doc.id) || liveConversationID == doc.id {
             saveOrdinary(doc)
         } else {
             conversations.removeAll { $0.id == doc.id }
         }
     }
 
+    private func document(for id: UUID) -> ConversationDocument? {
+        guard let summary = conversations.first(where: { $0.id == id }) else { return nil }
+        if activeConversationID == id { return isTemporary ? nil : currentDocumentSnapshot() }
+        return inMemoryDocuments[id] ?? persistence.loadDocument(id: id) ??
+            ConversationDocument(id: id, title: summary.title, createdAt: summary.createdAt,
+                                 updatedAt: summary.updatedAt, lastRecording: summary.lastRecording)
+    }
+
     private func apply(document: ConversationDocument) {
         activeTitle = document.title
-        scene = document.scene
         activeCreatedAt = document.createdAt
         activeUpdatedAt = document.updatedAt
         timeline = document.timeline
         draftText = document.draftText
         draftAttachments = document.draftAttachments
-        lastRecording = document.lastRecording
+        recordings = document.recordings
         activeLastSummary = document.lastSummary
-        pendingDeletionRecording = nil
     }
 
     private func currentDocumentSnapshot() -> ConversationDocument {
-        ConversationDocument(
-            id: activeConversationID,
-            title: activeTitle,
-            scene: scene,
-            createdAt: activeCreatedAt,
-            updatedAt: activeUpdatedAt,
-            timeline: timeline,
-            draftText: draftText,
-            draftAttachments: draftAttachments,
-            lastRecording: lastRecording,
-            lastSummary: activeLastSummary
-        )
+        ConversationDocument(id: activeConversationID, title: activeTitle, createdAt: activeCreatedAt, updatedAt: activeUpdatedAt,
+                             timeline: timeline, draftText: draftText, draftAttachments: draftAttachments,
+                             recordings: recordings, lastSummary: activeLastSummary)
     }
 
-    private func touchAndPersistActiveIfOrdinary() {
+    private func persistActiveIfOrdinary() {
         guard !isTemporary else { return }
-        activeUpdatedAt = .now
-        let doc = currentDocumentSnapshot()
-        if doc.isEmptyContent && !persistedIDs.contains(doc.id) {
-            updateSummary(inList: doc.summary, persist: false)
-            return
-        }
-        saveOrdinary(doc)
+        saveOrdinary(currentDocumentSnapshot(), touch: true)
     }
 
-    private func saveOrdinary(_ doc: ConversationDocument) {
-        persistedIDs.insert(doc.id)
+    private func saveOrdinary(_ document: ConversationDocument, touch: Bool = false) {
+        var doc = document
+        if touch { doc.updatedAt = .now }
         inMemoryDocuments[doc.id] = doc
-        if persistence.directory != nil {
-            persistence.saveDocument(doc)
-        }
-        updateSummary(inList: doc.summary, persist: persistence.directory != nil)
-    }
-
-    private func updateSummary(inList summary: ConversationSummary, persist: Bool) {
-        if let idx = conversations.firstIndex(where: { $0.id == summary.id }) {
-            conversations[idx] = summary
-        } else {
-            conversations.insert(summary, at: 0)
-        }
+        if doc.id == activeConversationID { apply(document: doc) }
+        if let idx = conversations.firstIndex(where: { $0.id == doc.id }) { conversations[idx] = doc.summary }
+        else { conversations.insert(doc.summary, at: 0) }
         conversations.sort { $0.updatedAt > $1.updatedAt }
-        if persist { savePersistedIndex() }
+        do {
+            try persistence.saveDocument(doc)
+            persistedIDs.insert(doc.id)
+            savePersistedIndex()
+        } catch { persistenceError = error.localizedDescription }
     }
 
     private func savePersistedIndex() {
-        let ordinarySummaries = conversations.filter { persistedIDs.contains($0.id) }
-        persistence.saveIndex(ordinarySummaries)
-    }
-
-    private func updateTitleIfNeeded(from raw: String) {
-        let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
-        activeTitle = String(clean.prefix(28))
-    }
-
-    private func titleSuggestion(for entry: LiveTranscriptEntry) -> String? {
-        switch entry.kind {
-        case .userNote(_, let text, _), .model(let text, _):
-            let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            return clean.isEmpty ? nil : String(clean.prefix(24))
-        case .gap:
-            return nil
+        var summaries = conversations.filter { persistedIDs.contains($0.id) }
+        if let pending = pendingDeletionConversation, persistedIDs.contains(pending.summary.id) {
+            summaries.append(pending.summary)
         }
+        do { try persistence.saveIndex(summaries) }
+        catch { persistenceError = error.localizedDescription }
+    }
+
+    private func appendTrace(_ event: ConversationTraceEvent, for id: UUID) {
+        do { try persistence.appendTraceEvent(event, for: id) }
+        catch { persistenceError = error.localizedDescription }
+    }
+
+    private func saveSession(_ recording: DualTrackRecordingRef, for id: UUID, transcriptionSegments: [UserTranscriptSegment]? = nil) {
+        do { try persistence.saveSession(recording, conversationID: id, transcriptionSegments: transcriptionSegments) }
+        catch { persistenceError = error.localizedDescription }
+    }
+}
+
+private extension TimelineEntry {
+    func belongsToLiveSession(_ id: UUID) -> Bool {
+        if case .liveEntry(let entry) = self { return entry.sessionID == id }
+        return false
+    }
+
+    var liveOffset: Double {
+        if case .liveEntry(let entry) = self { return entry.startSeconds ?? Double(entry.elapsedSeconds) }
+        return 0
     }
 }

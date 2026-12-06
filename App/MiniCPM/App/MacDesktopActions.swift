@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import Foundation
 import ImageIO
 import MiniCPMDuplexCore
 import MiniCPMMacMedia
@@ -11,7 +12,7 @@ enum MacDesktopActions {
 
         var errorDescription: String? {
             switch self {
-            case .invalidImage: "无法读取图片，请选择有效的 PNG 或 JPEG 文件。"
+            case .invalidImage: "无法读取或转换这张图片。"
             case .invalidVoiceFile: "无法读取参考音色，请选择可读取的 WAV 文件。"
             case .temporaryVoiceCache: "临时对话禁止写入本地音色缓存，请先关闭临时对话模式。"
             }
@@ -23,19 +24,7 @@ enum MacDesktopActions {
         guard isSimulation else {
             return try await ScreenFrameCapture.captureDisplayJPEG()
         }
-        guard let context = CGContext(data: nil, width: 320, height: 180, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
-            throw ScreenFrameCapture.CaptureError.encodingFailed
-        }
-        context.setFillColor(red: 0.15, green: 0.19, blue: 0.20, alpha: 1)
-        context.fill(CGRect(x: 0, y: 0, width: 320, height: 180))
-        context.setFillColor(red: 0.81, green: 0.77, blue: 0.65, alpha: 1)
-        for (row, width) in [240, 180, 210].enumerated() {
-            context.fill(CGRect(x: 32, y: 122 - row * 32, width: width, height: 12))
-        }
-        guard let image = context.makeImage() else { throw ScreenFrameCapture.CaptureError.encodingFailed }
-        return try ScreenFrameCapture.encodeBoundedJPEG(image)
+        return try SimulatedWorkspaceMedia.drawJPEG(snapshot: true)
     }
 
     @MainActor
@@ -48,10 +37,15 @@ enum MacDesktopActions {
 
     @concurrent
     private static func loadHDImage(_ url: URL) async throws -> Data {
-        let data = try Data(contentsOf: url)
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let type = CGImageSourceGetType(source), CGImageSourceGetCount(source) > 0,
-              type == UTType.jpeg.identifier as CFString || type == UTType.png.identifier as CFString else {
+        let (_, data) = try ConversationMediaArchiver.prepareInMemoryAttachment(at: url)
+        return try await prepareLiveJPEG(data)
+    }
+
+    @concurrent
+    static func prepareLiveJPEG(_ data: Data) async throws -> Data {
+        try Task.checkCancellation()
+        guard data.count <= 64 * 1024 * 1024, let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let type = CGImageSourceGetType(source), UTType(type as String)?.conforms(to: .image) == true else {
             throw ActionError.invalidImage
         }
         if type == UTType.jpeg.identifier as CFString, data.count <= 4 * 1024 * 1024 {
@@ -123,9 +117,7 @@ enum MacDesktopActions {
         let sanitized = displayName.components(separatedBy: allowed.inverted).joined(separator: "_")
         let name = String(sanitized.unicodeScalars.prefix(60)).trimmingCharacters(in: .whitespaces)
         let manager = FileManager.default
-        let directory = try manager.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                        appropriateFor: nil, create: true)
-            .appendingPathComponent("MiniCPM/Voices", isDirectory: true)
+        let directory = voiceCacheDirectory()
         try manager.createDirectory(at: directory, withIntermediateDirectories: true)
         let filename = "\(name.isEmpty ? "voice" : name).wav"
         let destination = directory.appendingPathComponent(filename)
@@ -260,19 +252,40 @@ enum MacDesktopActions {
         return await loadSavedDirectory(store: store, savedStore: savedStore)
     }
 
-    @MainActor
-    static func recordingsDirectory() -> URL {
+    static func appSupportDirectory() -> URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        return appSupport.appendingPathComponent("MiniCPM/Recordings", isDirectory: true)
+        return appSupport.appendingPathComponent("MiniCPM", isDirectory: true)
+    }
+
+    static func conversationsDirectory() -> URL { appSupportDirectory().appendingPathComponent("Conversations", isDirectory: true) }
+    static func managedModelsDirectory() -> URL { appSupportDirectory().appendingPathComponent("Models", isDirectory: true) }
+
+    /// Managed folders are keyed by the catalog ID. Merely checking readiness never creates them.
+    static func managedModelDirectory(for profile: ModelProfile) -> URL? {
+        guard (try? DualTrackRecorder.validateRelativeFilename(profile.id)) != nil else { return nil }
+        let root = managedModelsDirectory()
+        let folder = root.appendingPathComponent(profile.id, isDirectory: true)
+        guard [appSupportDirectory(), root, folder].allSatisfy({ url in
+            (try? FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType) == .typeDirectory
+        }) else { return nil }
+        return folder
     }
 
     @MainActor
-    static func conversationsDirectory() -> URL {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        return appSupport.appendingPathComponent("MiniCPM/Conversations", isDirectory: true)
+    static func loadManagedModel(_ profile: ModelProfile, store: DuplexSessionStore) async -> String? {
+        guard store.runtime is OmniDuplexAdapter, store.place == .local, profile.id == ModelCatalog.omni45.id,
+              store.selectedModel.id == profile.id, !store.isModelLoaded else { return "当前推理槽位无法载入此托管模型。" }
+        guard let directory = managedModelDirectory(for: profile) else { return "找不到已下载的模型目录，请重新选择本机目录。" }
+        do {
+            let validated = try OmniDuplexAdapter.validateOmniDirectory(directory)
+            try await store.loadModel(.init(directoryURL: directory, modelFilename: validated.modelFilename,
+                                            params: store.params, enableVision: false))
+            return nil
+        } catch { return error.localizedDescription }
     }
+    static func voiceCacheDirectory() -> URL { appSupportDirectory().appendingPathComponent("VoiceCache", isDirectory: true) }
+    static func recordingsDirectory() -> URL { appSupportDirectory().appendingPathComponent("Recordings", isDirectory: true) }
 
     @MainActor
     static func simulationLoadRequest(directory: URL, store: DuplexSessionStore) -> BundleLoadRequest {

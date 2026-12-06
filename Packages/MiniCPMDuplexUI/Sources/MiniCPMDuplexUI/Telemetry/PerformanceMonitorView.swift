@@ -24,7 +24,9 @@ public struct PerformanceMonitorView: View {
                 InstrumentSection(title: "运行速度与内存趋势") {
                     PerformanceTimelineSection(store: store, timelineMode: $timelineMode)
                 }
-                InstrumentSection(title: "各模型实测对比") { PerformanceBenchmarkSection(store: store) }
+                InstrumentSection(title: store.runtime is SimulationRuntime ? "各模型模拟对比" : "各模型实测对比") {
+                    PerformanceBenchmarkSection(store: store)
+                }
             }
             .padding(20).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -48,8 +50,8 @@ public struct PerformanceMonitorView: View {
                     .disabled(!canUnload)
             }
             HStack(spacing: 12) {
-                Text("本机实际 \(InstrumentText.gib(ProcessInfo.processInfo.physicalMemory))")
-                    .font(.caption.monospaced()).monospacedDigit()
+                Text(store.hardwareProfile.compactDescription(includesUnifiedMemoryLabel: true))
+                    .font(.caption.monospaced()).monospacedDigit().foregroundStyle(theme.ink2)
                 SimulationMemoryPicker(store: store, actualLabel: "本机实际").frame(maxWidth: 200, alignment: .leading)
             }
             if store.runtime is SimulationRuntime {
@@ -82,8 +84,9 @@ private struct PerformanceMemoryMapSection: View {
         let memory = fit.breakdown
         let tech = store.showsTechInfo
         let overflowsBudget = fit.estimatedTotalBytes > memory.safeBudgetBytes
+        let limitLabel = memory.isSimulatedCap ? "模拟上限" : "物理上限"
         let segments = [
-            segment("模型体积", memory.weightsBytes, theme.jade),
+            segment("权重内存", memory.weightsBytes, theme.jade),
             segment(tech ? "KV Cache" : "对话记忆", memory.kvCacheBytes, theme.chartBlue),
             memory.multimodalEncodersBytes == 0 ? nil : segment(tech ? "多模态编码器" : "视觉/语音组件", memory.multimodalEncodersBytes, theme.chartViolet),
             segment(tech ? "App 外壳" : "应用界面", memory.appShellBytes, theme.chartSage),
@@ -105,7 +108,7 @@ private struct PerformanceMemoryMapSection: View {
                 safeBudget: InstrumentText.inGiB(memory.safeBudgetBytes),
                 physicalLimit: InstrumentText.inGiB(memory.totalBytes)
             )
-            Text("虚线 = 安全上限 \(InstrumentText.gib(memory.safeBudgetBytes)) · 红线 = 物理上限 \(InstrumentText.gib(memory.totalBytes)) · 此处为估算占用")
+            Text("虚线 = 安全上限 \(InstrumentText.gib(memory.safeBudgetBytes)) · 红线 = \(limitLabel) \(InstrumentText.gib(memory.totalBytes)) · 此处为估算占用")
                 .font(.caption).monospacedDigit().foregroundStyle(theme.ink2)
             if overflowsBudget {
                 Text("预计所需内存已超出安全上限。\(fit.summaryText)").font(.caption).foregroundStyle(theme.cinnabar)
@@ -120,12 +123,18 @@ private struct PerformanceMemoryMapSection: View {
     private func measuredFootprintStrip(tech: Bool) -> some View {
         let app = store.footprint.appBytes
         let helper = store.footprint.helperBytes
-        let total = (app ?? 0) + (helper ?? 0)
+        let isSimulation = store.runtime is SimulationRuntime
         HStack(spacing: 14) {
-            Text(tech ? "实测 phys_footprint：" : "实测进程占用：").foregroundStyle(theme.ink2)
-            if let app { Text("\(tech ? "App" : "界面") \(InstrumentText.memory(app))") }
-            if let helper { Text("\(tech ? "Helper" : "引擎") \(InstrumentText.memory(helper))") }
-            if app != nil, helper != nil { Text("合计 \(InstrumentText.memory(total))") }
+            Text(InstrumentText.processFootprintTitle(isSimulation: isSimulation, showsTechInfo: tech)).foregroundStyle(theme.ink2)
+            if let app {
+                let label = tech ? "App" : "界面"
+                Text("\(isSimulation ? "\(label) 实测" : label) \(InstrumentText.memory(app))")
+            }
+            if let helper {
+                let label = tech ? "Helper" : "引擎"
+                Text("\(isSimulation ? "\(label) 模拟" : label) \(InstrumentText.memory(helper))")
+            }
+            if !isSimulation, let app, let helper { Text("合计 \(InstrumentText.memory(app + helper))") }
         }
         .font(.caption.monospaced()).monospacedDigit()
     }

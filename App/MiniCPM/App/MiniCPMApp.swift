@@ -1,9 +1,11 @@
 import AppKit
+import Foundation
 import MiniCPMDesign
 import MiniCPMDuplexCore
 import MiniCPMDuplexUI
 import MiniCPMMacMedia
 import Observation
+import OSLog
 import SwiftUI
 
 struct LaunchArguments {
@@ -33,8 +35,8 @@ final class AppPreferences {
         static let keepInMenuBar = "minicpm.prefs.keepInMenuBar"
         static let replyFont = "minicpm.prefs.replyFont"
         static let showsTechInfo = "minicpm.prefs.showsTechInfo"
-        static let defaultScene = "minicpm.prefs.defaultScene"
         static let defaultTemporary = "minicpm.prefs.defaultTemporary"
+        static let autoLoadLastModelOnLaunch = "minicpm.prefs.autoLoadLastModelOnLaunch"
         static let autoShowCompanionInBackground = "minicpm.prefs.autoShowCompanionInBackground"
         static let preventDisplaySleepDuringLive = "minicpm.prefs.preventDisplaySleepDuringLive"
         static let idleTimeoutSeconds = "minicpm.prefs.idleTimeoutSeconds"
@@ -44,60 +46,61 @@ final class AppPreferences {
         static let tuningParams = "minicpm.prefs.tuningParams"
     }
 
-    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let defaults: UserDefaults?
     @ObservationIgnored private var themeFromLaunch = false
     @ObservationIgnored private var appearanceFromLaunch = false
     @ObservationIgnored private var accentFromLaunch = false
+    @ObservationIgnored private var modelAutoloadGate = ModelLaunchAutoloadGate()
 
     var themeID: String {
         didSet {
-            if !themeFromLaunch { defaults.set(themeID, forKey: Keys.themeID) }
+            if !themeFromLaunch { defaults?.set(themeID, forKey: Keys.themeID) }
         }
     }
     var appearance: AppAppearance {
         didSet {
-            if !appearanceFromLaunch { defaults.set(appearance.rawValue, forKey: Keys.appearance) }
+            if !appearanceFromLaunch { defaults?.set(appearance.rawValue, forKey: Keys.appearance) }
         }
     }
     var accentPreference: AccentPreference {
         didSet {
-            if !accentFromLaunch { defaults.set(accentPreference.rawValue, forKey: Keys.accentPreference) }
+            if !accentFromLaunch { defaults?.set(accentPreference.rawValue, forKey: Keys.accentPreference) }
         }
     }
     var keepInMenuBar: Bool {
-        didSet { defaults.set(keepInMenuBar, forKey: Keys.keepInMenuBar) }
+        didSet { defaults?.set(keepInMenuBar, forKey: Keys.keepInMenuBar) }
     }
     var replyFont: ReplyFont {
-        didSet { defaults.set(replyFont.rawValue, forKey: Keys.replyFont) }
-    }
-    var defaultScene: SceneID {
-        didSet { defaults.set(defaultScene.rawValue, forKey: Keys.defaultScene) }
+        didSet { defaults?.set(replyFont.rawValue, forKey: Keys.replyFont) }
     }
     var defaultTemporary: Bool {
-        didSet { defaults.set(defaultTemporary, forKey: Keys.defaultTemporary) }
+        didSet { defaults?.set(defaultTemporary, forKey: Keys.defaultTemporary) }
+    }
+    var autoLoadLastModelOnLaunch: Bool {
+        didSet { defaults?.set(autoLoadLastModelOnLaunch, forKey: Keys.autoLoadLastModelOnLaunch) }
     }
     var autoShowCompanionInBackground: Bool {
-        didSet { defaults.set(autoShowCompanionInBackground, forKey: Keys.autoShowCompanionInBackground) }
+        didSet { defaults?.set(autoShowCompanionInBackground, forKey: Keys.autoShowCompanionInBackground) }
     }
     var preventDisplaySleepDuringLive: Bool {
-        didSet { defaults.set(preventDisplaySleepDuringLive, forKey: Keys.preventDisplaySleepDuringLive) }
+        didSet { defaults?.set(preventDisplaySleepDuringLive, forKey: Keys.preventDisplaySleepDuringLive) }
     }
     var idleTimeoutSeconds: Int? {
-        didSet { defaults.set(idleTimeoutSeconds ?? 0, forKey: Keys.idleTimeoutSeconds) }
+        didSet { defaults?.set(idleTimeoutSeconds ?? 0, forKey: Keys.idleTimeoutSeconds) }
     }
     var userCallName: String {
-        didSet { defaults.set(userCallName, forKey: Keys.userCallName) }
+        didSet { defaults?.set(userCallName, forKey: Keys.userCallName) }
     }
     var customSystemPrompt: String {
-        didSet { defaults.set(customSystemPrompt, forKey: Keys.customSystemPrompt) }
+        didSet { defaults?.set(customSystemPrompt, forKey: Keys.customSystemPrompt) }
     }
     var preset: RunPreset {
-        didSet { defaults.set(preset.rawValue, forKey: Keys.preset) }
+        didSet { defaults?.set(preset.rawValue, forKey: Keys.preset) }
     }
     var tuningParams: DuplexTuningParams {
         didSet {
             if let data = try? JSONEncoder().encode(tuningParams) {
-                defaults.set(data, forKey: Keys.tuningParams)
+                defaults?.set(data, forKey: Keys.tuningParams)
             }
         }
     }
@@ -111,27 +114,26 @@ final class AppPreferences {
         return parts.joined(separator: "\n")
     }
 
-    init(launch: LaunchArguments = LaunchArguments(), defaults: UserDefaults = .standard) {
+    init(launch: LaunchArguments = LaunchArguments(), defaults: UserDefaults? = .standard) {
         self.defaults = defaults
-        let savedTheme = defaults.string(forKey: Keys.themeID).map { ThemeCatalog.resolve($0).id } ?? ThemeCatalog.defaultID
-        let savedAppearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .system
-        let savedAccent = defaults.string(forKey: Keys.accentPreference).flatMap(AccentPreference.init(rawValue:)) ?? .system
-        let savedKeep = defaults.object(forKey: Keys.keepInMenuBar) as? Bool ?? true
-        let savedFont = defaults.string(forKey: Keys.replyFont).flatMap(ReplyFont.init(rawValue:)) ?? .system
-        let savedScene = defaults.string(forKey: Keys.defaultScene).flatMap(SceneID.init(rawValue:)) ?? .work
-        let savedTemporary = defaults.object(forKey: Keys.defaultTemporary) as? Bool ?? false
-        let savedAutoCompanion = defaults.object(forKey: Keys.autoShowCompanionInBackground) as? Bool ?? true
-        let savedPreventSleep = defaults.object(forKey: Keys.preventDisplaySleepDuringLive) as? Bool ?? true
+        let savedTheme = defaults?.string(forKey: Keys.themeID).map { ThemeCatalog.resolve($0).id } ?? ThemeCatalog.defaultID
+        let savedAppearance = defaults?.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .system
+        let savedAccent = defaults?.string(forKey: Keys.accentPreference).flatMap(AccentPreference.init(rawValue:)) ?? .system
+        let savedKeep = defaults?.object(forKey: Keys.keepInMenuBar) as? Bool ?? true
+        let savedFont = defaults?.string(forKey: Keys.replyFont).flatMap(ReplyFont.init(rawValue:)) ?? .system
+        let savedTemporary = defaults?.object(forKey: Keys.defaultTemporary) as? Bool ?? false
+        let savedAutoCompanion = defaults?.object(forKey: Keys.autoShowCompanionInBackground) as? Bool ?? true
+        let savedPreventSleep = defaults?.object(forKey: Keys.preventDisplaySleepDuringLive) as? Bool ?? true
         let savedIdleTimeout: Int?
-        if let rawTimeout = defaults.object(forKey: Keys.idleTimeoutSeconds) as? Int {
+        if let rawTimeout = defaults?.object(forKey: Keys.idleTimeoutSeconds) as? Int {
             savedIdleTimeout = rawTimeout > 0 ? rawTimeout : nil
         } else {
             savedIdleTimeout = 600
         }
-        let savedCallName = defaults.string(forKey: Keys.userCallName) ?? ""
-        let savedCustomPrompt = defaults.string(forKey: Keys.customSystemPrompt) ?? ""
-        let savedPreset = defaults.string(forKey: Keys.preset).flatMap(RunPreset.init(rawValue:)) ?? .balanced
-        let savedTuning = defaults.data(forKey: Keys.tuningParams)
+        let savedCallName = defaults?.string(forKey: Keys.userCallName) ?? ""
+        let savedCustomPrompt = defaults?.string(forKey: Keys.customSystemPrompt) ?? ""
+        let savedPreset = defaults?.string(forKey: Keys.preset).flatMap(RunPreset.init(rawValue:)) ?? .balanced
+        let savedTuning = defaults?.data(forKey: Keys.tuningParams)
             .flatMap { try? JSONDecoder().decode(DuplexTuningParams.self, from: $0) }
             ?? .forPreset(savedPreset)
 
@@ -155,8 +157,8 @@ final class AppPreferences {
         }
         self.keepInMenuBar = savedKeep
         self.replyFont = savedFont
-        self.defaultScene = savedScene
         self.defaultTemporary = savedTemporary
+        self.autoLoadLastModelOnLaunch = defaults?.bool(forKey: Keys.autoLoadLastModelOnLaunch) ?? false
         self.autoShowCompanionInBackground = savedAutoCompanion
         self.preventDisplaySleepDuringLive = savedPreventSleep
         self.idleTimeoutSeconds = savedIdleTimeout
@@ -166,12 +168,17 @@ final class AppPreferences {
         self.tuningParams = savedTuning
     }
 
+    func claimModelAutoloadOnLaunch(store: DuplexSessionStore, hasSavedDirectory: Bool) -> Bool {
+        modelAutoloadGate.claim(isSimulation: store.runtime is SimulationRuntime, enabled: autoLoadLastModelOnLaunch,
+                                hasSavedDirectory: hasSavedDirectory, place: store.place, bundleState: store.bundleState)
+    }
+
     func savedShowsTechInfo() -> Bool {
-        defaults.object(forKey: Keys.showsTechInfo) as? Bool ?? true
+        defaults?.object(forKey: Keys.showsTechInfo) as? Bool ?? true
     }
 
     func saveShowsTechInfo(_ value: Bool) {
-        defaults.set(value, forKey: Keys.showsTechInfo)
+        defaults?.set(value, forKey: Keys.showsTechInfo)
     }
 
     func resetToDefaults() {
@@ -183,8 +190,8 @@ final class AppPreferences {
         accentPreference = .system
         keepInMenuBar = true
         replyFont = .system
-        defaultScene = .work
         defaultTemporary = false
+        autoLoadLastModelOnLaunch = false
         autoShowCompanionInBackground = true
         preventDisplaySleepDuringLive = true
         idleTimeoutSeconds = 600
@@ -207,27 +214,32 @@ final class MiniCPMAppDelegate: NSObject, NSApplicationDelegate {
 struct MiniCPMApp: App {
     @NSApplicationDelegateAdaptor(MiniCPMAppDelegate.self) private var delegate
     private let launch = LaunchArguments()
+    private let logger = Logger(subsystem: "MiniCPM", category: "Showcase")
     @State private var prefs: AppPreferences
     @State private var store: DuplexSessionStore
-    @State private var savedModels = SavedModelDirectoryStore()
+    @State private var savedModels: SavedModelDirectoryStore
+    @State private var workspace: MacWorkspaceController
     @State private var companion = MacCompanionPanelController()
     @State private var lifecycleMonitor = MacSystemLifecycleMonitor()
     @State private var showsMenuBarItem = true
 
     init() {
         let launch = LaunchArguments()
-        let initialPrefs = AppPreferences(launch: launch)
+        let isSimulation = launch.contains("-sim") || launch.contains("-fake")
+        let defaults: UserDefaults? = isSimulation ? nil : .standard
+        let initialPrefs = AppPreferences(launch: launch, defaults: defaults)
         _prefs = State(initialValue: initialPrefs)
+        _savedModels = State(initialValue: SavedModelDirectoryStore(defaults: defaults))
 
         let initialCompanion = MacCompanionPanelController()
         initialCompanion.autoShowInBackground = initialPrefs.autoShowCompanionInBackground
         _companion = State(initialValue: initialCompanion)
 
         let initialMonitor = MacSystemLifecycleMonitor()
-        initialMonitor.preventDisplaySleep = initialPrefs.preventDisplaySleepDuringLive
+        initialMonitor.preventDisplaySleep = !isSimulation && initialPrefs.preventDisplaySleepDuringLive
         _lifecycleMonitor = State(initialValue: initialMonitor)
 
-        if launch.contains("-sim") || launch.contains("-fake") {
+        if isSimulation {
             let sim = SimulationRuntime()
             if let name = launch.flagValue("-model") {
                 sim.selectedModel = ModelCatalog.all.first { $0.id == name } ?? Self.simulationModelAlias(name)
@@ -240,25 +252,33 @@ struct MiniCPMApp: App {
             createdStore.showsTechInfo = initialPrefs.savedShowsTechInfo()
             createdStore.idleTimeoutSeconds = initialPrefs.idleTimeoutSeconds
             createdStore.customSystemPrompt = initialPrefs.effectiveLiveSystemPrompt
+            initialMonitor.hardwareProbe.startObserving(store: createdStore)
             sim.seedShowcaseHistory(into: createdStore)
+            let controller = MacWorkspaceController(store: createdStore)
+            do { try controller.seedSimulation(sim) } catch {
+                logger.error("Unable to seed simulation media: \(error.localizedDescription, privacy: .private)")
+            }
+            _workspace = State(initialValue: controller)
             _store = State(initialValue: createdStore)
             return
         }
 
         let adapter = OmniDuplexAdapter()
-        let mediaHost = MacAudioHost(recordingsDirectory: MacDesktopActions.recordingsDirectory())
+        let conversationsDirectory = MacDesktopActions.conversationsDirectory()
+        let mediaHost = MacAudioHost(recordingsDirectory: MacDesktopActions.recordingsDirectory(),
+                                     conversationsDirectory: conversationsDirectory)
         let createdStore = DuplexSessionStore(
             runtime: adapter,
             mediaHost: mediaHost,
             platformVerified: [.liveVoice, .visionStillFrame, .screenSharing, .duplexTextInject, .voiceCloning, .localDirectoryImport],
-            conversationsDirectory: MacDesktopActions.conversationsDirectory()
+            conversationsDirectory: conversationsDirectory
         )
         createdStore.showsTechInfo = initialPrefs.savedShowsTechInfo()
         createdStore.idleTimeoutSeconds = initialPrefs.idleTimeoutSeconds
         createdStore.customSystemPrompt = initialPrefs.effectiveLiveSystemPrompt
         createdStore.restoreSavedTuning(preset: initialPrefs.preset, params: initialPrefs.tuningParams)
+        initialMonitor.hardwareProbe.startObserving(store: createdStore)
         if createdStore.conversations.count == 1 && createdStore.timeline.isEmpty && createdStore.draftText.isEmpty {
-            createdStore.scene = initialPrefs.defaultScene
             if initialPrefs.defaultTemporary {
                 createdStore.isTemporary = true
             }
@@ -266,6 +286,7 @@ struct MiniCPMApp: App {
         adapter.onSystemPressureChanged = { [weak createdStore] level in
             Task { await createdStore?.applySystemPressure(level) }
         }
+        _workspace = State(initialValue: MacWorkspaceController(store: createdStore))
         _store = State(initialValue: createdStore)
     }
 
@@ -281,7 +302,7 @@ struct MiniCPMApp: App {
 
     var body: some Scene {
         Window("MiniCPM", id: "main") {
-            MacMainWindowView(launch: launch, prefs: prefs, store: store, savedModels: savedModels, companion: companion)
+            MacMainWindowView(launch: launch, prefs: prefs, store: store, savedModels: savedModels, companion: companion, workspace: workspace)
                 .minicpmTheme(themeID: prefs.themeID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
                 .onChange(of: prefs.keepInMenuBar, initial: true) { _, keeps in
                     showsMenuBarItem = keeps
@@ -297,7 +318,7 @@ struct MiniCPMApp: App {
                     companion.autoShowInBackground = next
                 }
                 .onChange(of: prefs.preventDisplaySleepDuringLive, initial: true) { _, next in
-                    lifecycleMonitor.preventDisplaySleep = next
+                    lifecycleMonitor.preventDisplaySleep = !workspace.isSimulation && next
                 }
                 .onChange(of: prefs.effectiveLiveSystemPrompt, initial: true) { _, next in
                     store.customSystemPrompt = next
@@ -316,13 +337,14 @@ struct MiniCPMApp: App {
                     }
                 }
                 .onChange(of: store.lifecycle, initial: true) { _, next in
+                    guard !workspace.isSimulation else { return }
                     lifecycleMonitor.startObserving(store: store)
                     lifecycleMonitor.syncSleepAssertion(isActive: next == .active)
                 }
         }
         .defaultSize(width: 1200, height: 780)
         .defaultLaunchBehavior(.presented)
-        .commands { MiniCPMCommands(companion: companion, store: store, prefs: prefs) }
+        .commands { MiniCPMCommands(companion: companion, store: store, prefs: prefs, workspace: workspace) }
 
         Window("性能监测", id: "performance-monitor") {
             PerformanceMonitorView(store: store)
@@ -337,7 +359,8 @@ struct MiniCPMApp: App {
                 store: store,
                 savedModels: savedModels,
                 companion: companion,
-                lifecycleMonitor: lifecycleMonitor
+                lifecycleMonitor: lifecycleMonitor,
+                workspace: workspace
             )
             .minicpmTheme(themeID: prefs.themeID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
         }
@@ -359,13 +382,13 @@ private struct MiniCPMCommands: Commands {
     let companion: MacCompanionPanelController
     let store: DuplexSessionStore
     let prefs: AppPreferences
+    let workspace: MacWorkspaceController
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
             Button("新建对话") {
                 try? store.createNewConversation(
-                    isTemporary: prefs.defaultTemporary && !store.isLiveNonEnded,
-                    scene: prefs.defaultScene
+                    isTemporary: prefs.defaultTemporary && !store.isLiveNonEnded
                 )
             }
             .keyboardShortcut("n", modifiers: .command)
@@ -386,10 +409,7 @@ private struct MiniCPMCommands: Commands {
                     onQuickScreenshot: {
                         Task {
                             do {
-                                let jpeg = try await MacDesktopActions.captureHDScreenFrame(
-                                    isSimulation: store.runtime is SimulationRuntime
-                                )
-                                try await store.sendHDVisionFrame(jpeg, maxSliceNums: 4, note: nil)
+                                try await workspace.captureCompanionFrame()
                             } catch is CancellationError {
                             } catch {
                             }

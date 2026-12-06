@@ -5,6 +5,7 @@ import MiniCPMDuplexCore
 /// Manages display-sleep prevention during active live sessions and screen-lock automatic pauses.
 @MainActor
 final class MacSystemLifecycleMonitor {
+    let hardwareProbe = MacDeviceHardwareProbe()
     private weak var store: DuplexSessionStore?
     private var sleepAssertion: NSObjectProtocol?
     private var lastIsActive = false

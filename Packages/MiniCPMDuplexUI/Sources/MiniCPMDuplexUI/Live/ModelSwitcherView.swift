@@ -1,3 +1,4 @@
+import Foundation
 import MiniCPMDesign
 import MiniCPMDuplexCore
 import SwiftUI
@@ -37,38 +38,89 @@ public struct ModelInlinePill: View {
     }
 }
 
+/// From the App's read-only file inventory; never implies that weights are resident.
+public enum ModelWeightFiles: Equatable, Sendable {
+    case remembered(folderName: String, revision: UInt64)
+    case downloaded
+}
+
+public struct ModelSwitcherDirectoryAccess {
+    public let readFiles: @MainActor () -> [String: ModelWeightFiles]
+    public let load: (@MainActor (ModelProfile, ModelWeightFiles) async -> String?)?
+
+    public init(readFiles: @escaping @MainActor () -> [String: ModelWeightFiles] = { [:] },
+                load: (@MainActor (ModelProfile, ModelWeightFiles) async -> String?)? = nil) {
+        self.readFiles = readFiles
+        self.load = load
+    }
+}
+
 public struct ModelSwitcherSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.minicpmTheme) private var theme
-    @State private var switchingID: String?
+    @FocusState private var listFocused: Bool
+    @State private var keyboardID: String?
+    @State private var hoveredID: String?
+    @State private var operation: Operation?
+    @State private var localFiles: [String: ModelWeightFiles] = [:]
     @State private var failure: String?
     private let store: DuplexSessionStore
+    private let directoryAccess: ModelSwitcherDirectoryAccess
     private let onChooseModelDirectory: () -> Void
 
-    public init(store: DuplexSessionStore, onChooseModelDirectory: @escaping () -> Void) {
+    private enum Operation: Equatable { case load(String), release }
+    private enum Activation { case dismiss, chooseDirectory, loadFiles(ModelWeightFiles), switchProfile }
+
+    public init(store: DuplexSessionStore, directoryAccess: ModelSwitcherDirectoryAccess = .init(),
+                onChooseModelDirectory: @escaping () -> Void) {
         self.store = store
+        self.directoryAccess = directoryAccess
         self.onChooseModelDirectory = onChooseModelDirectory
     }
 
-    private var supportedModels: [ModelProfile] {
-        store.availableModels.filter(isEngineSupported)
+    private var supportedModels: [ModelProfile] { store.availableModels.filter(isEngineSupported) }
+    private var unavailableModels: [ModelProfile] { store.availableModels.filter { !isEngineSupported($0) } }
+    private var keyboardTargets: [ModelProfile] { supportedModels.filter { activation(for: $0) != nil } }
+    private var isSimulation: Bool { store.runtime is SimulationRuntime }
+    private var preview: ModelProfile {
+        store.availableModels.first { $0.id == (hoveredID ?? keyboardID) } ?? store.selectedModel
     }
-
-    private var unavailableModels: [ModelProfile] {
-        store.availableModels.filter { !isEngineSupported($0) }
+    private var isBusy: Bool {
+        if operation != nil { return true }
+        switch store.bundleState {
+        case .loading, .unloading: return true
+        default: return false
+        }
+    }
+    private var canActivate: Bool {
+        !isBusy && !store.isGeneratingTurn && store.canReloadOrStartModel && store.place == .local
+    }
+    private var canChooseDirectory: Bool {
+        store.selectedModel.id == ModelCatalog.omni45.id && store.capabilities.allows(.localDirectoryImport)
     }
 
     private func isEngineSupported(_ profile: ModelProfile) -> Bool {
-        let workload = primaryWorkload(for: profile)
-        return store.capabilities.engine.contains(workload) && store.capabilities.platformVerified.contains(workload)
-    }
-
-    private func primaryWorkload(for profile: ModelProfile) -> RuntimeCapability {
-        switch profile.family {
+        let workload: RuntimeCapability = switch profile.family {
         case .omniDuplex: .liveVoice
         case .textCode: .turnBasedText
         case .visionDocs: .turnBasedVisionDocs
         }
+        return store.capabilities.engine.contains(workload) && store.capabilities.platformVerified.contains(workload)
+    }
+
+    private func activation(for profile: ModelProfile) -> Activation? {
+        guard isEngineSupported(profile) else { return nil }
+        if store.isModelLoaded, store.residentModelIDs.contains(profile.id) { return .dismiss }
+        let level = store.memoryFit(for: profile).level
+        guard level == .fits || level == .tight else { return nil }
+        if !isSimulation, let files = localFiles[profile.id], directoryAccess.load != nil {
+            return .loadFiles(files)
+        }
+        // The real Omni adapter needs a directory, not a catalog profile command.
+        if profile.family == .omniDuplex, !isSimulation, !store.capabilities.engine.contains(.turnBasedText) {
+            return canChooseDirectory ? .chooseDirectory : nil
+        }
+        return .switchProfile
     }
 
     public var body: some View {
@@ -77,22 +129,53 @@ public struct ModelSwitcherSheet: View {
                 Text("切换本机模型").font(.title3.weight(.semibold))
                 Spacer()
                 Button("关闭") { dismiss() }
-                    .buttonStyle(.bordered)
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(switchingID != nil)
+                    .buttonStyle(.bordered).keyboardShortcut(.cancelAction).disabled(operation != nil)
             }
-            Text("切换模型会保留当前对话、草稿和附件。内存占用为估算值。")
+            Text("切换模型会保留当前对话、草稿和附件。方向键选择，回车确认。")
                 .font(.callout).foregroundStyle(theme.ink2)
-            SimulationMemoryPicker(store: store, actualLabel: "实际内存")
-                .frame(maxWidth: 250, alignment: .leading).disabled(switchingID != nil)
-                .onChange(of: store.simulatedMemoryCapGiB) { failure = nil }
+            if isSimulation {
+                SimulationMemoryPicker(store: store, actualLabel: "实际内存")
+                    .frame(maxWidth: 250, alignment: .leading).disabled(isBusy)
+                    .onChange(of: store.simulatedMemoryCapGiB) { failure = nil }
+            }
+            ModelBudgetRuler(store: store, profile: preview)
+            modelList
+            if let failure {
+                Label(failure, systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(theme.cinnabar).accessibilityAddTraits(.updatesFrequently)
+            }
+            actions
+        }
+        .padding(22)
+        .frame(width: 590)
+        .foregroundStyle(theme.ink)
+        .background(theme.surface)
+        .defaultFocus($listFocused, true)
+        .interactiveDismissDisabled(operation != nil)
+        .task {
+            localFiles = directoryAccess.readFiles()
+            listFocused = true
+        }
+        .onChange(of: keyboardTargets.map(\.id), initial: true) { _, ids in
+            if let keyboardID, ids.contains(keyboardID) { return }
+            keyboardID = ids.first { $0 == store.selectedModel.id } ?? ids.first
+        }
+        .onChange(of: store.bundleState) { _, state in
+            if case .failed(let reason) = state {
+                failure = RuntimeCopy.faultReason(reason, technical: store.showsTechInfo)
+            }
+        }
+    }
+
+    private var modelList: some View {
+        ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if !supportedModels.isEmpty {
                         sectionHeader("当前引擎可用")
                         ForEach(supportedModels) { profile in
                             InstrumentHairline()
-                            modelRow(profile, available: true)
+                            modelRow(profile, available: true).id(profile.id)
                         }
                         InstrumentHairline()
                     }
@@ -101,122 +184,258 @@ public struct ModelSwitcherSheet: View {
                             .padding(.top, supportedModels.isEmpty ? 0 : 14)
                         ForEach(unavailableModels) { profile in
                             InstrumentHairline()
-                            modelRow(profile, available: false)
+                            modelRow(profile, available: false).id(profile.id)
                         }
                         InstrumentHairline()
                     }
                 }
+                // The model contents, not the scroll view, own the keyboard focus.
+                .focusable(interactions: .edit)
+                .focused($listFocused)
+                .onMoveCommand { direction in
+                    guard listFocused, canActivate else { return }
+                    switch direction {
+                    case .up: moveSelection(-1)
+                    case .down: moveSelection(1)
+                    default: break
+                    }
+                }
+                .onKeyPress(.return, phases: .down) { press in
+                    guard listFocused, press.modifiers.isEmpty, canActivate,
+                          let profile = keyboardTargets.first(where: { $0.id == keyboardID }) else { return .ignored }
+                    activate(profile)
+                    return .handled
+                }
             }
             .frame(maxHeight: 460)
-            if let failure {
-                Label(failure, systemImage: "exclamationmark.triangle")
-                    .font(.callout).foregroundStyle(theme.ink).accessibilityAddTraits(.updatesFrequently)
-            }
-            if store.capabilities.allows(.localDirectoryImport), store.selectedModel.id == ModelCatalog.omni45.id {
-                Button("选择本地模型目录…", systemImage: "folder") {
-                    dismiss()
-                    onChooseModelDirectory()
-                }
-                .disabled(switchingID != nil || store.isGeneratingTurn || !store.canReloadOrStartModel)
+            .onChange(of: keyboardID) { _, id in
+                if let id { proxy.scrollTo(id) }
             }
         }
-        .padding(22)
-        .frame(width: 590)
-        .foregroundStyle(theme.ink)
-        .background(theme.surface)
-        .interactiveDismissDisabled(switchingID != nil)
+    }
+
+    private func moveSelection(_ delta: Int) {
+        let targets = keyboardTargets
+        guard !targets.isEmpty else { return }
+        let index = targets.firstIndex { $0.id == keyboardID } ?? (delta > 0 ? -1 : targets.count)
+        keyboardID = targets[max(0, min(targets.count - 1, index + delta))].id
+        hoveredID = nil
+    }
+
+    @ViewBuilder private var actions: some View {
+        HStack(spacing: 12) {
+            if canChooseDirectory {
+                Button("选择本地模型目录…", systemImage: "folder", action: chooseDirectory)
+                    .disabled(!canActivate)
+            }
+            if let profile = supportedModels.first(where: { $0.id == ModelCatalog.omni45.id }),
+               case .remembered(let folder, _) = localFiles[profile.id], !store.residentModelIDs.contains(profile.id) {
+                Button("载入上次目录（\(folder)）") { activate(profile) }
+                    .lineLimit(1).help(folder)
+                    .disabled(!canActivate || activation(for: profile) == nil)
+            }
+            Spacer(minLength: 0)
+            if store.isModelLoaded || operation == .release {
+                Button(operation == .release ? "正在释放…" : "释放模型内存", action: releaseModel)
+                    .minicpmTextAction(theme.ink2)
+                    .disabled(isBusy || !store.canModifyLoadedModel)
+            }
+        }
     }
 
     private func sectionHeader(_ title: String) -> some View {
-        Text(title)
-            .font(.caption.weight(.medium))
-            .foregroundStyle(theme.ink2)
-            .padding(.bottom, 6)
+        Text(title).font(.caption.weight(.medium)).foregroundStyle(theme.ink2).padding(.bottom, 6)
     }
 
-    @ViewBuilder
-    private func modelRow(_ profile: ModelProfile, available: Bool) -> some View {
+    private func fileStatus(_ profile: ModelProfile, available: Bool) -> String {
+        if isSimulation { return "模拟权重 · 不读取磁盘" }
+        switch localFiles[profile.id] {
+        case .remembered(let folder, _): return "本机已备妥 · \(folder)"
+        case .downloaded: return "已下载"
+        case nil: return available ? "未选择目录" : "暂未接入"
+        }
+    }
+
+    private func slotStatus(_ profile: ModelProfile, resident: Bool) -> String {
+        if operation == .load(profile.id) { return "载入中" }
+        if store.selectedModel.id == profile.id {
+            if case .loading = store.bundleState { return "载入中" }
+            if case .unloading = store.bundleState { return "释放中" }
+        }
+        return resident ? "已驻留" : "未加载"
+    }
+
+    @ViewBuilder private func modelRow(_ profile: ModelProfile, available: Bool) -> some View {
         let fit = store.memoryFit(for: profile)
-        let resident = store.residentModelIDs.contains(profile.id)
+        let resident = store.isModelLoaded && store.residentModelIDs.contains(profile.id)
         let selected = store.selectedModel.id == profile.id
+        let highlighted = preview.id == profile.id
+        let files = fileStatus(profile, available: available)
+        let slot = slotStatus(profile, resident: resident)
         let rowContent = HStack(spacing: 12) {
             Image(systemName: profile.family.symbolName).foregroundStyle(theme.ink2).frame(width: 24)
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(profile.displayName).font(.callout.weight(.semibold))
                 Text(profile.summary).font(.caption).foregroundStyle(theme.ink2)
+                Text(files).font(.caption).foregroundStyle(theme.ink2).lineLimit(1).truncationMode(.middle).help(files)
                 if store.showsTechInfo {
                     Text("\(profile.parameterLabel) · \(profile.quantizationLabel)")
                         .font(.caption2).monospacedDigit().foregroundStyle(theme.ink3)
                 }
-                HStack(spacing: 5) {
-                    if profile.capabilities.contains(.liveVoice) { chip("实时语音") }
-                    if profile.capabilities.contains(.turnBasedVisionDocs) { chip("看图与文档") }
-                    if profile.family == .textCode { chip("长文本") }
-                }
             }
-            Spacer()
+            Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 5) {
-                if available {
-                    Label(resident ? "已就绪" : "未加载", systemImage: resident ? "circle.fill" : "circle")
-                        .foregroundStyle(resident ? theme.jade : theme.ink2)
-                    Text(InstrumentText.gib(fit.estimatedTotalBytes)).monospacedDigit()
-                    MemoryFitBadge(fit: fit)
-                } else {
-                    chip("待接入")
-                    Text(InstrumentText.gib(fit.estimatedTotalBytes)).monospacedDigit().foregroundStyle(theme.ink3)
-                }
+                Label(slot, systemImage: resident ? "circle.fill" : "circle").foregroundStyle(resident ? theme.jade : theme.ink2)
+                Text(InstrumentText.modelMemoryLabel(for: profile, fit: fit, in: store)).monospacedDigit()
+                MemoryFitBadge(fit: fit)
             }
             .font(.caption)
             ZStack {
-                if switchingID == profile.id { ProgressView().controlSize(.small) }
+                if operation == .load(profile.id) { ProgressView().controlSize(.small) }
                 else if selected { Image(systemName: "checkmark").foregroundStyle(theme.jade) }
             }
             .frame(width: 18)
         }
         .padding(.horizontal, 8).padding(.vertical, 9)
-        .background(selected ? theme.raised : Color.clear)
+        .background(highlighted ? theme.jadeSoft : selected ? theme.raised : Color.clear, in: .rect(cornerRadius: 6))
         .contentShape(Rectangle())
 
-        if available {
-            Button { switchModel(profile) } label: { rowContent }
-                .buttonStyle(.plain)
-                .disabled(switchingID != nil || !store.canReloadOrStartModel)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .help(profile.summary)
-        } else {
-            rowContent
-                .opacity(0.62)
-                .accessibilityHint("当前引擎暂未接入此模型；可通过 -sim 启动参数预览")
+        Group {
+            if available {
+                Button { activate(profile) } label: { rowContent }
+                    .buttonStyle(.plain)
+                    .disabled(!canActivate || activation(for: profile) == nil)
+                    .accessibilityAddTraits(highlighted ? .isSelected : [])
+            } else {
+                rowContent.opacity(0.66).accessibilityElement(children: .combine)
+                    .accessibilityHint("当前引擎暂未接入此模型；可通过 -sim 启动参数预览")
+            }
+        }
+        .onHover { hovering in
+            if hovering { hoveredID = profile.id }
+            else if hoveredID == profile.id { hoveredID = nil }
         }
     }
 
-    private func chip(_ label: String) -> some View {
-        Text(label).font(.caption2).foregroundStyle(theme.ink2)
-            .padding(.horizontal, 6).padding(.vertical, 2).background(theme.sunken, in: .capsule)
+    private func chooseDirectory() {
+        guard canActivate, canChooseDirectory else { return }
+        dismiss()
+        onChooseModelDirectory()
     }
 
-    private func switchModel(_ profile: ModelProfile) {
-        let workload = primaryWorkload(for: profile)
-        let fit = store.memoryFit(for: profile)
-        guard fit.level == .fits || fit.level == .tight else { failure = fit.summaryText; return }
-        guard store.capabilities.engine.contains(workload), store.capabilities.platformVerified.contains(workload) else {
-            failure = "当前推理引擎或设备尚不支持 \(profile.displayName)。"
-            return
-        }
-        // The directory-only Omni adapter has no catalog loader for a nonresident model.
-        if profile.family == .omniDuplex, !store.capabilities.engine.contains(.turnBasedText),
-           !store.residentModelIDs.contains(profile.id) {
-            failure = "请先选择本地模型目录以载入模型。"
-            return
-        }
+    private func activate(_ profile: ModelProfile) {
+        guard canActivate, let action = activation(for: profile) else { return }
         failure = nil
-        switchingID = profile.id
+        switch action {
+        case .dismiss: dismiss()
+        case .chooseDirectory: chooseDirectory()
+        case .loadFiles(let files):
+            guard let load = directoryAccess.load else { return }
+            operation = .load(profile.id)
+            Task {
+                defer { operation = nil }
+                if let message = await load(profile, files) { failure = message }
+                localFiles = directoryAccess.readFiles()
+            }
+        case .switchProfile:
+            operation = .load(profile.id)
+            Task {
+                defer { operation = nil }
+                do { try await store.switchModel(to: profile); dismiss() }
+                catch { failure = error.localizedDescription }
+            }
+        }
+    }
+
+    private func releaseModel() {
+        guard !isBusy, store.canModifyLoadedModel else { return }
+        operation = .release
+        failure = nil
         Task {
-            defer { switchingID = nil }
-            do {
-                try await store.switchModel(to: profile)
-                dismiss()
-            } catch { failure = error.localizedDescription }
+            defer { operation = nil }
+            do { try await store.unloadModel() }
+            catch { failure = error.localizedDescription }
+        }
+    }
+}
+
+private struct ModelBudgetRuler: View {
+    @Environment(\.minicpmTheme) private var theme
+    let store: DuplexSessionStore
+    let profile: ModelProfile
+
+    var body: some View {
+        let fit = store.memoryFit(for: profile)
+        let resident = InstrumentText.residentHelperBytes(for: store.selectedModel, in: store)
+        let measured = InstrumentText.residentHelperBytes(for: profile, in: store)
+        let simulated = fit.breakdown.isSimulatedCap ? "模拟 " : ""
+        let previewLabel = measured.map { "\(store.runtime is SimulationRuntime ? "模拟" : "实测") \(InstrumentText.memory($0))" }
+            ?? "预计 \(InstrumentText.memory(fit.estimatedTotalBytes))"
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Text("\(simulated)\(InstrumentText.gib(fit.deviceMemoryBytes)) · 安全上限 \(InstrumentText.gib(fit.safeBudgetBytes))")
+                    .foregroundStyle(theme.ink2)
+                Spacer(minLength: 8)
+                Text(previewLabel).foregroundStyle(waterColor(fit.level))
+            }
+            .font(.caption.monospacedDigit()).lineLimit(1)
+            GeometryReader { proxy in
+                let width = proxy.size.width
+                let water = width * fit.deviceFraction(for: measured ?? fit.estimatedTotalBytes)
+                let threshold = width * fit.deviceFraction(for: fit.safeBudgetBytes)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(theme.line.opacity(0.5))
+                    if let resident {
+                        Capsule().fill(theme.jade.opacity(0.45)).frame(width: width * fit.deviceFraction(for: resident))
+                    }
+                    if water > 0 {
+                        Capsule().fill(waterColor(fit.level).opacity(measured == nil ? 0.26 : 0.5)).frame(width: water)
+                        Rectangle().fill(waterColor(fit.level)).frame(width: 1.5)
+                            .offset(x: max(0, water - 1.5))
+                    }
+                    if threshold > 0 {
+                        Rectangle().fill(theme.ink2.opacity(0.7)).frame(width: 1)
+                            .offset(x: max(0, threshold - 0.5))
+                    }
+                }
+                .clipShape(.capsule)
+            }
+            .frame(height: 6).accessibilityHidden(true)
+            if let detail = explanation(fit) {
+                Text(detail).font(.caption2.monospacedDigit()).foregroundStyle(theme.ink2).lineLimit(1).help(detail)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .help("\(profile.displayName) · \(previewLabel) · \(fit.badgeLabel)\n细线为安全上限，浅玉色底层为当前驻留实测水位。")
+    }
+
+    private func waterColor(_ level: MemoryFitLevel) -> Color {
+        switch level {
+        case .fits: theme.jade
+        case .tight: theme.amber
+        case .contextTooLong, .modelTooLarge: theme.cinnabar
+        }
+    }
+
+    private func explanation(_ fit: MemoryFitAssessment) -> String? {
+        guard let constraint = fit.constraint else { return nil }
+        let length = store.params.nCtx.formatted()
+        let kv = InstrumentText.memory(fit.breakdown.kvCacheBytes)
+        let estimated = InstrumentText.memory(fit.estimatedTotalBytes)
+        let budget = InstrumentText.memory(fit.safeBudgetBytes)
+        switch constraint {
+        case .lowHeadroom:
+            let advice = store.params.nCtx > 1 ? "；可调低 n_ctx 留出余量" : ""
+            return "n_ctx \(length) · KV 预估 \(kv) · 预计 \(estimated) 接近 \(budget) 上限\(advice)"
+        case .contextExceedsBudget, .modelContextLimit:
+            let reason = if case .modelContextLimit(let maxTokens) = constraint { "超过模型上限 \(maxTokens.formatted())" }
+                         else { "预计 \(estimated) 超过安全上限 \(budget)" }
+            let advice = fit.contextTokensWithinBudget > 0 ? "可调低 n_ctx" : "调低 n_ctx 也无法适配"
+            return "n_ctx \(length) · KV 预估 \(kv) · \(reason)；\(advice)"
+        case .fixedMemoryExceedsBudget:
+            return "预计 \(estimated) · 不含 KV 的基础占用已超 \(budget)；调低 n_ctx 无法适配"
+        case .invalidContextLength:
+            return "n_ctx \(length) 无效；请改用有效的对话记忆长度。"
         }
     }
 }

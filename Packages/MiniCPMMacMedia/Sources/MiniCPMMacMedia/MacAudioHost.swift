@@ -20,6 +20,8 @@ public final class MacAudioHost: MediaHost {
     private var captureGeneration: UInt64 = 0
     private var isMicMuted = false
     private var isTemporary = true
+    private var conversationID: UUID?
+    private var sessionID: UUID?
     private var micAuthorized = false
     private var lastKnownRoute: AudioOutputRoute
     private static let logger = Logger(subsystem: "com.openbmb.minicpm", category: "MacAudioHost")
@@ -27,8 +29,8 @@ public final class MacAudioHost: MediaHost {
         self?.applyRoute(snapshot.route)
     }
 
-    public init(recordingsDirectory: URL) {
-        recorder = DualTrackRecorder(baseDirectory: recordingsDirectory)
+    public init(recordingsDirectory: URL, conversationsDirectory: URL? = nil) {
+        recorder = DualTrackRecorder(baseDirectory: recordingsDirectory, conversationsDirectory: conversationsDirectory)
         let route = CoreAudioRouteInspector.currentDefaultOutput().route
         currentOutputRoute = route
         lastKnownRoute = route
@@ -48,9 +50,16 @@ public final class MacAudioHost: MediaHost {
     }
 
     public func startAudioCapture(isTemporary: Bool) throws {
-        if graph?.isRunning == true, self.isTemporary == isTemporary { return }
+        try startAudioCapture(isTemporary: isTemporary, conversationID: nil, sessionID: nil)
+    }
+
+    public func startAudioCapture(isTemporary: Bool, conversationID: UUID?, sessionID: UUID?) throws {
+        if graph?.isRunning == true, self.isTemporary == isTemporary,
+           self.conversationID == conversationID, self.sessionID == sessionID { return }
         stopAudioCapture()
         self.isTemporary = isTemporary
+        self.conversationID = conversationID
+        self.sessionID = sessionID
         try startCaptureGraph(openRecorder: true)
     }
 
@@ -92,6 +101,7 @@ public final class MacAudioHost: MediaHost {
             if !isTemporary { for chunk in recorded { recorder.appendUserPCM16k(chunk) } }
             self.graph = nil
         }
+        recorder.pause()
         updateCaptureTruth()
     }
 
@@ -123,7 +133,7 @@ public final class MacAudioHost: MediaHost {
         let graph = try AudioEngineGraph.start(muted: isMicMuted, records: !isTemporary)
         if openRecorder, !isTemporary {
             do {
-                try recorder.begin(isTemporary: false)
+                try recorder.begin(isTemporary: false, conversationID: conversationID, sessionID: sessionID)
             } catch {
                 graph.stop()
                 throw error

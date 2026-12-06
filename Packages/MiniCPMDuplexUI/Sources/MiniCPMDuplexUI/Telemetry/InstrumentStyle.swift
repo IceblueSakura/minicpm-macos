@@ -17,6 +17,26 @@ public enum InstrumentText {
         return mib >= 1024 ? gib(bytes) : "\(number(mib, digits: 1)) MiB"
     }
     public static func inGiB(_ bytes: UInt64) -> Double { Double(bytes) / Double(UnifiedMemoryEstimator.bytesPerGiB) }
+    public static func disk(_ bytes: UInt64) -> String {
+        "磁盘 \(ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file))"
+    }
+
+    @MainActor
+    static func residentHelperBytes(for profile: ModelProfile, in store: DuplexSessionStore) -> UInt64? {
+        guard store.isModelLoaded, store.selectedModel.id == profile.id, store.residentModelIDs.contains(profile.id) else { return nil }
+        return store.footprint.helperBytes
+    }
+
+    @MainActor
+    public static func modelMemoryLabel(for profile: ModelProfile, fit: MemoryFitAssessment, in store: DuplexSessionStore) -> String {
+        guard let bytes = residentHelperBytes(for: profile, in: store) else { return "预估 \(memory(fit.estimatedTotalBytes))" }
+        return "\(store.runtime is SimulationRuntime ? "模拟" : "实测") \(memory(bytes))"
+    }
+
+    static func processFootprintTitle(isSimulation: Bool, showsTechInfo: Bool) -> String {
+        if isSimulation { return "模拟进程占用" }
+        return showsTechInfo ? "实测进程占用 · phys_footprint" : "实测进程占用"
+    }
 }
 
 struct InstrumentHairline: View {

@@ -7,22 +7,19 @@ import UniformTypeIdentifiers
 struct TurnComposerView: View {
     @Environment(\.minicpmTheme) private var theme
     @Bindable var store: DuplexSessionStore
+    let media: WorkspaceMediaAccess
+    let showImage: (MediaAssetRef) -> Void
     let onFailure: (String?) -> Void
+    @FocusState private var editorFocused: Bool
     @State private var showsAttachmentPicker = false
+    @State private var attachmentTask: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !store.draftAttachments.isEmpty {
                 ScrollView(.horizontal) {
-                    HStack(spacing: 6) {
-                        ForEach(store.draftAttachments) { attachment in
-                            HStack(spacing: 5) {
-                                AttachmentLabel(attachment: attachment)
-                                Button { remove(attachment) } label: { Image(systemName: "xmark.circle.fill") }
-                                    .buttonStyle(.plain).font(.caption).foregroundStyle(theme.ink2)
-                                    .accessibilityLabel("移除 \(attachment.filename)")
-                            }
-                        }
+                    HStack(spacing: 7) {
+                        ForEach(store.draftAttachments) { attachment in draftCard(attachment) }
                     }
                 }
                 .scrollIndicators(.hidden)
@@ -40,8 +37,10 @@ struct TurnComposerView: View {
                     Label("添加附件", systemImage: "paperclip").labelStyle(.iconOnly)
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .disabled(attachmentTask != nil || store.isGeneratingTurn)
                 TextField("输入问题、脚本需求，或拖入图片…", text: $store.draftText)
-                    .textFieldStyle(.plain).onSubmit(send)
+                    .textFieldStyle(.plain).focused($editorFocused).onSubmit(send)
+                if attachmentTask != nil { ProgressView().controlSize(.small).accessibilityLabel("正在添加附件") }
                 if store.isGeneratingTurn {
                     Button("停止生成", systemImage: "stop.fill") { Task { await store.cancelTurnGeneration() } }
                         .labelStyle(.iconOnly).buttonStyle(.bordered).help("停止生成")
@@ -57,22 +56,49 @@ struct TurnComposerView: View {
         }
         .font(.callout).foregroundStyle(theme.ink)
         .padding(12).glassEffect(.regular, in: .rect(cornerRadius: 18))
+        .background {
+            WorkspaceImagePaste(composerHasFocus: editorFocused) { bytes in
+                attach([.image(bytes, filename: "粘贴图片")])
+            }
+        }
         .fileImporter(isPresented: $showsAttachmentPicker, allowedContentTypes: [.image, .pdf], allowsMultipleSelection: true) { result in
             switch result {
-            case .success(let urls): attach(urls)
+            case .success(let urls): _ = attach(urls.map(WorkspaceAttachmentSource.file))
             case .failure(let error): onFailure(error.localizedDescription)
             }
         }
-        .dropDestination(for: URL.self) { urls, _ in attach(urls) }
+        .dropDestination(for: URL.self) { urls, _ in attach(urls.map(WorkspaceAttachmentSource.file)) }
+        .onDisappear { attachmentTask?.cancel() }
+    }
+
+    private func draftCard(_ attachment: TurnAttachment) -> some View {
+        HStack(spacing: 6) {
+            if attachment.kind == .image, let asset = attachment.asset {
+                Button { showImage(asset) } label: {
+                    WorkspaceThumbnail(asset: asset, media: media, width: 44, height: 36)
+                }
+                .buttonStyle(.plain).accessibilityHint("发出前预览原图")
+                Text(attachment.filename).font(.caption).foregroundStyle(theme.ink2).lineLimit(1).frame(maxWidth: 110)
+            } else {
+                WorkspaceDocumentCard(attachment: attachment)
+            }
+            Button { remove(attachment) } label: {
+                Image(systemName: "xmark").font(.caption2.weight(.semibold)).frame(width: 24, height: 24)
+            }
+            .buttonStyle(.plain).foregroundStyle(theme.ink2).accessibilityLabel("移除 \(attachment.filename)")
+            .disabled(store.isGeneratingTurn)
+        }
+        .padding(4).background(theme.sunken, in: .rect(cornerRadius: 8))
     }
 
     private var canSend: Bool {
-        store.isModelLoaded && store.canReloadOrStartModel && !store.isGeneratingTurn && store.capabilities.allows(.turnBasedText) &&
+        attachmentTask == nil && store.isModelLoaded && store.canReloadOrStartModel && !store.isGeneratingTurn &&
+            store.capabilities.allows(.turnBasedText) &&
             (!store.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !store.draftAttachments.isEmpty)
     }
 
     private var canRequestLive: Bool {
-        store.canReloadOrStartModel && !store.isGeneratingTurn && store.currentPressure != .critical &&
+        attachmentTask == nil && store.canReloadOrStartModel && !store.isGeneratingTurn && store.currentPressure != .critical &&
             (store.isModelLoaded || !store.capabilities.model.contains(.liveVoice))
     }
 
@@ -86,46 +112,89 @@ struct TurnComposerView: View {
     private func run(_ operation: @escaping @MainActor () async throws -> Void) {
         onFailure(nil)
         Task {
+            guard media.isCurrent else { return }
             do { try await operation() } catch {
-                if store.capabilityGapPrompt == nil { onFailure(error.localizedDescription) }
+                if media.isCurrent, store.capabilityGapPrompt == nil { onFailure(error.localizedDescription) }
             }
         }
     }
 
-    private func attach(_ urls: [URL]) {
+    @discardableResult
+    private func attach(_ inputs: [WorkspaceAttachmentSource]) -> Bool {
+        guard !inputs.isEmpty, media.isCurrent, attachmentTask == nil, !store.isGeneratingTurn else { return false }
         onFailure(nil)
-        for url in urls {
-            guard url.isFileURL else { onFailure("只能添加本机图片或 PDF 文件。"); continue }
-            let hasScope = url.startAccessingSecurityScopedResource()
-            defer { if hasScope { url.stopAccessingSecurityScopedResource() } }
-            do {
-                let metadata = try url.resourceValues(forKeys: [.contentTypeKey, .fileSizeKey, .isRegularFileKey])
-                guard metadata.isRegularFile == true, let type = metadata.contentType, let size = metadata.fileSize,
-                      type.conforms(to: .image) || type.conforms(to: .pdf) else {
-                    onFailure("无法添加 \(url.lastPathComponent)：请选择图片或 PDF 文件。")
-                    continue
+        attachmentTask = Task {
+            defer { attachmentTask = nil }
+            for input in inputs {
+                guard !Task.isCancelled, media.isCurrent, !store.isLiveNonEnded else { return }
+                do {
+                    let attachment = try await makeAttachment(input)
+                    if let asset = attachment.asset { try await media.discardIfStale(asset) }
+                    try Task.checkCancellation()
+                    guard media.isCurrent else { return }
+                    store.attachDraftItemOrPrompt(attachment)
+                } catch is CancellationError { return } catch {
+                    if media.isCurrent { onFailure(error.localizedDescription) }
                 }
-                store.attachDraftItemOrPrompt(.init(filename: url.lastPathComponent,
-                                                    kind: type.conforms(to: .image) ? .image : .document,
-                                                    byteCount: UInt64(size)))
-            } catch { onFailure(error.localizedDescription) }
+            }
+        }
+        return true
+    }
+
+    private func makeAttachment(_ input: WorkspaceAttachmentSource) async throws -> TurnAttachment {
+        switch input {
+        case .image(_, let filename):
+            guard let asset = try await prepare(input, kind: .image) else { throw AttachmentFailure.mediaUnavailable }
+            return .init(filename: filename, kind: .image, byteCount: asset.byteCount, asset: asset)
+        case .file(let url):
+            guard url.isFileURL else { throw AttachmentFailure.invalidFile }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let values = try url.resourceValues(forKeys: [.contentTypeKey, .fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true, let type = values.contentType,
+                  let bytes = values.fileSize, bytes >= 0, type.conforms(to: .image) || type.conforms(to: .pdf) else {
+                throw AttachmentFailure.invalidFile
+            }
+            let kind: TurnAttachment.Kind = type.conforms(to: .image) ? .image : .document
+            let asset = try await prepare(input, kind: kind)
+            return .init(filename: url.lastPathComponent, kind: kind, byteCount: asset?.byteCount ?? UInt64(bytes), asset: asset)
         }
     }
 
+    private func prepare(_ input: WorkspaceAttachmentSource, kind: TurnAttachment.Kind) async throws -> MediaAssetRef? {
+        if media.scope.isTemporary {
+            guard kind == .image, let prepare = media.bridge.prepareTemporaryImage else { return nil }
+            let prepared = try await prepare(input)
+            try Task.checkCancellation()
+            guard media.isCurrent else { throw CancellationError() }
+            guard prepared.asset.storedFilename == nil, prepared.asset.thumbnailFilename == nil else {
+                throw AttachmentFailure.mediaUnavailable
+            }
+            store.temporaryMedia[prepared.asset.id] = prepared.data
+            return prepared.asset
+        }
+        guard media.canArchive else { return nil }
+        return try await media.bridge.archive?(media.scope.conversationID, input)
+    }
+
     private func remove(_ attachment: TurnAttachment) {
+        guard media.isCurrent else { return }
         store.draftAttachments.removeAll { $0.id == attachment.id }
         if store.capabilityGapPrompt?.pendingAttachment?.id == attachment.id { store.dismissCapabilityGapPrompt() }
+        guard let asset = attachment.asset else { return }
+        Task {
+            do { try await media.remove(asset) }
+            catch { if media.isCurrent { onFailure(error.localizedDescription) } }
+        }
     }
-}
 
-struct AttachmentLabel: View {
-    @Environment(\.minicpmTheme) private var theme
-    let attachment: TurnAttachment
-
-    var body: some View {
-        Label(attachment.filename, systemImage: attachment.kind == .image ? "photo" : "doc")
-            .font(.caption).lineLimit(1).foregroundStyle(theme.ink2)
-            .padding(.horizontal, 7).padding(.vertical, 4).background(theme.sunken, in: .capsule)
-            .help(attachment.filename)
+    private enum AttachmentFailure: LocalizedError {
+        case invalidFile, mediaUnavailable
+        var errorDescription: String? {
+            switch self {
+            case .invalidFile: "请选择本机常规图片或 PDF 文件。"
+            case .mediaUnavailable: "当前未接入图片处理，无法粘贴图片。"
+            }
+        }
     }
 }

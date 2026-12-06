@@ -2,8 +2,7 @@ import AppKit
 import MiniCPMDesign
 import MiniCPMDuplexCore
 import MiniCPMDuplexUI
-import MiniCPMMacMedia
-import Observation
+import PDFKit
 import SwiftUI
 
 struct MacMainWindowView: View {
@@ -13,19 +12,15 @@ struct MacMainWindowView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var actionErrorMessage: String?
     @State private var isPerformingVoiceAction = false
-    @State private var audioPlayer: DualTrackAudioPlayer?
-    @State private var simulatedReplay = SimulatedReplayController()
-    @State private var cachedReplay: (id: UUID, samples: [WaveBarSample])?
     let launch: LaunchArguments
     let prefs: AppPreferences
     let store: DuplexSessionStore
     let savedModels: SavedModelDirectoryStore
     let companion: MacCompanionPanelController
+    @Bindable var workspace: MacWorkspaceController
 
     var body: some View {
-        let isSim = store.runtime is SimulationRuntime
-        let progress = isSim ? simulatedReplay.progress : audioPlayer?.currentProgress
-        let samples = (cachedReplay?.id == store.lastRecording?.id ? cachedReplay?.samples : nil) ?? []
+        let isSim = workspace.isSimulation
 
         NavigationSplitView(columnVisibility: $columnVisibility) {
             ConversationSidebarView(
@@ -35,7 +30,8 @@ struct MacMainWindowView: View {
                     openSettings()
                     NSApp.activate()
                 },
-                onDeleteConversation: deleteConversation
+                onDeleteConversation: deleteConversation,
+                mediaBridge: workspace.mediaBridge
             )
             .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 280)
         } detail: {
@@ -72,10 +68,10 @@ struct MacMainWindowView: View {
                         }
                     }
                 },
-                replayProgress: progress,
-                replaySamples: samples,
-                onToggleReplay: toggleReplay,
-                onStopReplay: stopReplay
+                replayProgress: workspace.progress,
+                mediaBridge: workspace.mediaBridge,
+                replayBridge: workspace.replayBridge { actionErrorMessage = $0 },
+                modelSwitcherDirectories: modelSwitcherDirectories
             )
         }
         .frame(minWidth: 780, minHeight: 520)
@@ -102,8 +98,7 @@ struct MacMainWindowView: View {
             ToolbarItemGroup {
                 Button("新建对话", systemImage: "square.and.pencil") {
                     try? store.createNewConversation(
-                        isTemporary: prefs.defaultTemporary && !store.isLiveNonEnded,
-                        scene: prefs.defaultScene
+                        isTemporary: prefs.defaultTemporary && !store.isLiveNonEnded
                     )
                 }
                 .disabled(store.isGeneratingTurn)
@@ -133,14 +128,21 @@ struct MacMainWindowView: View {
         .onChange(of: store.isLiveNonEnded) { _, _ in
             companion.syncAutoPresence()
         }
-        .onChange(of: store.lastRecording) { _, next in
-            refreshReplaySamples(for: next)
+        .onChange(of: store.activeConversationID) { workspace.reconcileActiveTranscriptionState() }
+        .sheet(item: $workspace.simulatedPDF) { preview in
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text(preview.title).font(.headline)
+                    Spacer()
+                    Button("关闭") { workspace.simulatedPDF = nil }.keyboardShortcut(.cancelAction)
+                }
+                .padding(12)
+                SimulatedPDFView(data: preview.data)
+            }
+            .frame(minWidth: 520, minHeight: 400)
         }
         .task {
-            if audioPlayer == nil, !(store.runtime is SimulationRuntime) {
-                audioPlayer = DualTrackAudioPlayer(recordingsDirectory: MacDesktopActions.recordingsDirectory())
-            }
-            refreshReplaySamples(for: store.lastRecording)
+            workspace.reconcileActiveTranscriptionState()
             configureCompanion()
             if launch.contains("-inspector") { showsInspector = true }
             if launch.contains("-perf") { openPerformanceMonitor() }
@@ -152,48 +154,37 @@ struct MacMainWindowView: View {
                 let request = MacDesktopActions.simulationLoadRequest(directory: URL(fileURLWithPath: "/tmp/minicpm-sim"),
                                                                       store: store)
                 try? await store.loadModel(request)
+            } else if prefs.claimModelAutoloadOnLaunch(store: store, hasSavedDirectory: savedModels.savedInfo != nil) {
+                if let message = await MacDesktopActions.loadSavedDirectory(store: store, savedStore: savedModels) {
+                    actionErrorMessage = message
+                }
             }
         }
     }
 
-    private func toggleReplay(_ ref: DualTrackRecordingRef) {
-        if store.runtime is SimulationRuntime {
-            simulatedReplay.toggle(ref)
-            return
-        }
-        guard let player = audioPlayer else { return }
-        do {
-            try player.togglePlayPause(ref)
-        } catch {
-            actionErrorMessage = error.localizedDescription
-        }
-    }
-
-    private func stopReplay() {
-        simulatedReplay.stop()
-        audioPlayer?.stop()
-    }
-
-    private func refreshReplaySamples(for ref: DualTrackRecordingRef?) {
-        guard let ref else {
-            cachedReplay = nil
-            stopReplay()
-            return
-        }
-        if store.runtime is SimulationRuntime {
-            let bars = (0..<72).map { index in
-                let you = Double((index * 7 + 3) % 11) / 14.0
-                let model = Double((index * 5 + 1) % 13) / 15.0
-                return WaveBarSample(you: you, model: model, overlap: you > 0.45 && model > 0.45)
+    private var modelSwitcherDirectories: ModelSwitcherDirectoryAccess {
+        ModelSwitcherDirectoryAccess(readFiles: {
+            guard !workspace.isSimulation else { return [:] }
+            var files: [String: ModelWeightFiles] = [:]
+            for profile in store.availableModels where MacDesktopActions.managedModelDirectory(for: profile) != nil {
+                files[profile.id] = .downloaded
             }
-            cachedReplay = (ref.id, bars)
-            return
-        }
-        guard let player = audioPlayer else { return }
-        let bars = player.waveformSamples(for: ref, barCount: 72).map {
-            WaveBarSample(you: $0.you, model: $0.model, overlap: $0.overlap, frameTick: $0.frameTick)
-        }
-        cachedReplay = (ref.id, bars)
+            if let saved = savedModels.savedInfo {
+                files[ModelCatalog.omni45.id] = .remembered(folderName: saved.folderName, revision: savedModels.associationRevision)
+            }
+            return files
+        }, load: { profile, source in
+            switch source {
+            case .remembered(let folder, let revision):
+                guard profile.id == ModelCatalog.omni45.id, store.place == .local, !store.isModelLoaded,
+                      savedModels.associationRevision == revision, savedModels.savedInfo?.folderName == folder else {
+                    return "记住的模型目录已变更，请重新选择。"
+                }
+                return await MacDesktopActions.loadSavedDirectory(store: store, savedStore: savedModels)
+            case .downloaded:
+                return await MacDesktopActions.loadManagedModel(profile, store: store)
+            }
+        })
     }
 
     private func openPerformanceMonitor() {
@@ -214,10 +205,7 @@ struct MacMainWindowView: View {
             onQuickScreenshot: {
                 Task {
                     do {
-                        let jpeg = try await MacDesktopActions.captureHDScreenFrame(
-                            isSimulation: store.runtime is SimulationRuntime
-                        )
-                        try await store.sendHDVisionFrame(jpeg, maxSliceNums: 4, note: nil)
+                        try await workspace.captureCompanionFrame()
                     } catch is CancellationError {
                     } catch {
                         actionErrorMessage = error.localizedDescription
@@ -228,21 +216,10 @@ struct MacMainWindowView: View {
     }
 
     private func deleteConversation(_ id: UUID) {
-        if store.activeConversationID == id {
-            stopReplay()
-        }
         do {
-            try store.deleteConversation(id)
+            try workspace.deleteConversation(id)
         } catch {
             actionErrorMessage = error.localizedDescription
-            return
-        }
-        guard let deletedID = store.pendingDeletionConversation?.summary.id else { return }
-        Task { [store] in
-            do { try await Task.sleep(for: .seconds(7)) } catch { return }
-            if store.pendingDeletionConversation?.summary.id == deletedID {
-                store.commitConversationDeletion()
-            }
         }
     }
 
@@ -266,63 +243,17 @@ struct MacMainWindowView: View {
     }
 }
 
-@MainActor
-@Observable
-private final class SimulatedReplayController {
-    private(set) var progress: RecordingPlaybackProgress?
-    @ObservationIgnored private var timerTask: Task<Void, Never>?
+private struct SimulatedPDFView: NSViewRepresentable {
+    let data: Data
 
-    func toggle(_ ref: DualTrackRecordingRef) {
-        if let current = progress, current.recordingID == ref.id {
-            if current.isPlaying {
-                pause()
-            } else {
-                resume(current)
-            }
-            return
-        }
-        let fresh = RecordingPlaybackProgress(recordingID: ref.id, isPlaying: true, elapsedSeconds: 0, durationSeconds: Double(max(1, ref.durationSeconds)))
-        progress = fresh
-        runTimer()
+    func makeNSView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.document = PDFDocument(data: data)
+        view.autoScales = true
+        return view
     }
 
-    func pause() {
-        timerTask?.cancel()
-        timerTask = nil
-        if let current = progress {
-            progress = RecordingPlaybackProgress(recordingID: current.recordingID, isPlaying: false,
-                                                 elapsedSeconds: current.elapsedSeconds, durationSeconds: current.durationSeconds)
-        }
-    }
-
-    private func resume(_ current: RecordingPlaybackProgress) {
-        progress = RecordingPlaybackProgress(recordingID: current.recordingID, isPlaying: true,
-                                             elapsedSeconds: current.elapsedSeconds, durationSeconds: current.durationSeconds)
-        runTimer()
-    }
-
-    func stop() {
-        timerTask?.cancel()
-        timerTask = nil
-        progress = nil
-    }
-
-    private func runTimer() {
-        timerTask?.cancel()
-        timerTask = Task { [weak self] in
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-                guard let self, let current = self.progress, current.isPlaying else { return }
-                let next = current.elapsedSeconds + 0.1
-                if next >= current.durationSeconds {
-                    self.stop()
-                    return
-                }
-                self.progress = RecordingPlaybackProgress(recordingID: current.recordingID, isPlaying: true,
-                                                          elapsedSeconds: next, durationSeconds: current.durationSeconds)
-            }
-        }
-    }
+    func updateNSView(_ view: PDFView, context: Context) {}
 }
 
 private struct MainWindowVisibilityObserver: NSViewRepresentable {

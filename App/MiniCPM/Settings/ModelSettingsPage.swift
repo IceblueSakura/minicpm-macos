@@ -1,12 +1,15 @@
 import MiniCPMDesign
 import MiniCPMDuplexCore
 import MiniCPMDuplexUI
+import MiniCPMMacMedia
 import SwiftUI
 
 struct ModelSettingsPage: View {
     @Environment(\.minicpmTheme) private var theme
     @State private var switchingID: String?
+    @State private var savedDirectorySize: DirectorySize = .estimating
 
+    @Bindable var prefs: AppPreferences
     @Bindable var store: DuplexSessionStore
     let savedModels: SavedModelDirectoryStore
     let onChooseModelDirectory: () -> Void
@@ -14,6 +17,18 @@ struct ModelSettingsPage: View {
     let onReloadModel: () -> Void
     let onUnloadModel: () -> Void
     let onReportError: (String) -> Void
+
+    private enum DirectorySize {
+        case estimating, available(UInt64), unavailable
+
+        var label: String {
+            switch self {
+            case .estimating: "正在估算磁盘体积…"
+            case .available(let bytes): InstrumentText.disk(bytes)
+            case .unavailable: "无法估算磁盘体积"
+            }
+        }
+    }
 
     private var isSimulation: Bool { store.runtime is SimulationRuntime }
 
@@ -41,12 +56,23 @@ struct ModelSettingsPage: View {
         Form {
             currentSlotSection
             if !isSimulation {
+                startupSection
                 savedDirectorySection
             }
             catalogSection
             presetSection
         }
         .formStyle(.grouped)
+    }
+
+    private var startupSection: some View {
+        Section {
+            Toggle("打开应用时自动载入上次模型", isOn: $prefs.autoLoadLastModelOnLaunch)
+        } header: {
+            Text("启动时")
+        } footer: {
+            Text("开启后，启动应用时自动载入上次记住的本地模型目录；关闭时按需手动载入以节省本机内存。")
+        }
     }
 
     private var currentSlotSection: some View {
@@ -63,9 +89,10 @@ struct ModelSettingsPage: View {
                 Text(bundleStatusText)
                     .foregroundStyle(store.isModelLoaded ? theme.jade : .secondary)
             }
-            if let helperBytes = store.footprint.helperBytes {
-                LabeledContent(store.showsTechInfo ? "引擎内存 (Helper)" : "引擎内存占用") {
-                    Text(InstrumentText.gib(helperBytes))
+            if store.isModelLoaded {
+                let profile = store.selectedModel
+                LabeledContent("运行内存") {
+                    Text(InstrumentText.modelMemoryLabel(for: profile, fit: store.memoryFit(for: profile), in: store))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
@@ -104,6 +131,9 @@ struct ModelSettingsPage: View {
                     Text(info.folderName)
                         .foregroundStyle(.secondary)
                 }
+                LabeledContent("外部导入目录") {
+                    Text(savedDirectorySize.label).monospacedDigit().foregroundStyle(.secondary)
+                }
                 if store.showsTechInfo {
                     LabeledContent("模型文件") {
                         Text(info.modelFilename)
@@ -127,6 +157,19 @@ struct ModelSettingsPage: View {
             }
         } header: {
             Text("已记住的本地模型目录")
+        }
+        .task(id: savedModels.associationRevision) { await estimateSavedDirectorySize() }
+    }
+
+    private func estimateSavedDirectorySize() async {
+        savedDirectorySize = .estimating
+        guard savedModels.savedInfo != nil else { return }
+        do {
+            let directory = try savedModels.inventoryDirectoryURL()
+            let bytes = try await LocalStorageInventory.estimateExternalDirectoryBytes(at: directory)
+            if !Task.isCancelled { savedDirectorySize = .available(bytes) }
+        } catch {
+            if !Task.isCancelled { savedDirectorySize = .unavailable }
         }
     }
 
@@ -189,7 +232,7 @@ struct ModelSettingsPage: View {
             Spacer()
 
             VStack(alignment: .trailing, spacing: 4) {
-                Text(InstrumentText.gib(fit.estimatedTotalBytes))
+                Text(InstrumentText.modelMemoryLabel(for: profile, fit: fit, in: store))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(available ? .primary : .secondary)
                 MemoryFitBadge(fit: fit)
@@ -241,7 +284,7 @@ struct ModelSettingsPage: View {
                     Button("恢复预设默认") {
                         store.resetTuningToPreset()
                     }
-                    .buttonStyle(.link)
+                    .minicpmTextAction(theme.ink2)
                     .font(.caption)
                 }
             }

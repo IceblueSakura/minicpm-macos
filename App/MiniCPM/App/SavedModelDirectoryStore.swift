@@ -29,14 +29,15 @@ final class SavedModelDirectoryStore {
         static let modelFilename = "minicpm.savedModelDirectory.modelFilename"
     }
 
-    private let defaults: UserDefaults
+    private let defaults: UserDefaults?
     private(set) var savedInfo: SavedModelDirectoryInfo?
+    private(set) var associationRevision: UInt64 = 0
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults? = .standard) {
         self.defaults = defaults
-        if defaults.data(forKey: Keys.bookmark) != nil,
-           let folder = defaults.string(forKey: Keys.folderName),
-           let filename = defaults.string(forKey: Keys.modelFilename) {
+        if defaults?.data(forKey: Keys.bookmark) != nil,
+           let folder = defaults?.string(forKey: Keys.folderName),
+           let filename = defaults?.string(forKey: Keys.modelFilename) {
             savedInfo = SavedModelDirectoryInfo(folderName: folder, modelFilename: filename)
         }
     }
@@ -55,25 +56,21 @@ final class SavedModelDirectoryStore {
 
     func save(bookmarkData: Data, directoryURL: URL, modelFilename: String) {
         let folderName = directoryURL.lastPathComponent
-        defaults.set(bookmarkData, forKey: Keys.bookmark)
-        defaults.set(folderName, forKey: Keys.folderName)
-        defaults.set(modelFilename, forKey: Keys.modelFilename)
+        defaults?.set(bookmarkData, forKey: Keys.bookmark)
+        defaults?.set(folderName, forKey: Keys.folderName)
+        defaults?.set(modelFilename, forKey: Keys.modelFilename)
         savedInfo = SavedModelDirectoryInfo(folderName: folderName, modelFilename: modelFilename)
+        associationRevision &+= 1
     }
 
     func resolveDirectoryURL() throws -> URL {
-        guard let data = defaults.data(forKey: Keys.bookmark) else {
+        guard let data = defaults?.data(forKey: Keys.bookmark) else {
             throw SavedModelDirectoryError.missingSavedDirectory
         }
         var stale = false
         let url: URL
         do {
-            url = try URL(
-                resolvingBookmarkData: data,
-                options: [.withSecurityScope, .withoutUI, .withoutMounting],
-                relativeTo: nil,
-                bookmarkDataIsStale: &stale
-            )
+            url = try resolve(data, stale: &stale)
         } catch {
             clear()
             throw SavedModelDirectoryError.staleBookmark
@@ -88,10 +85,25 @@ final class SavedModelDirectoryStore {
         return url
     }
 
+    /// Inventory failures must not refresh or clear the saved import association.
+    func inventoryDirectoryURL() throws -> URL {
+        guard let data = defaults?.data(forKey: Keys.bookmark) else { throw SavedModelDirectoryError.missingSavedDirectory }
+        var stale = false
+        let url = try resolve(data, stale: &stale)
+        guard !stale else { throw SavedModelDirectoryError.staleBookmark }
+        return url
+    }
+
+    private func resolve(_ data: Data, stale: inout Bool) throws -> URL {
+        try URL(resolvingBookmarkData: data, options: [.withSecurityScope, .withoutUI, .withoutMounting],
+                relativeTo: nil, bookmarkDataIsStale: &stale)
+    }
+
     func clear() {
-        defaults.removeObject(forKey: Keys.bookmark)
-        defaults.removeObject(forKey: Keys.folderName)
-        defaults.removeObject(forKey: Keys.modelFilename)
+        defaults?.removeObject(forKey: Keys.bookmark)
+        defaults?.removeObject(forKey: Keys.folderName)
+        defaults?.removeObject(forKey: Keys.modelFilename)
         savedInfo = nil
+        associationRevision &+= 1
     }
 }

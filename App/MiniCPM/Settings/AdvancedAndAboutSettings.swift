@@ -57,7 +57,7 @@ struct AdvancedSettingsPage: View {
                             let target = store.params.listenProbScale
                             Task { await store.updateListenProbScale(target) }
                         }
-                        .buttonStyle(.link)
+                        .minicpmTextAction(theme.ink2)
                     }
                 }
             }

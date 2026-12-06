@@ -195,7 +195,7 @@ public enum TelemetrySource: String, Sendable, Equatable {
 
 // MARK: - Transcript, Waveform & Four-Layer Measurements
 
-public struct WaveLevelSample: Sendable, Equatable {
+public struct WaveLevelSample: Codable, Sendable, Equatable {
     public let you: Double
     public let model: Double
     public let overlap: Bool
@@ -212,18 +212,26 @@ public struct WaveLevelSample: Sendable, Equatable {
 public struct LiveTranscriptEntry: Identifiable, Codable, Sendable, Equatable {
     public enum Kind: Codable, Sendable, Equatable {
         case model(text: String, interrupted: Bool)
+        case userSpeech(text: String)
         case gap(reason: LivePauseReason, durationSeconds: Int)
-        case userNote(label: String, text: String, hasSnapshot: Bool)
+        case userNote(label: String, text: String, hasSnapshot: Bool, snapshotAsset: MediaAssetRef? = nil)
     }
 
     public let id: UUID
     public let elapsedSeconds: Int
     public let kind: Kind
+    public let sessionID: UUID?
+    public let startSeconds: Double?
+    public let endSeconds: Double?
 
-    public init(id: UUID = UUID(), elapsedSeconds: Int, kind: Kind) {
+    public init(id: UUID = UUID(), elapsedSeconds: Int, kind: Kind, sessionID: UUID? = nil,
+                startSeconds: Double? = nil, endSeconds: Double? = nil) {
         self.id = id
         self.elapsedSeconds = elapsedSeconds
         self.kind = kind
+        self.sessionID = sessionID
+        self.startSeconds = startSeconds
+        self.endSeconds = endSeconds
     }
 }
 
@@ -457,16 +465,62 @@ public struct DuplexTuningParams: Codable, Sendable, Equatable {
     }
 }
 
+public enum SessionTranscriptionState: Codable, Sendable, Equatable {
+    case idle, transcribing, completed
+    case unavailable(reason: String)
+}
+
+public struct UserTranscriptSegment: Identifiable, Codable, Sendable, Equatable {
+    public let id: UUID
+    public let startSeconds: Double
+    public let endSeconds: Double
+    public let text: String
+
+    public init(id: UUID = UUID(), startSeconds: Double, endSeconds: Double, text: String) {
+        self.id = id
+        self.startSeconds = startSeconds
+        self.endSeconds = endSeconds
+        self.text = text
+    }
+}
+
 public struct DualTrackRecordingRef: Identifiable, Codable, Sendable, Equatable {
     public let id: UUID
     public let userTrackFilename: String
     public let modelTrackFilename: String
     public let durationSeconds: Int
+    public let conversationID: UUID?
+    public let waveformPeaks: [WaveLevelSample]?
+    public internal(set) var transcriptionState: SessionTranscriptionState
+    public internal(set) var summary: LiveSessionSummary?
+    /// Legacy MediaHost adapters may assign their own recording ID for playback and reclamation.
+    public internal(set) var sessionID: UUID?
 
-    public init(id: UUID = UUID(), userTrackFilename: String, modelTrackFilename: String, durationSeconds: Int) {
+    public init(id: UUID = UUID(), userTrackFilename: String, modelTrackFilename: String, durationSeconds: Int,
+                conversationID: UUID? = nil, waveformPeaks: [WaveLevelSample]? = nil,
+                transcriptionState: SessionTranscriptionState = .idle, summary: LiveSessionSummary? = nil) {
         self.id = id
         self.userTrackFilename = userTrackFilename
         self.modelTrackFilename = modelTrackFilename
         self.durationSeconds = durationSeconds
+        self.conversationID = conversationID
+        self.waveformPeaks = waveformPeaks
+        self.transcriptionState = transcriptionState
+        self.summary = summary
     }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try c.decode(UUID.self, forKey: .id),
+                  userTrackFilename: try c.decode(String.self, forKey: .userTrackFilename),
+                  modelTrackFilename: try c.decode(String.self, forKey: .modelTrackFilename),
+                  durationSeconds: try c.decode(Int.self, forKey: .durationSeconds),
+                  conversationID: try c.decodeIfPresent(UUID.self, forKey: .conversationID),
+                  waveformPeaks: try c.decodeIfPresent([WaveLevelSample].self, forKey: .waveformPeaks),
+                  transcriptionState: try c.decodeIfPresent(SessionTranscriptionState.self, forKey: .transcriptionState) ?? .idle,
+                  summary: try c.decodeIfPresent(LiveSessionSummary.self, forKey: .summary))
+        sessionID = try c.decodeIfPresent(UUID.self, forKey: .sessionID)
+    }
+
+    public var liveSessionID: UUID { sessionID ?? id }
 }

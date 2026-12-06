@@ -20,6 +20,13 @@ struct ConversationPersistenceTests {
         await store1.endLiveSession()
 
         let convID = store1.activeConversationID
+        let recording = try #require(store1.lastRecording)
+        let persistence = store1.conversation.persistence
+        let workspace = try #require(persistence.workspaceDirectory(for: convID))
+        let session = try #require(persistence.sessionDirectory(conversationID: convID, sessionID: recording.id))
+        #expect(FileManager.default.fileExists(atPath: workspace.appendingPathComponent("conversation.json").path))
+        #expect(FileManager.default.fileExists(atPath: workspace.appendingPathComponent("media").path))
+        #expect(FileManager.default.fileExists(atPath: session.appendingPathComponent("session.json").path))
         store1.draftText = "待发草稿"
         try store1.createNewConversation()
         #expect(store1.conversations.count == 2)
@@ -49,12 +56,16 @@ struct ConversationPersistenceTests {
         runtime.onEvent?(.decision(kind: .speak, text: "私密内容", kv: nil, metrics: nil, unitSeq: 1, epoch: 0))
         await store.endLiveSession()
         store.draftText = "临时草稿"
+        let assetID = UUID()
+        store.temporaryMedia[assetID] = Data([1, 2, 3])
+        #expect(store.temporaryMedia[assetID] == Data([1, 2, 3]))
 
         try store.createNewConversation(isTemporary: false)
         #expect(media.recorderOpenedCount == 0)
         #expect(!FileManager.default.fileExists(atPath: dir.path))
         #expect(store.conversations.count == 1)
         #expect(store.timeline.isEmpty && store.draftText.isEmpty)
+        #expect(store.temporaryMedia[assetID] == nil)
     }
 
     @Test("I9: conversation deletion supports undo and reclaims audio on commit")
@@ -72,20 +83,23 @@ struct ConversationPersistenceTests {
         await store.endLiveSession()
         let firstID = store.activeConversationID
         let recording = try #require(store.lastRecording)
+        let workspace = try #require(store.conversation.persistence.workspaceDirectory(for: firstID))
 
         try store.deleteConversation(firstID)
         #expect(store.pendingDeletionConversation?.summary.id == firstID)
         #expect(store.activeConversationID != firstID)
         #expect(media.reclaimedRecordings.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: workspace.path))
 
         store.undoConversationDeletion()
         #expect(store.pendingDeletionConversation == nil)
         #expect(store.conversations.contains { $0.id == firstID })
+        #expect(FileManager.default.fileExists(atPath: workspace.path))
 
         try store.deleteConversation(firstID)
         store.commitConversationDeletion()
         #expect(media.reclaimedRecordings == [recording])
-        let deletedURL = dir.appendingPathComponent("\(firstID.uuidString.lowercased()).json")
+        let deletedURL = try #require(store.conversation.persistence.workspaceDirectory(for: firstID))
         #expect(!FileManager.default.fileExists(atPath: deletedURL.path))
     }
 
@@ -103,7 +117,7 @@ struct ConversationPersistenceTests {
                                                 modelShortName: ModelCatalog.text15B.shortName, text: "你好"))]
         )
         let persistence = ConversationPersistenceStore(directory: dir)
-        persistence.saveDocument(validDoc)
+        try persistence.saveDocument(validDoc)
 
         let corruptID = UUID()
         try Data("{broken json".utf8).write(to: dir.appendingPathComponent("\(corruptID.uuidString.lowercased()).json"))
@@ -141,6 +155,9 @@ struct ConversationPersistenceTests {
         #expect(throws: StoreActionRejection.liveSessionBlocksGlobalSwitch) {
             try store.deleteConversation(liveID)
         }
+        #expect(throws: StoreActionRejection.liveSessionBlocksGlobalSwitch) {
+            try store.deleteConversationImmediately(liveID)
+        }
         await #expect(throws: StoreActionRejection.liveSessionBlocksGlobalSwitch) {
             try await store.switchModel(to: ModelCatalog.text15B)
         }
@@ -177,14 +194,13 @@ struct ConversationPersistenceTests {
         await store.endLiveSession()
         let secondRecording = try #require(store.lastRecording)
 
-        try store.clearAllConversations(makeTemporary: true, defaultScene: .life)
+        try store.clearAllConversations(makeTemporary: true)
         #expect(Set(media.reclaimedRecordings.map(\.id)) == Set([firstRecording.id, secondRecording.id]))
         #expect(store.isTemporary)
-        #expect(store.scene == .life)
         #expect(store.timeline.isEmpty && store.lastRecording == nil)
 
         let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
-        #expect(files.filter { $0.pathExtension == "json" }.isEmpty)
+        #expect(files.isEmpty)
 
         let reloaded = DuplexSessionStore(runtime: SimulationRuntime(), mediaHost: FakeMediaHost(), conversationsDirectory: dir)
         #expect(reloaded.conversations.count == 1)

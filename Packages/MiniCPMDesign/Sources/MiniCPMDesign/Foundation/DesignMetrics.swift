@@ -49,4 +49,10 @@ extension View {
     public func minicpmHoverHighlight(cornerRadius: CGFloat = 8) -> some View {
         modifier(HoverHighlightModifier(cornerRadius: cornerRadius))
     }
+
+    /// A quiet text action that keeps native Button semantics without the system link tint.
+    public func minicpmTextAction(_ color: Color) -> some View {
+        buttonStyle(.plain).foregroundStyle(color)
+            .padding(.horizontal, 4).padding(.vertical, 2).minicpmHoverHighlight(cornerRadius: 5)
+    }
 }

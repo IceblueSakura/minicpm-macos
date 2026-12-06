@@ -20,6 +20,7 @@ public final class SimulationRuntime: AssistantRuntime {
     private var pressure: PressureLevel = .nominal
 
     private struct Live {
+        let sessionID: String
         var params: DuplexTuningParams
         var units: UInt64 = 0, epoch: UInt64 = 0, speakUnits: UInt64 = 0
         var firstAudioMs: Double?
@@ -87,7 +88,7 @@ public final class SimulationRuntime: AssistantRuntime {
         guard bundleLoaded, live == nil, turn == nil, pressure != .critical else { throw StoreActionRejection.invalidState }
         try checkFit(selectedModel, nCtx: request.params.nCtx)
         lastStartedSessionRequest = request
-        live = Live(params: request.params)
+        live = Live(sessionID: request.sessionID, params: request.params)
         onEvent?(.sessionReady(sessionID: request.sessionID, kv: live?.kv, helperFootprintBytes: footprint, epoch: 0))
         publishVision()
         offerCredit()
@@ -152,12 +153,15 @@ public final class SimulationRuntime: AssistantRuntime {
     public func finish() async throws {
         guard let session = live else { return }
         live = nil
-        onEvent?(.closed(summary: .init(firstAudioMs: session.firstAudioMs, droppedTurns: session.kv.droppedTurns,
+        onEvent?(.closed(sessionID: session.sessionID, summary: .init(firstAudioMs: session.firstAudioMs, droppedTurns: session.kv.droppedTurns,
                                         kvPeakUsed: session.kv.used, totalUnits: session.units, speakUnits: session.speakUnits,
                                         listenUnits: session.units - session.speakUnits), helperFootprintBytes: footprint))
     }
     public func abortAndTerminate() async {
-        if live != nil { live = nil; onEvent?(.closed(summary: nil, helperFootprintBytes: nil)) }
+        if let session = live {
+            live = nil
+            onEvent?(.closed(sessionID: session.sessionID, summary: nil, helperFootprintBytes: nil))
+        }
         voiceProfile = nil
         if bundleLoaded { bundleLoaded = false; onEvent?(.bundleUnloaded(helperFootprintBytes: nil)) }
         await cancelTurnGeneration()
@@ -231,5 +235,59 @@ public final class SimulationRuntime: AssistantRuntime {
                                  peakMemoryBytes: model.estimatedWeightBytes + model.estimatedVisionEncoderBytes, updatedAt: now)
         }
         store.seedSimulationHistory(from: self, points: points, records: records)
+    }
+
+    /// App supplies in-memory media bytes; Core seeds only timeline metadata and references.
+    @discardableResult
+    public func seedShowcaseConversation(into store: DuplexSessionStore, image: MediaAssetRef, pdf: MediaAssetRef,
+                                         snapshot: MediaAssetRef) -> UUID? {
+        guard store.runtime === self, store.conversation.persistence.directory == nil else { return nil }
+        let now = Date.now
+        let vision = ModelCatalog.vision1B
+        let omni = ModelCatalog.omni45
+        let conversationID = UUID()
+        let switchEvent = ModelSwitchEvent(fromModelID: vision.id, fromModelName: vision.displayName,
+                                           toModelID: omni.id, toModelName: omni.displayName,
+                                           timestamp: now.addingTimeInterval(-45))
+        let recording = DualTrackRecordingRef(userTrackFilename: "user-16k.pcm", modelTrackFilename: "model-24k.pcm",
+                                               durationSeconds: 36, conversationID: conversationID, waveformPeaks: Self.showcaseWaveform,
+                                               summary: .init(firstAudioMs: 310, kvPeakUsed: 1_240, totalUnits: 36,
+                                                              speakUnits: 14, listenUnits: 22, unitTotalP50Ms: 312))
+        let attachments = [image, pdf].map { TurnAttachment(filename: $0.originalFilename, kind: $0.kind, byteCount: $0.byteCount, asset: $0) }
+        let document = ConversationDocument(id: conversationID, title: "实时对话", createdAt: now.addingTimeInterval(-120), updatedAt: now,
+                                            timeline: [
+            .turnMessage(.init(role: .user, modelID: vision.id, modelShortName: vision.shortName,
+                               text: "结合图表和附页，帮我找出这周最值得复盘的一项。", attachments: attachments,
+                               createdAt: now.addingTimeInterval(-120))),
+            .turnMessage(.init(role: .assistant, modelID: vision.id, modelShortName: vision.shortName,
+                               text: "建议先看**周四**：流量变化最大，但完成量没有同步增长。可以对照附页核对当日的入口分布。",
+                               createdAt: now.addingTimeInterval(-100))),
+            .modelSwitch(switchEvent),
+            .liveSessionCard(recording),
+            .liveEntry(.init(elapsedSeconds: 6, kind: .model(text: "先从周四的入口分布说起。", interrupted: false),
+                             sessionID: recording.id, startSeconds: 6)),
+            .liveEntry(.init(elapsedSeconds: 13, kind: .userNote(label: "高清看图", text: "这张是周四的分组截图。",
+                                                               hasSnapshot: true, snapshotAsset: snapshot),
+                             sessionID: recording.id, startSeconds: 13)),
+            .liveEntry(.init(elapsedSeconds: 26, kind: .model(text: "蓝色这一组最值得追踪；建议把设备类型也加进下一次复盘。", interrupted: false),
+                             sessionID: recording.id, startSeconds: 26))
+        ], recordings: [recording])
+        let earlier = now.addingTimeInterval(-3_600)
+        let second = ConversationDocument(title: "下一次复盘", createdAt: earlier, updatedAt: earlier, timeline: [
+            .turnMessage(.init(role: .user, modelID: omni.id, modelShortName: omni.shortName,
+                               text: "记下三项：设备类型、入口来源、完成时段。", createdAt: earlier))
+        ])
+        store.conversation.seedInMemoryDocuments([document, second])
+        return conversationID
+    }
+
+    public static var showcaseWaveform: [WaveLevelSample] {
+        (0..<72).map { index in
+            let upper = index < 11 || (16..<32).contains(index) || (40..<50).contains(index)
+            let lower = (12..<23).contains(index) || (29..<42).contains(index) || (51..<68).contains(index)
+            let you = upper ? Double(4 + (7 * index) % 11) / 16 : 0.03
+            let model = lower ? Double(3 + (5 * index) % 12) / 16 : 0.02
+            return WaveLevelSample(you: you, model: model, overlap: you > 0.35 && model > 0.35, frameTick: index == 26)
+        }
     }
 }

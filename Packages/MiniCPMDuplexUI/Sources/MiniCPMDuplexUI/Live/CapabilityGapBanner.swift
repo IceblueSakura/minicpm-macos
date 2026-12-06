@@ -28,7 +28,7 @@ public struct CapabilityGapBanner: View {
                         failure = nil
                         store.dismissCapabilityGapPrompt()
                     }
-                    .buttonStyle(.link)
+                    .minicpmTextAction(theme.ink2)
                     if isSwitching { ProgressView().controlSize(.small) }
                 }
                 .disabled(isSwitching)

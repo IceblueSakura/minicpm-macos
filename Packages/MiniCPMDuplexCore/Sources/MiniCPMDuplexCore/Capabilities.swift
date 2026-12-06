@@ -1,11 +1,5 @@
 import Foundation
 
-/// Stable scene identifiers (display names live in the UI layer).
-public enum SceneID: String, CaseIterable, Identifiable, Codable, Sendable {
-    case life, work, game, community
-    public var id: String { rawValue }
-}
-
 /// Processing location. Failures NEVER switch this automatically (Invariant I2).
 public enum RunPlace: String, Codable, Sendable, Equatable {
     case local

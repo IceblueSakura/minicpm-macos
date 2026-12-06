@@ -52,6 +52,7 @@ public final class OmniDuplexAdapter: AssistantRuntime {
     }
     private let log = Logger(subsystem: "MiniCPM", category: "OmniDuplexAdapter")
     private var acceptsSessionControls = false
+    private var activeSessionID: String?
     private var pendingLoad: (ResidentHelperHost.ModelDirectoryBookmark, String, URL, ResidentHelperHost.BundleLoadOptions)?
     private var pendingHasVisionWeights: Bool?
     private var loadedHasVisionWeights: Bool?
@@ -133,6 +134,7 @@ public final class OmniDuplexAdapter: AssistantRuntime {
         try host.createSession(.init(sessionId: request.sessionID, systemPrompt: request.systemPrompt.isEmpty ? nil : request.systemPrompt,
             startupListen: startup, overlapEncode: p.overlapEncode, listenProbScale: p.listenProbScale,
             maxNewSpeakTokensPerChunk: tokens, llmTemperature: p.llmTemperature, ttsTemperature: p.ttsTemperature))
+        activeSessionID = request.sessionID
     }
 
     public func pushAudioUnit(_ pcm16k: Data, imageJPEG: Data?, forceListen: Bool) async throws {
@@ -268,6 +270,7 @@ public final class OmniDuplexAdapter: AssistantRuntime {
     }
 
     private func failAllPendingContinuations(_ reason: String) {
+        activeSessionID = nil
         failPendingVoice(reason)
         let err = AdapterError.commandRejected(reason)
         if let c = pendingUnload { pendingUnload = nil; c.resume(throwing: err) }
@@ -296,6 +299,7 @@ public final class OmniDuplexAdapter: AssistantRuntime {
             pendingUnload = nil
             unload?.resume()
         case .sessionReady(_, let sid, let epoch, let kv, let bytes):
+            guard sid == activeSessionID else { return }
             acceptsSessionControls = true
             forwardPressure(pressureMonitor.currentLevel)
             onEvent?(.sessionReady(sessionID: sid, kv: kv.map(Self.mapKv), helperFootprintBytes: bytes, epoch: epoch))
@@ -319,7 +323,9 @@ public final class OmniDuplexAdapter: AssistantRuntime {
             let resume = pendingResume
             pendingResume = nil
             resume?.resume()
-        case .closed(_, _, _, _, _, _, let summary, let bytes):
+        case .closed(_, let sid, _, _, _, _, let summary, let bytes):
+            guard sid == activeSessionID else { return }
+            activeSessionID = nil
             acceptsSessionControls = false
             let mapped = summary.map { s in
                 LiveSessionSummary(firstAudioMs: s.firstPcmMs, decisionP50Ms: s.decisionP50Ms, decisionP95Ms: s.decisionP95Ms,
@@ -327,7 +333,7 @@ public final class OmniDuplexAdapter: AssistantRuntime {
                     speakUnits: s.speakUnits, listenUnits: s.listenUnits, listenWithTailUnits: s.listenWithTailUnits,
                     unitTotalP50Ms: s.unitTotalP50Ms, unitTotalP95Ms: s.unitTotalP95Ms)
             }
-            onEvent?(.closed(summary: mapped, helperFootprintBytes: bytes))
+            onEvent?(.closed(sessionID: sid, summary: mapped, helperFootprintBytes: bytes))
             if let suspend = pendingSuspend {
                 pendingSuspend = nil
                 suspend.resume()
@@ -363,6 +369,7 @@ public final class OmniDuplexAdapter: AssistantRuntime {
                 onEvent?(.commandRejected(op: op, reason: reason))
             default:
                 if op == "load_bundle" { pendingHasVisionWeights = nil }
+                if op == "create_session" { activeSessionID = nil }
                 onEvent?(.commandRejected(op: op, reason: reason))
             }
         case .status(_, _, _, let bytes, _, _, _), .visionState(_, _, _, _, _, _, let bytes, _):

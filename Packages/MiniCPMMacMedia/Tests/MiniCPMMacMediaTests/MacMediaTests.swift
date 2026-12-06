@@ -47,8 +47,9 @@ struct MacMediaTests {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("minicpm-media-i5-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let recorder = DualTrackRecorder(baseDirectory: dir)
-        try recorder.begin(isTemporary: true)
+        let recorder = DualTrackRecorder(baseDirectory: dir.appendingPathComponent("Recordings"),
+                                         conversationsDirectory: dir.appendingPathComponent("Conversations"))
+        try recorder.begin(isTemporary: true, conversationID: UUID(), sessionID: UUID())
         recorder.appendUserPCM16k(Data(repeating: 1, count: 640))
         recorder.appendModelPCM24k(Data(repeating: 2, count: 960))
         let ref = recorder.finalize()
@@ -83,6 +84,47 @@ struct MacMediaTests {
         #expect(throws: RecordingStorageError.invalidFilename) {
             try DualTrackRecorder.validateRelativeFilename("/etc/passwd")
         }
+    }
+
+    @Test func workspaceTracksAreScopedByCallAndReadableByThePlayer() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("minicpm-media-workspace-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let workspace = dir.appendingPathComponent("Conversations")
+        let legacy = dir.appendingPathComponent("Recordings")
+        let recorder = DualTrackRecorder(baseDirectory: legacy, conversationsDirectory: workspace)
+        let persistence = ConversationPersistenceStore(directory: workspace)
+        let conversation = UUID()
+        let first = UUID()
+        let second = UUID()
+        let voiced = Data([0, 0x40, 0, 0x80])
+        let silence = Data(repeating: 0, count: 4)
+
+        try recorder.begin(isTemporary: false, conversationID: conversation, sessionID: first)
+        recorder.appendUserPCM16k(voiced)
+        recorder.pause()
+        recorder.resume()
+        recorder.appendModelPCM24k(silence)
+        let a = try #require(recorder.finalize())
+        try recorder.begin(isTemporary: false, conversationID: conversation, sessionID: second)
+        recorder.appendUserPCM16k(silence)
+        recorder.appendModelPCM24k(voiced)
+        let b = try #require(recorder.finalize())
+
+        #expect(a.id == first && b.id == second && a.conversationID == conversation && b.conversationID == conversation)
+        let sessionA = try #require(persistence.sessionDirectory(conversationID: conversation, sessionID: first))
+        let sessionB = try #require(persistence.sessionDirectory(conversationID: conversation, sessionID: second))
+        #expect(try Data(contentsOf: sessionA.appendingPathComponent("user-16k.pcm")) == voiced)
+        #expect(try Data(contentsOf: sessionA.appendingPathComponent("model-24k.pcm")) == silence)
+        #expect(try Data(contentsOf: sessionB.appendingPathComponent("user-16k.pcm")) == silence)
+        #expect(try Data(contentsOf: sessionB.appendingPathComponent("model-24k.pcm")) == voiced)
+        #expect(!FileManager.default.fileExists(atPath: legacy.path))
+
+        let player = DualTrackAudioPlayer(recordingsDirectory: legacy, conversationsDirectory: workspace)
+        let peaksA = try #require(player.waveformSamples(for: a, barCount: 1).first)
+        let peaksB = try #require(player.waveformSamples(for: b, barCount: 1).first)
+        #expect(peaksA.you > 0 && peaksA.model == 0 && peaksB.you == 0 && peaksB.model > 0)
+        try persistence.deleteWorkspace(id: conversation)
+        #expect(!FileManager.default.fileExists(atPath: sessionA.path) && !FileManager.default.fileExists(atPath: sessionB.path))
     }
 
     @Test("Capture assembles exact PCM16LE units across Float32 and Int16 buffers")

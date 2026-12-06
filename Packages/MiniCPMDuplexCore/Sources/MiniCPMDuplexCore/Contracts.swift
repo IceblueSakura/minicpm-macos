@@ -27,13 +27,11 @@ public struct BundleLoadRequest: Sendable, Equatable {
 
 public struct SessionStartRequest: Sendable, Equatable {
     public let sessionID: String
-    public let scene: SceneID
     public let systemPrompt: String
     public let params: DuplexTuningParams
 
-    public init(sessionID: String, scene: SceneID, systemPrompt: String, params: DuplexTuningParams) {
+    public init(sessionID: String, systemPrompt: String, params: DuplexTuningParams) {
         self.sessionID = sessionID
-        self.scene = scene
         self.systemPrompt = systemPrompt
         self.params = params
     }
@@ -57,7 +55,7 @@ public enum RuntimeEvent: Sendable, Equatable {
     case interrupted(newEpoch: UInt64)
     case suspended(kv: LiveKvTelemetry?, epoch: UInt64? = nil)
     case resumed(kv: LiveKvTelemetry?, helperFootprintBytes: UInt64?, epoch: UInt64? = nil)
-    case closed(summary: LiveSessionSummary?, helperFootprintBytes: UInt64?)
+    case closed(sessionID: String, summary: LiveSessionSummary?, helperFootprintBytes: UInt64?)
     case commandRejected(op: String, reason: String)
     case faulted(quarantined: Bool, reason: String)
     case processReaped
@@ -106,6 +104,7 @@ public protocol AssistantRuntime: AnyObject {
     func updateLiveParams(listenProbScale: Double) async throws
     func suspend() async throws
     func resume() async throws
+    /// On success publish the session's terminal `.closed` event before returning.
     func finish() async throws
     func abortAndTerminate() async
     /// Reports cumulative frames actually rendered for this unit, not enqueued frames.
@@ -199,6 +198,7 @@ public protocol MediaHost: AnyObject {
     var onPlayedFramesAdvanced: (@MainActor (_ unitSeq: UInt64, _ epoch: UInt64, _ playedFrames: UInt64) -> Void)? { get set }
 
     func startAudioCapture(isTemporary: Bool) throws
+    func startAudioCapture(isTemporary: Bool, conversationID: UUID?, sessionID: UUID?) throws
     func pauseAudioCapture()
     func resumeAudioCapture() throws
     func stopAudioCapture()
@@ -211,6 +211,10 @@ public protocol MediaHost: AnyObject {
 }
 
 public extension MediaHost {
+    func startAudioCapture(isTemporary: Bool, conversationID: UUID?, sessionID: UUID?) throws {
+        try startAudioCapture(isTemporary: isTemporary)
+    }
+
     func pauseAudioCapture() { stopAudioCapture() }
     func resumeAudioCapture() throws { try startAudioCapture(isTemporary: false) }
 }

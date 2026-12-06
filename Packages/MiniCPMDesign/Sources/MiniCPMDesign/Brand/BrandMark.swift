@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import SwiftUI
 
 /// Static 10-bar brand mark: upper 5 bars = you (`youWave`), lower 5 bars = model (`jadeWave`).
@@ -56,11 +57,18 @@ public struct DualTrackWaveformView: View {
     private let samples: [WaveBarSample]
     private let style: Style
     private let isPaused: Bool
+    private let durationSeconds: Double?
+    private let onSeek: ((Double) -> Void)?
+    @State private var hoverFraction: Double?
+    @GestureState private var dragFraction: Double?
 
-    public init(samples: [WaveBarSample], style: Style = .regular, isPaused: Bool = false) {
+    public init(samples: [WaveBarSample], style: Style = .regular, isPaused: Bool = false,
+                durationSeconds: Double? = nil, onSeek: ((Double) -> Void)? = nil) {
         self.samples = samples
         self.style = style
         self.isPaused = isPaused
+        self.durationSeconds = durationSeconds
+        self.onSeek = onSeek
     }
 
     private var defaultHeight: CGFloat {
@@ -72,34 +80,103 @@ public struct DualTrackWaveformView: View {
     }
 
     public var body: some View {
+        if let progress = replayProgress, let duration = durationSeconds, duration.isFinite, duration > 0, let onSeek {
+            waveform.overlay { seekOverlay(duration: duration, onSeek: onSeek) }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(L("双轨回放位置")))
+                .accessibilityValue(Text(verbatim: "\(clock(progress * duration)) / \(clock(duration))"))
+                .accessibilityHint(Text(L("以 5 秒为步长调整；也可点击或拖动波形定位。")))
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: onSeek(min(duration, progress * duration + 5))
+                    case .decrement: onSeek(max(0, progress * duration - 5))
+                    @unknown default: break
+                    }
+                }
+                .focusable()
+                .onKeyPress(.leftArrow) { onSeek(max(0, progress * duration - 5)); return .handled }
+                .onKeyPress(.rightArrow) { onSeek(min(duration, progress * duration + 5)); return .handled }
+        } else {
+            waveform.accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(replayProgress != nil ? L("双轨回放波形") : isPaused ? L("对话波形（已暂停）") : L("实时对话波形")))
+        }
+    }
+
+    private var replayProgress: Double? {
+        guard case .replay(let progress) = style else { return nil }
+        return progress.isFinite ? min(1, max(0, progress)) : 0
+    }
+
+    private func seekOverlay(duration: Double, onSeek: @escaping (Double) -> Void) -> some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let height = proxy.size.height
+            Color.clear.contentShape(Rectangle())
+                .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let point): hoverFraction = fraction(at: point.x, width: width)
+                    case .ended: hoverFraction = nil
+                    }
+                }
+                .gesture(DragGesture(minimumDistance: 0)
+                    .updating($dragFraction) { value, preview, _ in preview = fraction(at: value.location.x, width: width) }
+                    .onEnded { value in
+                        guard width > 0 else { return }
+                        onSeek(fraction(at: value.location.x, width: width) * duration)
+                    })
+                .overlay(alignment: .topLeading) {
+                    if let preview = dragFraction ?? hoverFraction, width > 0 {
+                        let x = CGFloat(preview) * width
+                        ZStack {
+                            Rectangle().fill(dragFraction == nil ? theme.ink2 : theme.jade)
+                                .frame(width: 1, height: height)
+                                .position(x: min(width - 0.5, max(0.5, x)), y: height / 2)
+                            Text(verbatim: clock(preview * duration))
+                                .font(.caption2.monospacedDigit()).foregroundStyle(theme.ink)
+                                .padding(.horizontal, 6).padding(.vertical, 3)
+                                .background(theme.raised, in: .capsule)
+                                .overlay { Capsule().strokeBorder(theme.control, lineWidth: 0.5) }
+                                .position(x: width < 52 ? width / 2 : min(width - 26, max(26, x)), y: 3)
+                        }
+                        .allowsHitTesting(false)
+                    }
+                }
+        }
+    }
+
+    private func fraction(at x: CGFloat, width: CGFloat) -> Double {
+        width > 0 ? Double(min(width, max(0, x)) / width) : 0
+    }
+
+    private func clock(_ seconds: Double) -> String {
+        let whole = Int(exactly: seconds.rounded(.down)) ?? 0
+        return String(format: "%02d:%02d", whole / 60, whole % 60)
+    }
+
+    private var waveform: some View {
         let youColor = theme.youWave
         let modelColor = theme.jadeWave
         let overlapColor = theme.overlap
         let axisColor = theme.line
         let tickColor = theme.cinnabar
+        let replayProgress = replayProgress
 
-        Canvas { context, size in
+        return Canvas { context, size in
             let midY = size.height / 2
             let isCompact: Bool = if case .compact = style { true } else { false }
             let gap: CGFloat = isCompact ? 1.5 : 2.5
             let maxAmp = max(3, midY - gap - (isCompact ? 2 : 5))
             let barWidth: CGFloat = isCompact ? 2.5 : 3
-            let step: CGFloat = isCompact ? 4.5 : 5
-            let count = max(1, Int(floor(size.width / step)))
-            let visible = samples.suffix(count)
-            let xOffset = max(0, size.width - CGFloat(visible.count) * step)
+            let liveStep: CGFloat = isCompact ? 4.5 : 5
+            let count = max(1, Int(floor(size.width / liveStep)))
+            let visible = replayProgress == nil ? samples.suffix(count) : replayBars(fitting: count)[...]
+            let step = replayProgress == nil ? liveStep : size.width / CGFloat(max(1, visible.count))
+            let xOffset = replayProgress == nil ? max(0, size.width - CGFloat(visible.count) * step) : 0
 
             var axis = Path()
             axis.move(to: CGPoint(x: 0, y: midY))
             axis.addLine(to: CGPoint(x: size.width, y: midY))
             context.stroke(axis, with: .color(axisColor), lineWidth: 0.75)
-
-            let replayProgress: Double? = if case .replay(let progress) = style {
-                min(1, max(0, progress))
-            } else {
-                nil
-            }
-            let playedIndex = replayProgress.map { Int((Double(visible.count) * $0).rounded(.down)) }
 
             var overlapPlayed = Path(), overlapUnplayed = Path()
             var ticksPlayed = Path(), ticksUnplayed = Path()
@@ -108,7 +185,7 @@ public struct DualTrackWaveformView: View {
 
             for (index, sample) in visible.enumerated() {
                 let x = xOffset + CGFloat(index) * step + step / 2
-                let isPlayed = playedIndex.map { index <= $0 } ?? true
+                let isPlayed = replayProgress.map { Double(index) + 0.5 <= Double(visible.count) * $0 } ?? true
 
                 if sample.overlap {
                     let rect = CGRect(x: x - step / 2, y: 1, width: step, height: size.height - 2)
@@ -154,7 +231,7 @@ public struct DualTrackWaveformView: View {
             if !lowerPlayed.isEmpty { context.stroke(lowerPlayed, with: .color(modelColor), style: barStyle) }
             if !lowerUnplayed.isEmpty { context.stroke(lowerUnplayed, with: .color(modelColor.opacity(0.34)), style: barStyle) }
 
-            if let replayProgress {
+            if let replayProgress, size.width >= 2 {
                 let cursorX = min(size.width - 1, max(1, size.width * replayProgress))
                 var playhead = Path()
                 playhead.move(to: CGPoint(x: cursorX, y: 0))
@@ -164,7 +241,14 @@ public struct DualTrackWaveformView: View {
         }
         .frame(height: defaultHeight)
         .opacity(isPaused ? 0.45 : 1.0)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(isPaused ? L("对话波形（已暂停）") : L("实时对话波形")))
+    }
+
+    private func replayBars(fitting count: Int) -> [WaveBarSample] {
+        guard samples.count > count else { return samples }
+        return (0..<count).map { index in
+            let bin = samples[(index * samples.count / count)..<((index + 1) * samples.count / count)]
+            return WaveBarSample(you: bin.map(\.you).max() ?? 0, model: bin.map(\.model).max() ?? 0,
+                                 overlap: bin.contains { $0.overlap }, frameTick: bin.contains { $0.frameTick })
+        }
     }
 }

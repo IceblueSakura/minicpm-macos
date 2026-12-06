@@ -1,86 +1,138 @@
+import Darwin
 import Foundation
 
 public struct ConversationSummary: Identifiable, Codable, Sendable, Equatable {
     public let id: UUID
     public var title: String
-    public var scene: SceneID
     public let createdAt: Date
     public var updatedAt: Date
     public var messageCount: Int
     public var lastRecording: DualTrackRecordingRef?
+    public var callCount: Int
+    public var imageCount: Int
+    public var documentCount: Int
 
     public init(
-        id: UUID = UUID(),
-        title: String = "新对话",
-        scene: SceneID = .work,
-        createdAt: Date = .now,
-        updatedAt: Date = .now,
-        messageCount: Int = 0,
-        lastRecording: DualTrackRecordingRef? = nil
+        id: UUID = UUID(), title: String = "新对话", createdAt: Date = .now, updatedAt: Date = .now,
+        messageCount: Int = 0, lastRecording: DualTrackRecordingRef? = nil,
+        callCount: Int = 0, imageCount: Int = 0, documentCount: Int = 0
     ) {
         self.id = id
         self.title = title
-        self.scene = scene
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.messageCount = messageCount
         self.lastRecording = lastRecording
+        self.callCount = callCount
+        self.imageCount = imageCount
+        self.documentCount = documentCount
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let lastRecording = try c.decodeIfPresent(DualTrackRecordingRef.self, forKey: .lastRecording)
+        self.init(id: try c.decode(UUID.self, forKey: .id),
+                  title: try c.decode(String.self, forKey: .title),
+                  createdAt: try c.decode(Date.self, forKey: .createdAt),
+                  updatedAt: try c.decode(Date.self, forKey: .updatedAt),
+                  messageCount: try c.decode(Int.self, forKey: .messageCount),
+                  lastRecording: lastRecording,
+                  callCount: try c.decodeIfPresent(Int.self, forKey: .callCount) ?? (lastRecording == nil ? 0 : 1),
+                  imageCount: try c.decodeIfPresent(Int.self, forKey: .imageCount) ?? 0,
+                  documentCount: try c.decodeIfPresent(Int.self, forKey: .documentCount) ?? 0)
     }
 }
 
 public struct ConversationDocument: Identifiable, Codable, Sendable, Equatable {
     public let id: UUID
     public var title: String
-    public var scene: SceneID
     public let createdAt: Date
     public var updatedAt: Date
     public var timeline: [TimelineEntry]
     public var draftText: String
     public var draftAttachments: [TurnAttachment]
-    public var lastRecording: DualTrackRecordingRef?
+    public var recordings: [DualTrackRecordingRef]
+    public var lastRecording: DualTrackRecordingRef? { recordings.last }
     public var lastSummary: LiveSessionSummary?
 
     public init(
-        id: UUID = UUID(),
-        title: String = "新对话",
-        scene: SceneID = .work,
-        createdAt: Date = .now,
-        updatedAt: Date = .now,
-        timeline: [TimelineEntry] = [],
-        draftText: String = "",
-        draftAttachments: [TurnAttachment] = [],
-        lastRecording: DualTrackRecordingRef? = nil,
+        id: UUID = UUID(), title: String = "新对话", createdAt: Date = .now, updatedAt: Date = .now,
+        timeline: [TimelineEntry] = [], draftText: String = "", draftAttachments: [TurnAttachment] = [],
+        recordings: [DualTrackRecordingRef] = [], lastRecording: DualTrackRecordingRef? = nil,
         lastSummary: LiveSessionSummary? = nil
     ) {
         self.id = id
         self.title = title
-        self.scene = scene
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.timeline = timeline
         self.draftText = draftText
         self.draftAttachments = draftAttachments
-        self.lastRecording = lastRecording
+        self.recordings = recordings
+        if let lastRecording, !recordings.contains(where: { $0.id == lastRecording.id }) {
+            self.recordings.append(lastRecording)
+        }
         self.lastSummary = lastSummary
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case id, title, createdAt, updatedAt, timeline, draftText, draftAttachments, recordings, lastRecording, lastSummary
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try c.decode(UUID.self, forKey: .id),
+                  title: try c.decode(String.self, forKey: .title),
+                  createdAt: try c.decode(Date.self, forKey: .createdAt),
+                  updatedAt: try c.decode(Date.self, forKey: .updatedAt),
+                  timeline: try c.decode([TimelineEntry].self, forKey: .timeline),
+                  draftText: try c.decode(String.self, forKey: .draftText),
+                  draftAttachments: try c.decode([TurnAttachment].self, forKey: .draftAttachments),
+                  recordings: try c.decodeIfPresent([DualTrackRecordingRef].self, forKey: .recordings) ?? [],
+                  lastRecording: try c.decodeIfPresent(DualTrackRecordingRef.self, forKey: .lastRecording),
+                  lastSummary: try c.decodeIfPresent(LiveSessionSummary.self, forKey: .lastSummary))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(title, forKey: .title)
+        try c.encode(createdAt, forKey: .createdAt)
+        try c.encode(updatedAt, forKey: .updatedAt)
+        try c.encode(timeline, forKey: .timeline)
+        try c.encode(draftText, forKey: .draftText)
+        try c.encode(draftAttachments, forKey: .draftAttachments)
+        try c.encode(recordings, forKey: .recordings)
+        try c.encodeIfPresent(lastSummary, forKey: .lastSummary)
+    }
+
     public var isEmptyContent: Bool {
-        timeline.isEmpty &&
-            draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-            draftAttachments.isEmpty &&
-            lastRecording == nil
+        timeline.isEmpty && draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            draftAttachments.isEmpty && recordings.isEmpty
     }
 
     public var summary: ConversationSummary {
-        ConversationSummary(
-            id: id,
-            title: title,
-            scene: scene,
-            createdAt: createdAt,
-            updatedAt: updatedAt,
-            messageCount: timeline.count,
-            lastRecording: lastRecording
-        )
+        var callIDs = Set(recordings.map(\.liveSessionID))
+        var imageCount = 0
+        var documentCount = 0
+        for entry in timeline {
+            switch entry {
+            case .turnMessage(let message):
+                for attachment in message.attachments {
+                    switch attachment.kind {
+                    case .image: imageCount += 1
+                    case .document: documentCount += 1
+                    }
+                }
+            case .liveEntry(let live):
+                if let sessionID = live.sessionID { callIDs.insert(sessionID) }
+                if case .userNote(_, _, true, _) = live.kind { imageCount += 1 }
+            case .liveSessionCard, .modelSwitch: break
+            }
+        }
+        return ConversationSummary(id: id, title: title, createdAt: createdAt, updatedAt: updatedAt,
+                                   messageCount: timeline.count, lastRecording: lastRecording,
+                                   callCount: callIDs.count, imageCount: imageCount, documentCount: documentCount)
     }
 }
 
@@ -123,8 +175,7 @@ extension LiveSessionSummary: Codable {
     }
 }
 
-/// Atomic per-conversation JSON persistence. Never writes temporary conversations (I5)
-/// and gracefully skips corrupt files without affecting valid sessions.
+/// Owns the UUID-keyed workspace layout. Path queries never create directories.
 @MainActor
 public final class ConversationPersistenceStore {
     public let directory: URL?
@@ -140,74 +191,245 @@ public final class ConversationPersistenceStore {
         return d
     }()
 
-    public init(directory: URL?) {
-        self.directory = directory
+    public init(directory: URL?) { self.directory = directory }
+
+    public func workspaceDirectory(for id: UUID) -> URL? {
+        childDirectory(id.uuidString.lowercased(), in: checkedDirectory(directory))
+    }
+
+    public func sessionsDirectory(for id: UUID) -> URL? {
+        childDirectory("sessions", in: workspaceDirectory(for: id))
+    }
+
+    public func sessionDirectory(conversationID: UUID, sessionID: UUID) -> URL? {
+        childDirectory(sessionID.uuidString.lowercased(), in: sessionsDirectory(for: conversationID))
+    }
+
+    public func mediaDirectory(for id: UUID) -> URL? {
+        childDirectory("media", in: workspaceDirectory(for: id))
+    }
+
+    public func traceURL(for id: UUID) -> URL? {
+        workspaceDirectory(for: id)?.appendingPathComponent("trace.jsonl")
     }
 
     public func loadIndex() -> [ConversationSummary] {
-        guard let directory else { return [] }
-        let indexURL = directory.appendingPathComponent("index.json")
-        if let data = try? Data(contentsOf: indexURL),
-           let decoded = try? decoder.decode([ConversationSummary].self, from: data) {
-            return decoded.sorted { $0.updatedAt > $1.updatedAt }
+        guard let directory = checkedDirectory(directory) else { return [] }
+        if let index = decode([ConversationSummary].self, at: directory.appendingPathComponent("index.json")),
+           Set(index.map(\.id)).count == index.count {
+            return index.sorted { $0.updatedAt > $1.updatedAt }
         }
-        guard let files = try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) else {
-            return []
-        }
-        var recovered: [ConversationSummary] = []
-        for url in files where url.pathExtension == "json" && url.lastPathComponent != "index.json" {
-            guard let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent),
-                  let doc = loadDocument(id: id) else { continue }
-            recovered.append(doc.summary)
-        }
-        return recovered.sorted { $0.updatedAt > $1.updatedAt }
+        let ids = Set(children(of: directory).compactMap { url -> UUID? in
+            let stem = url.pathExtension == "json" ? url.deletingPathExtension() : url
+            return UUID(uuidString: stem.lastPathComponent)
+        })
+        return ids.compactMap { loadDocument(id: $0)?.summary }.sorted { $0.updatedAt > $1.updatedAt }
     }
 
     public func loadDocument(id: UUID) -> ConversationDocument? {
-        guard let directory else { return nil }
-        let url = documentURL(directory: directory, id: id)
-        guard let data = try? Data(contentsOf: url),
-              let doc = try? decoder.decode(ConversationDocument.self, from: data),
-              doc.id == id else {
-            return nil
+        for url in documentURLs(for: id) {
+            if let doc = decode(ConversationDocument.self, at: url), doc.id == id { return doc }
         }
-        return doc
+        return nil
     }
 
-    public func saveDocument(_ doc: ConversationDocument) {
-        guard let directory else { return }
-        do {
-            try manager.createDirectory(at: directory, withIntermediateDirectories: true)
-            let data = try encoder.encode(doc)
-            try data.write(to: documentURL(directory: directory, id: doc.id), options: .atomic)
-        } catch {}
+    func hasStoredDocument(id: UUID) -> Bool {
+        documentURLs(for: id).contains { (try? fileType(at: $0)) == .typeRegular }
     }
 
-    public func saveIndex(_ summaries: [ConversationSummary]) {
-        guard let directory else { return }
-        do {
-            try manager.createDirectory(at: directory, withIntermediateDirectories: true)
-            let data = try encoder.encode(summaries)
-            try data.write(to: directory.appendingPathComponent("index.json"), options: .atomic)
-        } catch {}
+    public func saveDocument(_ doc: ConversationDocument) throws {
+        guard directory != nil else { return }
+        let workspace = try prepareWorkspace(for: doc.id)
+        try encode(doc, at: workspace.appendingPathComponent("conversation.json"))
     }
 
-    public func deleteDocument(id: UUID) {
-        guard let directory else { return }
-        try? manager.removeItem(at: documentURL(directory: directory, id: id))
+    public func saveIndex(_ summaries: [ConversationSummary]) throws {
+        guard directory != nil else { return }
+        guard let directory = checkedDirectory(directory) else { throw invalidLocation() }
+        let index = directory.appendingPathComponent("index.json")
+        if summaries.isEmpty, try fileType(at: index) == nil { return }
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        try encode(summaries, at: index)
     }
 
-    public func deleteAllDocuments() {
-        guard let directory,
-              let files = try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) else {
+    public func appendTraceEvent(_ event: ConversationTraceEvent, for id: UUID) throws {
+        guard directory != nil else { return }
+        let workspace = try prepareWorkspace(for: id)
+        let url = workspace.appendingPathComponent("trace.jsonl")
+        var line = try encoder.encode(event)
+        line.append(0x0a)
+        let fd = open(url.path, O_WRONLY | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { throw invalidLocation() }
+        try handle.write(contentsOf: line)
+    }
+
+    /// Recorder finalization may write metadata only to the session directory it already opened.
+    public func saveFinalizedSession(_ recording: DualTrackRecordingRef) throws {
+        let url = try existingSessionMetadataURL(for: recording)
+        let previous = try readSessionMetadata(at: url)
+        try encode(SessionFile(recording: recording, transcriptionSegments: previous?.transcriptionSegments), at: url)
+    }
+
+    public func persistSessionTranscription(for recording: DualTrackRecordingRef, segments: [UserTranscriptSegment]) throws {
+        let url = try existingSessionMetadataURL(for: recording)
+        guard var previous = try readSessionMetadata(at: url), previous.recording.id == recording.id,
+              previous.recording.conversationID == recording.conversationID else { throw invalidLocation() }
+        previous.recording.transcriptionState = .completed
+        previous.transcriptionSegments = segments
+        try encode(previous, at: url)
+    }
+
+    func saveSession(_ recording: DualTrackRecordingRef, conversationID: UUID,
+                     transcriptionSegments: [UserTranscriptSegment]? = nil) throws {
+        guard directory != nil else { return }
+        guard hasStoredDocument(id: conversationID),
+              let session = sessionDirectory(conversationID: conversationID, sessionID: recording.liveSessionID) else {
+            throw invalidLocation()
+        }
+        try manager.createDirectory(at: session, withIntermediateDirectories: true)
+        let url = session.appendingPathComponent("session.json")
+        let previous = try readSessionMetadata(at: url)
+        try encode(SessionFile(recording: recording, transcriptionSegments: transcriptionSegments ?? previous?.transcriptionSegments), at: url)
+    }
+
+    private func existingSessionMetadataURL(for recording: DualTrackRecordingRef) throws -> URL {
+        guard let id = recording.conversationID,
+              let session = sessionDirectory(conversationID: id, sessionID: recording.liveSessionID),
+              try fileType(at: session) == .typeDirectory else { throw invalidLocation() }
+        return session.appendingPathComponent("session.json")
+    }
+
+    private func readSessionMetadata(at url: URL) throws -> SessionFile? {
+        guard let type = try fileType(at: url) else { return nil }
+        guard type == .typeRegular else { throw invalidLocation() }
+        return try decoder.decode(SessionFile.self, from: Data(contentsOf: url))
+    }
+
+    public func deleteWorkspace(id: UUID) throws {
+        guard directory != nil else { return }
+        guard let directory = checkedDirectory(directory) else { throw invalidLocation() }
+        // Remove the fallback first so a deleted workspace cannot reappear through the legacy path.
+        if let legacy = legacyURL(for: id, in: directory) { try removeFileIfPresent(at: legacy) }
+        try reclaimWorkspace(at: directory.appendingPathComponent(id.uuidString.lowercased()))
+    }
+
+    public func deleteAllDocuments() throws {
+        guard directory != nil else { return }
+        guard let directory = checkedDirectory(directory) else { throw invalidLocation() }
+        let files = try fileType(at: directory) == nil ? [] : manager.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: nil, options: []
+        )
+        for url in files where url.pathExtension == "json" { try removeFileIfPresent(at: url) }
+        for url in files where UUID(uuidString: url.lastPathComponent) != nil {
+            try reclaimWorkspace(at: url)
+        }
+        for url in files where url.lastPathComponent.hasPrefix(".deleted-") &&
+            UUID(uuidString: String(url.lastPathComponent.dropFirst(".deleted-".count))) != nil {
+            try manager.removeItem(at: url)
+        }
+    }
+
+    private func prepareWorkspace(for id: UUID) throws -> URL {
+        guard let workspace = workspaceDirectory(for: id), let sessions = sessionsDirectory(for: id),
+              let media = mediaDirectory(for: id), let trace = traceURL(for: id) else {
+            throw invalidLocation()
+        }
+        try manager.createDirectory(at: sessions, withIntermediateDirectories: true)
+        try manager.createDirectory(at: media, withIntermediateDirectories: true)
+        let traceType = try fileType(at: trace)
+        guard traceType == nil || traceType == .typeRegular else { throw invalidLocation() }
+        if traceType == nil {
+            try Data().write(to: trace, options: .withoutOverwriting)
+        }
+        return workspace
+    }
+
+    private func reclaimWorkspace(at url: URL) throws {
+        guard let type = try fileType(at: url) else { return }
+        if type != .typeDirectory {
+            try removeFileIfPresent(at: url)
             return
         }
-        for url in files where url.pathExtension == "json" {
-            try? manager.removeItem(at: url)
-        }
+        // Detach the whole workspace in one same-directory rename before recursive cleanup.
+        let detached = url.deletingLastPathComponent().appendingPathComponent(".deleted-\(UUID().uuidString)")
+        try manager.moveItem(at: url, to: detached)
+        try manager.removeItem(at: detached)
     }
 
-    private func documentURL(directory: URL, id: UUID) -> URL {
-        directory.appendingPathComponent("\(id.uuidString.lowercased()).json")
+    private func removeFileIfPresent(at url: URL) throws {
+        guard let type = try fileType(at: url), type != .typeDirectory else { return }
+        try manager.removeItem(at: url)
+    }
+
+    private func legacyURL(for id: UUID, in directory: URL?) -> URL? {
+        directory?.appendingPathComponent("\(id.uuidString.lowercased()).json")
+    }
+
+    private func documentURLs(for id: UUID) -> [URL] {
+        [workspaceDirectory(for: id)?.appendingPathComponent("conversation.json"),
+         legacyURL(for: id, in: checkedDirectory(directory))].compactMap { $0 }
+    }
+
+    private func children(of directory: URL) -> [URL] {
+        (try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+    }
+
+    private func checkedDirectory(_ url: URL?) -> URL? {
+        guard let url else { return nil }
+        do {
+            let type = try fileType(at: url)
+            return type == nil || type == .typeDirectory ? url : nil
+        } catch { return nil }
+    }
+
+    private func childDirectory(_ name: String, in parent: URL?) -> URL? {
+        checkedDirectory(parent?.appendingPathComponent(name, isDirectory: true))
+    }
+
+    private func fileType(at url: URL) throws -> FileAttributeType? {
+        do { return try manager.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return nil }
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, at url: URL) -> T? {
+        guard (try? fileType(at: url)) == .typeRegular, let data = try? Data(contentsOf: url) else { return nil }
+        return try? decoder.decode(type, from: data)
+    }
+
+    private func encode<T: Encodable>(_ value: T, at url: URL) throws {
+        let type = try fileType(at: url)
+        guard type == nil || type == .typeRegular else { throw invalidLocation() }
+        try encoder.encode(value).write(to: url, options: .atomic)
+    }
+
+    private func invalidLocation() -> CocoaError { CocoaError(.fileWriteInvalidFileName) }
+}
+
+private struct SessionFile: Codable {
+    var recording: DualTrackRecordingRef
+    var transcriptionSegments: [UserTranscriptSegment]?
+
+    private enum CodingKeys: String, CodingKey { case transcriptionSegments }
+
+    init(recording: DualTrackRecordingRef, transcriptionSegments: [UserTranscriptSegment]?) {
+        self.recording = recording
+        self.transcriptionSegments = transcriptionSegments
+    }
+
+    init(from decoder: any Decoder) throws {
+        recording = try DualTrackRecordingRef(from: decoder)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        transcriptionSegments = try c.decodeIfPresent([UserTranscriptSegment].self, forKey: .transcriptionSegments)
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        // Keep Stage 1's flat recording keys readable by existing consumers.
+        try recording.encode(to: encoder)
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(transcriptionSegments, forKey: .transcriptionSegments)
     }
 }

@@ -118,7 +118,8 @@ struct MultiModelAndTelemetryTests {
             forward?(event)
             if case .unitMetrics(let metrics, _, _, _) = event { published.yield(metrics) }
         }
-        async let submitting: Void = store.sendHDVisionFrame(Data([1]), maxSliceNums: 3, note: " 看右上角 ")
+        let asset = MediaAssetRef(originalFilename: "frame.jpg", storedFilename: "frame.jpg", kind: .image, byteCount: 1)
+        async let submitting: Void = store.sendHDVisionFrame(Data([1]), maxSliceNums: 3, note: " 看右上角 ", snapshotAsset: asset)
         var visionRequest = visionRequests.makeAsyncIterator()
         let release = try #require(await visionRequest.next())
         #expect(runtime.visionTiers.map(\.tier) == [.full])
@@ -136,7 +137,8 @@ struct MultiModelAndTelemetryTests {
         #expect(store.visionState?.effectiveTier == .full && store.l1VisionStatus?.isModelSeeingFrames == true)
         #expect(metrics.msApm == nil && metrics.msVpm != nil && metrics.visionSlices == 3)
         #expect(!store.hasInputCredit && runtime.pushedAudioUnits.isEmpty)
-        #expect(store.transcript.first?.kind == .userNote(label: "高清看图", text: "看右上角", hasSnapshot: true))
+        #expect(store.transcript.first?.kind == .userNote(label: "高清看图", text: "看右上角", hasSnapshot: true, snapshotAsset: asset))
+        #expect(store.transcript.first?.sessionID == store.activeLiveSessionUUID)
         await store.endLiveSession()
     }
 
@@ -333,17 +335,15 @@ struct MultiModelAndTelemetryTests {
         runtime.onEvent?(.decision(kind: .speak, text: "第二段语音", kv: nil, metrics: .init(msApm: 25, msUnitWall: 220), unitSeq: 1, epoch: 0))
         await store.endLiveSession()
 
-        #expect(store.timeline.count == 4)
-        if case .liveEntry(let first) = store.timeline[0],
-           case .turnMessage(let second) = store.timeline[1],
-           case .turnMessage(let third) = store.timeline[2],
-           case .liveEntry(let fourth) = store.timeline[3] {
-            #expect(first.kind == .model(text: "第一段语音", interrupted: false))
-            #expect(second.role == .user && third.role == .assistant)
-            #expect(fourth.kind == .model(text: "第二段语音", interrupted: false))
-        } else {
-            Issue.record("Expected chronological interleaving of live and turn entries")
-        }
+        let first = try #require(store.recordings.first)
+        let second = try #require(store.recordings.last)
+        let stages = ConversationFlowBuilder.build(from: store.timeline)
+        try #require(stages.count == 5)
+        #expect(stages[0] == .liveCallBlock(sessionID: first.id, recording: first))
+        #expect(stages[2] == .textBlock(store.messages))
+        #expect(stages[4] == .liveCallBlock(sessionID: second.id, recording: second))
+        #expect(store.transcript.map(\.kind) == [.model(text: "第一段语音", interrupted: false),
+                                                 .model(text: "第二段语音", interrupted: false)])
     }
 
     @Test func idleTimeoutShowsCountdownResetsOnKeepAliveAndPauses() async throws {

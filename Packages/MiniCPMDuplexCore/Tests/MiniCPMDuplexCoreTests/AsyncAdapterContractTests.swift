@@ -15,6 +15,8 @@ private final class AsyncDelayedRuntime: AssistantRuntime {
     var failVisionTierWith: (any Error)?
     var pendingResumeContinuation: CheckedContinuation<Void, any Error>?
     var pendingFinishContinuation: CheckedContinuation<Void, any Error>?
+    var onFinishRequested: (() -> Void)?
+    private var activeSessionID: String?
 
     func loadBundle(_ request: BundleLoadRequest) async throws {
         onEvent?(.bundleReady(modelName: request.modelFilename, helperFootprintBytes: 4_000_000_000))
@@ -26,6 +28,7 @@ private final class AsyncDelayedRuntime: AssistantRuntime {
     }
 
     func startLiveSession(_ request: SessionStartRequest) async throws {
+        activeSessionID = request.sessionID
         onEvent?(.sessionReady(sessionID: request.sessionID, kv: nil, helperFootprintBytes: 4_100_000_000, epoch: 0))
     }
 
@@ -47,6 +50,7 @@ private final class AsyncDelayedRuntime: AssistantRuntime {
     func finish() async throws {
         try await withCheckedThrowingContinuation { continuation in
             pendingFinishContinuation = continuation
+            onFinishRequested?()
         }
     }
 
@@ -78,7 +82,10 @@ private final class AsyncDelayedRuntime: AssistantRuntime {
     }
 
     func resolveFinish(summary: LiveSessionSummary) {
-        onEvent?(.closed(summary: summary, helperFootprintBytes: 4_000_000_000))
+        if let id = activeSessionID {
+            activeSessionID = nil
+            onEvent?(.closed(sessionID: id, summary: summary, helperFootprintBytes: 4_000_000_000))
+        }
         let c = pendingFinishContinuation
         pendingFinishContinuation = nil
         c?.resume()
@@ -122,18 +129,26 @@ struct AsyncAdapterContractTests {
         #expect(media.recorderOpenedCount == 1)
     }
 
-    @Test func delayedFinishPreservesSessionSummaryAndBenchmarks() async throws {
+    @Test(.timeLimit(.minutes(1))) func delayedFinishBindsEachSummaryToItsRecordingAndBenchmarks() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
         let runtime = AsyncDelayedRuntime()
         let media = FakeMediaHost()
-        let store = DuplexSessionStore(runtime: runtime, mediaHost: media, platformVerified: runtime.capabilities)
+        let store = DuplexSessionStore(runtime: runtime, mediaHost: media, platformVerified: runtime.capabilities,
+                                       conversationsDirectory: directory)
+        let (requests, received) = AsyncStream<Void>.makeStream()
+        defer { received.finish() }
+        runtime.onFinishRequested = { received.yield(()) }
+        var finishes = requests.makeAsyncIterator()
 
         try await store.loadModel(.init(directoryURL: URL(fileURLWithPath: "/tmp/m"),
                                         modelFilename: "MiniCPM-o-4_5-Q4_K_M.gguf", params: store.params))
         try await store.startLiveSession()
+        let firstID = try #require(store.activeLiveSessionUUID)
         runtime.onEvent?(.unitMetrics(.init(msApm: 30, msUnitWall: 310, rtf: 0.31), helperFootprintBytes: 4_200_000_000, unitSeq: 1, epoch: 0))
 
         let endTask = Task { await store.endLiveSession() }
-        await Task.yield()
+        _ = await finishes.next()
         #expect(store.isLiveNonEnded)
 
         let expectedSummary = LiveSessionSummary(firstAudioMs: 420, droppedTurns: 0, kvPeakUsed: 900, totalUnits: 5, speakUnits: 2, listenUnits: 3)
@@ -144,6 +159,32 @@ struct AsyncAdapterContractTests {
         #expect(store.lastSummary == expectedSummary)
         #expect(store.benchmarks[ModelCatalog.omni45.id]?.firstAudioMs == 420)
         #expect(store.benchmarks[ModelCatalog.omni45.id]?.rtf == 0.31)
+
+        try await store.startLiveSession()
+        let secondID = try #require(store.activeLiveSessionUUID)
+        let secondEnd = Task { await store.endLiveSession() }
+        _ = await finishes.next()
+        runtime.onEvent?(.closed(sessionID: firstID.uuidString, summary: expectedSummary, helperFootprintBytes: nil))
+        #expect(store.isLiveNonEnded && store.activeLiveSessionUUID == secondID)
+        let secondSummary = LiveSessionSummary(firstAudioMs: 275, kvPeakUsed: 1_310, unitTotalP50Ms: 310)
+        runtime.resolveFinish(summary: secondSummary)
+        await secondEnd.value
+
+        let id = store.activeConversationID
+        let persistence = store.conversation.persistence
+        let document = try #require(persistence.loadDocument(id: id))
+        #expect(document.recordings.map(\.id) == [firstID, secondID])
+        #expect(document.recordings.map(\.summary) == [expectedSummary, secondSummary])
+        let cards = document.timeline.compactMap { entry -> DualTrackRecordingRef? in
+            if case .liveSessionCard(let ref) = entry { return ref }
+            return nil
+        }
+        #expect(cards == document.recordings)
+        for ref in cards {
+            let session = try #require(persistence.sessionDirectory(conversationID: id, sessionID: ref.id))
+            let file = try Data(contentsOf: session.appendingPathComponent("session.json"))
+            #expect(try JSONDecoder().decode(DualTrackRecordingRef.self, from: file).summary == ref.summary)
+        }
     }
 
     @Test func commandRejectedDoesNotTearDownLiveSessionOrLoadedBundle() async throws {

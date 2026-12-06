@@ -3,17 +3,6 @@ import MiniCPMDuplexCore
 import MiniCPMDuplexUI
 import SwiftUI
 
-extension SceneID {
-    var displayTitle: String {
-        switch self {
-        case .work: "工作"
-        case .life: "生活"
-        case .game: "游戏"
-        case .community: "社区"
-        }
-    }
-}
-
 struct GeneralSettingsPage: View {
     @Bindable var prefs: AppPreferences
     @Bindable var store: DuplexSessionStore
@@ -35,18 +24,6 @@ struct GeneralSettingsPage: View {
                 Text("桌面常驻")
             } footer: {
                 Text("开启后，关闭主对话窗口时应用会继续留在菜单栏，随时点击或按快捷键继续通话。")
-            }
-
-            Section {
-                Picker("默认应用场景", selection: $prefs.defaultScene) {
-                    ForEach(SceneID.allCases) { item in
-                        Text(item.displayTitle).tag(item)
-                    }
-                }
-            } header: {
-                Text("对话默认项")
-            } footer: {
-                Text("新对话默认使用的场景，可在对话内随时调整。")
             }
 
             Section {

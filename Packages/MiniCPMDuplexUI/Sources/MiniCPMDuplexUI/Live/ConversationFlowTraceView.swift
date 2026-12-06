@@ -1,0 +1,154 @@
+import Foundation
+import MiniCPMDesign
+import MiniCPMDuplexCore
+import SwiftUI
+
+struct ConversationFlowTraceView: View {
+    @Environment(\.minicpmTheme) private var theme
+    let timeline: [TimelineEntry]
+    let recordings: [DualTrackRecordingRef]
+    let media: WorkspaceMediaAccess
+    let replay: WorkspaceReplayPresentation
+    let isLive: Bool
+    let locate: (UUID) -> Void
+
+    private struct Node: Identifiable {
+        let id: UUID
+        let stage: ConversationFlowStage
+    }
+
+    private var nodes: [Node] {
+        var anchors: [UUID: UUID] = [:]
+        var legacyAnchors: [UUID] = []
+        var previousWasLegacy = false
+        for item in timeline {
+            if case .liveEntry(let entry) = item {
+                if let session = entry.sessionID { if anchors[session] == nil { anchors[session] = entry.id } }
+                else if !previousWasLegacy { legacyAnchors.append(entry.id) }
+                previousWasLegacy = entry.sessionID == nil
+            } else { previousWasLegacy = false }
+        }
+        var remainingLegacy = legacyAnchors.makeIterator()
+        return ConversationFlowBuilder.build(from: timeline, recordings: recordings).compactMap { stage in
+            let anchor: UUID?
+            switch stage {
+            case .textBlock(let messages): anchor = messages.first?.id
+            case .modelSwitch(let event): anchor = event.id
+            case .liveCallBlock(let session?, let recording): anchor = recording?.id ?? anchors[session]
+            case .liveCallBlock(nil, let recording):
+                let transcriptAnchor = remainingLegacy.next()
+                anchor = recording?.id ?? transcriptAnchor
+            }
+            return anchor.map { Node(id: $0, stage: stage) }
+        }
+    }
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 9) {
+            ForEach(nodes) { node in
+                switch node.stage {
+                case .textBlock(let messages): textBlock(messages, anchor: node.id)
+                case .modelSwitch(let event): modelSwitch(event)
+                case .liveCallBlock(_, let recording): liveBlock(recording, anchor: node.id)
+                }
+            }
+        }
+    }
+
+    private func textBlock(_ messages: [TurnMessage], anchor: UUID) -> some View {
+        let assets = messages.flatMap(\.attachments).compactMap(\.asset).filter { $0.kind == .image }
+        let turns = messages.filter { $0.role == .user }.count
+        let firstLine = messages.lazy.map(\.text).flatMap { $0.split(whereSeparator: \.isNewline) }
+            .first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }).map(String.init) ?? "附件对话"
+        return Button { locate(anchor) } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 8) {
+                    Label("文字对话", systemImage: "text.bubble").font(.callout.weight(.medium)).foregroundStyle(theme.ink)
+                    if let model = messages.first?.modelShortName { badge(model) }
+                    Spacer(minLength: 8)
+                    Text("\(turns) 轮").font(.caption.monospacedDigit()).foregroundStyle(theme.ink2)
+                    Image(systemName: "arrow.turn.up.left").font(.caption).foregroundStyle(theme.ink2)
+                }
+                Text(firstLine).lineLimit(2).font(.caption).foregroundStyle(theme.ink2)
+                if !assets.isEmpty {
+                    HStack(spacing: 5) {
+                        ForEach(Array(assets.prefix(4).enumerated()), id: \.offset) { _, asset in
+                            WorkspaceThumbnail(asset: asset, media: media, width: 42, height: 30)
+                        }
+                        if assets.count > 4 { Text("+\(assets.count - 4)").font(.caption.monospacedDigit()).foregroundStyle(theme.ink2) }
+                    }
+                    .accessibilityHidden(true)
+                }
+            }
+            .padding(11).frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.raised, in: .rect(cornerRadius: 9)).contentShape(.rect)
+        }
+        .buttonStyle(.plain).minicpmHoverHighlight(cornerRadius: 9)
+        .accessibilityHint("切回对话并定位到这段的开头")
+    }
+
+    private func modelSwitch(_ event: ModelSwitchEvent) -> some View {
+        HStack(spacing: 8) {
+            InstrumentHairline()
+            Button { locate(event.id) } label: {
+                HStack(spacing: 7) {
+                    Text("\(event.fromModelName) → \(event.toModelName)").lineLimit(1)
+                    Text(event.timestamp.formatted(date: .omitted, time: .shortened)).monospacedDigit().fixedSize()
+                }
+                .font(.caption).foregroundStyle(theme.ink2).padding(.horizontal, 9).padding(.vertical, 4)
+                .background(theme.sunken, in: .capsule).contentShape(.capsule)
+            }
+            .buttonStyle(.plain).accessibilityHint("切回对话并定位到这次模型切换")
+            InstrumentHairline()
+        }
+    }
+
+    private func liveBlock(_ recording: DualTrackRecordingRef?, anchor: UUID) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                Label("实时通话", systemImage: "waveform").font(.callout.weight(.medium)).foregroundStyle(theme.jade)
+                if let recording {
+                    Text(workspaceClock(Double(recording.durationSeconds))).font(.caption.monospacedDigit()).foregroundStyle(theme.ink)
+                    badge(transcriptionLabel(recording.transcriptionState))
+                } else {
+                    Text("无可回放录音").font(.caption).foregroundStyle(theme.ink2)
+                }
+                Spacer(minLength: 0)
+            }
+            if let recording { WorkspaceReplayWaveform(recording: recording, replay: replay).frame(maxWidth: 260) }
+            HStack(spacing: 12) {
+                Button("定位对话") { locate(anchor) }
+                    .buttonStyle(.plain).foregroundStyle(theme.jade)
+                    .padding(.horizontal, 4).padding(.vertical, 2).minicpmHoverHighlight(cornerRadius: 5)
+                if let recording, replay.bridge.seekReplay != nil || replay.bridge.toggleReplay != nil {
+                    Button("直接播放", systemImage: "play") {
+                        if let seek = replay.bridge.seekReplay { seek(recording, 0, true) }
+                        else if replay.progress?.recordingID != recording.id || replay.progress?.isPlaying != true {
+                            replay.bridge.toggleReplay?(recording)
+                        }
+                    }
+                    .buttonStyle(.plain).foregroundStyle(isLive ? theme.ink3 : theme.jade)
+                    .padding(.horizontal, 4).padding(.vertical, 2).minicpmHoverHighlight(cornerRadius: 5)
+                    .disabled(isLive)
+                }
+            }
+            .font(.caption)
+        }
+        .padding(11).frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.raised, in: .rect(cornerRadius: 9))
+    }
+
+    private func badge(_ text: String) -> some View {
+        Text(text).font(.caption2).foregroundStyle(theme.ink2).lineLimit(1)
+            .padding(.horizontal, 6).padding(.vertical, 3).background(theme.sunken, in: .capsule)
+    }
+
+    private func transcriptionLabel(_ state: SessionTranscriptionState) -> String {
+        switch state {
+        case .idle: "未转写"
+        case .transcribing: "转录中…"
+        case .completed: "已转写"
+        case .unavailable: "转写不可用"
+        }
+    }
+}

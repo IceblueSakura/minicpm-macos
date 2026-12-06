@@ -86,6 +86,11 @@ public enum MemoryFitLevel: String, Sendable, Equatable {
     case fits, tight, contextTooLong, modelTooLarge
 }
 
+public enum MemoryFitConstraint: Sendable, Equatable {
+    case lowHeadroom, fixedMemoryExceedsBudget, invalidContextLength, contextExceedsBudget
+    case modelContextLimit(maxTokens: Int)
+}
+
 public struct MemoryFitAssessment: Sendable, Equatable {
     public let level: MemoryFitLevel
     public let estimatedTotalBytes: UInt64
@@ -94,6 +99,15 @@ public struct MemoryFitAssessment: Sendable, Equatable {
     public let summaryText: String
     public let badgeLabel: String
     public let breakdown: UnifiedMemoryBreakdown
+    public let constraint: MemoryFitConstraint?
+    /// Largest positive context allowed by both the estimate and the model, or zero if none fits.
+    public let contextTokensWithinBudget: Int
+
+    /// Budget ruler uses physical (or explicitly simulated) capacity, not the safety threshold, as its axis.
+    public func deviceFraction(for bytes: UInt64) -> Double {
+        guard deviceMemoryBytes > 0 else { return 0 }
+        return Double(min(bytes, deviceMemoryBytes)) / Double(deviceMemoryBytes)
+    }
 }
 
 /// Planning estimates, not process or system measurements. `totalBytes` is the effective device cap.
@@ -127,18 +141,28 @@ public enum UnifiedMemoryEstimator {
         let level: MemoryFitLevel
         let summary: String
         let badge: String
+        let constraint: MemoryFitConstraint?
+        let tokensWithinBudget = min(max(0, profile.contextLengthMax),
+                                     Int(clamping: (memory.safeBudgetBytes - min(memory.baseBytes, memory.safeBudgetBytes)) / kvBytesPerToken(profile)))
         if memory.baseBytes > memory.safeBudgetBytes {
             (level, summary, badge) = (.modelTooLarge, "模型所需内存已超出当前设备的安全可用空间。", "内存不足")
+            constraint = .fixedMemoryExceedsBudget
         } else if nCtx <= 0 || nCtx > profile.contextLengthMax || memory.workloadBytes > memory.safeBudgetBytes {
             (level, summary, badge) = (.contextTooLong, "请调短对话记忆范围以适应当前内存。", "记忆偏长")
+            if nCtx <= 0 { constraint = .invalidContextLength }
+            else if nCtx > profile.contextLengthMax { constraint = .modelContextLimit(maxTokens: profile.contextLengthMax) }
+            else { constraint = .contextExceedsBudget }
         } else if Double(memory.workloadBytes) >= Double(memory.safeBudgetBytes) * 0.85 {
             (level, summary, badge) = (.tight, "可以运行，但可用内存余量较少。", "余量较紧")
+            constraint = .lowHeadroom
         } else {
             (level, summary, badge) = (.fits, "可在当前设备上顺畅运行。", "可运行")
+            constraint = nil
         }
         return MemoryFitAssessment(level: level, estimatedTotalBytes: memory.workloadBytes,
                                    safeBudgetBytes: memory.safeBudgetBytes, deviceMemoryBytes: memory.totalBytes,
-                                   summaryText: summary, badgeLabel: badge, breakdown: memory)
+                                   summaryText: summary, badgeLabel: badge, breakdown: memory,
+                                   constraint: constraint, contextTokensWithinBudget: tokensWithinBudget)
     }
 
     public static func breakdown(
@@ -148,12 +172,7 @@ public enum UnifiedMemoryEstimator {
         let total = simulatedMemoryCapGiB.map { saturatingMultiply(UInt64(max(0, $0)), bytesPerGiB) } ?? deviceMemoryBytes
         let budget = UInt64(Double(total) * (total >= 32 * bytesPerGiB ? 0.70 : 0.65))
         // Conservative planning coefficients for quantized KV; replace with measured/model-specific costs when available.
-        let bytesPerToken: UInt64 = switch profile.family {
-        case .textCode: 64 * 1024
-        case .visionDocs: 24 * 1024
-        case .omniDuplex: 96 * 1024
-        }
-        let kv = saturatingMultiply(UInt64(max(0, nCtx)), bytesPerToken)
+        let kv = saturatingMultiply(UInt64(max(0, nCtx)), kvBytesPerToken(profile))
         let shell: UInt64 = 128 * 1024 * 1024
         let workload = saturatingAdd(profile.estimatedWeightBytes, profile.estimatedVisionEncoderBytes, shell, kv)
         return UnifiedMemoryBreakdown(
@@ -162,6 +181,14 @@ public enum UnifiedMemoryEstimator {
             systemOtherBytes: total - budget, freeHeadroomBytes: budget - min(workload, budget),
             totalBytes: total, safeBudgetBytes: budget, isSimulatedCap: simulatedMemoryCapGiB != nil
         )
+    }
+
+    private static func kvBytesPerToken(_ profile: ModelProfile) -> UInt64 {
+        switch profile.family {
+        case .textCode: 64 * 1024
+        case .visionDocs: 24 * 1024
+        case .omniDuplex: 96 * 1024
+        }
     }
 
     fileprivate static func saturatingAdd(_ values: UInt64...) -> UInt64 {
@@ -184,11 +211,14 @@ public struct TurnAttachment: Identifiable, Codable, Sendable, Equatable {
     public let kind: Kind
     public let byteCount: UInt64
 
-    public init(id: UUID = UUID(), filename: String, kind: Kind, byteCount: UInt64) {
+    public let asset: MediaAssetRef?
+
+    public init(id: UUID = UUID(), filename: String, kind: Kind, byteCount: UInt64, asset: MediaAssetRef? = nil) {
         self.id = id
         self.filename = filename
         self.kind = kind
         self.byteCount = byteCount
+        self.asset = asset
     }
 }
 
@@ -295,13 +325,36 @@ public struct CapabilityGapPrompt: Identifiable, Sendable, Equatable {
 
 public enum TimelineEntry: Identifiable, Codable, Sendable, Equatable {
     case turnMessage(TurnMessage)
+    case liveSessionCard(DualTrackRecordingRef)
     case liveEntry(LiveTranscriptEntry)
+    case modelSwitch(ModelSwitchEvent)
 
     public var id: UUID {
         switch self {
         case .turnMessage(let message): message.id
+        case .liveSessionCard(let recording): recording.id
         case .liveEntry(let entry): entry.id
+        case .modelSwitch(let event): event.id
         }
+    }
+}
+
+public struct ModelSwitchEvent: Identifiable, Codable, Sendable, Equatable {
+    public let id: UUID
+    public let fromModelID: String
+    public let fromModelName: String
+    public let toModelID: String
+    public let toModelName: String
+    public let timestamp: Date
+
+    public init(id: UUID = UUID(), fromModelID: String, fromModelName: String,
+                toModelID: String, toModelName: String, timestamp: Date = .now) {
+        self.id = id
+        self.fromModelID = fromModelID
+        self.fromModelName = fromModelName
+        self.toModelID = toModelID
+        self.toModelName = toModelName
+        self.timestamp = timestamp
     }
 }
 
