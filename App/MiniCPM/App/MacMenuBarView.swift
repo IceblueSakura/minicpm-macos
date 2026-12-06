@@ -8,6 +8,7 @@ struct MacMenuBarView: View {
     @Environment(\.openSettings) private var openSettings
     let store: DuplexSessionStore
     let companion: MacCompanionPanelController
+    let prefs: AppPreferences
 
     private var modelStatus: String {
         if store.isActivelyCapturing { return "对话采集中" }
@@ -50,8 +51,20 @@ struct MacMenuBarView: View {
 
             Divider()
 
-            Button(companion.isVisible ? "隐藏桌面伴侣" : "显示桌面伴侣") { companion.toggle() }
-                .padding(.horizontal, 12)
+            Button(companion.isVisible ? "隐藏桌面伴侣" : "显示桌面伴侣") {
+                companion.configure(
+                    store: store,
+                    themeID: prefs.themeID,
+                    appearance: prefs.appearance,
+                    accentPreference: prefs.accentPreference,
+                    onOpenMainWindow: {
+                        openWindow(id: "main")
+                        NSApp.activate()
+                    }
+                )
+                companion.toggle()
+            }
+            .padding(.horizontal, 12)
             Button("打开主对话窗") { openWindow(id: "main"); NSApp.activate() }
                 .padding(.horizontal, 12)
             Button("性能监测器 (⌥⌘P)") { openWindow(id: "performance-monitor"); NSApp.activate() }

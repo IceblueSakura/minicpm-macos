@@ -1,0 +1,156 @@
+import Foundation
+import Testing
+@testable import MiniCPMDuplexCore
+
+@MainActor
+@Suite("Conversation Persistence & Multi-Conversation Invariants")
+struct ConversationPersistenceTests {
+    @Test("Ordinary conversation persists across store restarts")
+    func testOrdinaryConversationRoundTrip() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("minicpm-conv-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let runtime1 = SimulationRuntime()
+        let media1 = FakeMediaHost()
+        let store1 = DuplexSessionStore(runtime: runtime1, mediaHost: media1, platformVerified: runtime1.capabilities,
+                                        conversationsDirectory: dir)
+        try await store1.switchModel(to: ModelCatalog.omni45)
+        try await store1.startLiveSession()
+        runtime1.onEvent?(.decision(kind: .speak, text: "已为你记录要点", kv: nil, metrics: nil, unitSeq: 1, epoch: 0))
+        await store1.endLiveSession()
+
+        let convID = store1.activeConversationID
+        store1.draftText = "待发草稿"
+        try store1.createNewConversation()
+        #expect(store1.conversations.count == 2)
+
+        let runtime2 = SimulationRuntime()
+        let store2 = DuplexSessionStore(runtime: runtime2, mediaHost: FakeMediaHost(), platformVerified: runtime2.capabilities,
+                                        conversationsDirectory: dir)
+        #expect(store2.conversations.count == 1)
+        #expect(store2.activeConversationID == convID)
+        #expect(store2.transcript.count == 1)
+        #expect(store2.lastRecording != nil)
+        #expect(store2.draftText == "待发草稿")
+    }
+
+    @Test("I5: temporary conversation writes zero files and wipes on switch")
+    func testTemporaryConversationZeroDisk() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("minicpm-conv-i5-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let runtime = SimulationRuntime()
+        let media = FakeMediaHost()
+        let store = DuplexSessionStore(runtime: runtime, mediaHost: media, platformVerified: runtime.capabilities,
+                                       conversationsDirectory: dir)
+        store.isTemporary = true
+        try await store.switchModel(to: ModelCatalog.omni45)
+        try await store.startLiveSession()
+        runtime.onEvent?(.decision(kind: .speak, text: "私密内容", kv: nil, metrics: nil, unitSeq: 1, epoch: 0))
+        await store.endLiveSession()
+        store.draftText = "临时草稿"
+
+        try store.createNewConversation(isTemporary: false)
+        #expect(media.recorderOpenedCount == 0)
+        #expect(!FileManager.default.fileExists(atPath: dir.path))
+        #expect(store.conversations.count == 1)
+        #expect(store.timeline.isEmpty && store.draftText.isEmpty)
+    }
+
+    @Test("I9: conversation deletion supports undo and reclaims audio on commit")
+    func testConversationDeleteUndoAndCommit() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("minicpm-conv-i9-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let runtime = SimulationRuntime()
+        let media = FakeMediaHost()
+        let store = DuplexSessionStore(runtime: runtime, mediaHost: media, platformVerified: runtime.capabilities,
+                                       conversationsDirectory: dir)
+        try await store.switchModel(to: ModelCatalog.omni45)
+        try await store.startLiveSession()
+        runtime.onEvent?(.decision(kind: .speak, text: "通话内容", kv: nil, metrics: nil, unitSeq: 1, epoch: 0))
+        await store.endLiveSession()
+        let firstID = store.activeConversationID
+        let recording = try #require(store.lastRecording)
+
+        try store.deleteConversation(firstID)
+        #expect(store.pendingDeletionConversation?.summary.id == firstID)
+        #expect(store.activeConversationID != firstID)
+        #expect(media.reclaimedRecordings.isEmpty)
+
+        store.undoConversationDeletion()
+        #expect(store.pendingDeletionConversation == nil)
+        #expect(store.conversations.contains { $0.id == firstID })
+
+        try store.deleteConversation(firstID)
+        store.commitConversationDeletion()
+        #expect(media.reclaimedRecordings == [recording])
+        let deletedURL = dir.appendingPathComponent("\(firstID.uuidString.lowercased()).json")
+        #expect(!FileManager.default.fileExists(atPath: deletedURL.path))
+    }
+
+    @Test("Corrupt index and conversation files are skipped cleanly")
+    func testCorruptJsonResilience() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("minicpm-conv-corrupt-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let validID = UUID()
+        let validDoc = ConversationDocument(
+            id: validID,
+            title: "完好对话",
+            timeline: [.turnMessage(TurnMessage(role: .user, modelID: ModelCatalog.text15B.id,
+                                                modelShortName: ModelCatalog.text15B.shortName, text: "你好"))]
+        )
+        let persistence = ConversationPersistenceStore(directory: dir)
+        persistence.saveDocument(validDoc)
+
+        let corruptID = UUID()
+        try Data("{broken json".utf8).write(to: dir.appendingPathComponent("\(corruptID.uuidString.lowercased()).json"))
+        try Data("not an array".utf8).write(to: dir.appendingPathComponent("index.json"))
+
+        let store = DuplexSessionStore(runtime: SimulationRuntime(), mediaHost: FakeMediaHost(), conversationsDirectory: dir)
+        #expect(store.conversations.map(\.id) == [validID])
+        #expect(store.activeConversationID == validID)
+        #expect(store.messages.first?.text == "你好")
+        #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("\(corruptID.uuidString.lowercased()).json").path))
+    }
+
+    @Test("L4 & L5: browsing another conversation during live call stays read-only and routes live entries to live thread")
+    func testCrossConversationLiveIsolation() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("minicpm-conv-l4-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let runtime = SimulationRuntime()
+        let store = DuplexSessionStore(runtime: runtime, mediaHost: FakeMediaHost(), platformVerified: runtime.capabilities,
+                                       conversationsDirectory: dir)
+        try await store.switchModel(to: ModelCatalog.text15B)
+        store.draftText = "历史问题"
+        try await store.sendDraftMessage()
+        let historyID = store.activeConversationID
+
+        try store.createNewConversation()
+        let liveID = store.activeConversationID
+        try await store.switchModel(to: ModelCatalog.omni45)
+        try await store.startLiveSession()
+
+        try store.selectConversation(historyID)
+        #expect(store.isViewingOtherConversationDuringLive)
+        #expect(store.liveConversationID == liveID)
+
+        #expect(throws: StoreActionRejection.liveSessionBlocksGlobalSwitch) {
+            try store.deleteConversation(liveID)
+        }
+        await #expect(throws: StoreActionRejection.liveSessionBlocksGlobalSwitch) {
+            try await store.switchModel(to: ModelCatalog.text15B)
+        }
+
+        runtime.onEvent?(.decision(kind: .speak, text: "后台实时内容", kv: nil, metrics: nil, unitSeq: 1, epoch: 0))
+        #expect(store.transcript.isEmpty)
+
+        try store.returnToLiveConversation()
+        #expect(!store.isViewingOtherConversationDuringLive)
+        #expect(store.transcript.map(\.kind) == [.model(text: "后台实时内容", interrupted: false)])
+        await store.endLiveSession()
+    }
+}

@@ -10,17 +10,20 @@ public struct DuplexInspectorView: View {
     private let onOpenPerformanceMonitor: (() -> Void)?
     private let onChooseVoiceFile: (() -> Void)?
     private let onResetDefaultVoice: (() -> Void)?
+    private let onReloadModel: (() -> Void)?
 
     public init(
         store: DuplexSessionStore,
         onOpenPerformanceMonitor: (() -> Void)? = nil,
         onChooseVoiceFile: (() -> Void)? = nil,
-        onResetDefaultVoice: (() -> Void)? = nil
+        onResetDefaultVoice: (() -> Void)? = nil,
+        onReloadModel: (() -> Void)? = nil
     ) {
         self.store = store
         self.onOpenPerformanceMonitor = onOpenPerformanceMonitor
         self.onChooseVoiceFile = onChooseVoiceFile
         self.onResetDefaultVoice = onResetDefaultVoice
+        self.onReloadModel = onReloadModel
     }
 
     public var body: some View {
@@ -43,7 +46,7 @@ public struct DuplexInspectorView: View {
                                               onResetDefaultVoice: onResetDefaultVoice)
                     }
                 }
-                InstrumentSection(title: "运行参数") { InspectorTuningControls(store: store) }
+                InstrumentSection(title: "运行参数") { InspectorTuningControls(store: store, onReloadModel: onReloadModel) }
             }
             .padding(16).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -101,18 +104,27 @@ private struct InspectorWaterfallSection: View {
         let tech = store.showsTechInfo
         let live = liveStages(technical: tech)
         let turn = turnStages(technical: tech)
-        if !live.isEmpty {
+        let hasTurnMetrics = !turn.isEmpty || store.latestTurnMetrics?.ttftMs != nil || store.latestTurnMetrics?.tokensPerSec != nil
+        let preferTurn = store.lastTelemetrySource == .turn && hasTurnMetrics
+        if preferTurn {
+            turnSection(turn: turn, tech: tech)
+        } else if !live.isEmpty {
             Text(tech ? "最近实时单元 · 分阶段实测" : "最近一次实时响应耗时").font(.caption).foregroundStyle(theme.ink2)
             InstrumentStackChart(title: "实时耗时", unit: "ms", segments: live)
-        } else if !turn.isEmpty || store.latestTurnMetrics?.ttftMs != nil || store.latestTurnMetrics?.tokensPerSec != nil {
-            Text("最近文字回复").font(.caption).foregroundStyle(theme.ink2)
-            if !turn.isEmpty { InstrumentStackChart(title: "回复耗时", unit: "ms", segments: turn) }
-            if let first = store.latestTurnMetrics?.ttftMs { inspectorReading("首字等待", InstrumentText.ms(first), theme: theme) }
-            if let rate = store.latestTurnMetrics?.tokensPerSec {
-                inspectorReading("生成速度", tech ? InstrumentText.rate(rate) : "\(InstrumentText.number(rate, digits: 1)) 字/秒", theme: theme)
-            }
+        } else if hasTurnMetrics {
+            turnSection(turn: turn, tech: tech)
         } else {
             Text("开始对话或实时通话后显示耗时详情").font(.caption).foregroundStyle(theme.ink2)
+        }
+    }
+
+    @ViewBuilder
+    private func turnSection(turn: [InstrumentSegment], tech: Bool) -> some View {
+        Text("最近文字回复").font(.caption).foregroundStyle(theme.ink2)
+        if !turn.isEmpty { InstrumentStackChart(title: "回复耗时", unit: "ms", segments: turn) }
+        if let first = store.latestTurnMetrics?.ttftMs { inspectorReading("首字等待", InstrumentText.ms(first), theme: theme) }
+        if let rate = store.latestTurnMetrics?.tokensPerSec {
+            inspectorReading("生成速度", tech ? InstrumentText.rate(rate) : "\(InstrumentText.number(rate, digits: 1)) 字/秒", theme: theme)
         }
     }
 
@@ -153,10 +165,11 @@ private struct InspectorContextSection: View {
             InstrumentSegment("对话历史", Double(used - system), theme.chartBlue),
             InstrumentSegment("剩余空间", Double(remaining), theme.sunken)
         ].compactMap { $0 }
+        let pct = kv.capacity > 0 ? Int((Double(used) / Double(kv.capacity) * 100).rounded()) : 0
         VStack(alignment: .leading, spacing: 7) {
-            inspectorReading("已用 / 总容量", "\(kv.used.formatted()) / \(kv.capacity.formatted())", theme: theme)
+            inspectorReading("已用 / 总容量", "\(kv.used.formatted()) / \(kv.capacity.formatted()) (\(pct)%)", theme: theme)
             InstrumentStackChart(title: showsTechInfo ? "KV 上下文分配" : "对话记忆分配",
-                                 unit: showsTechInfo ? "token" : "字", segments: segments)
+                                 unit: showsTechInfo ? "token" : "记忆槽位", segments: segments)
             if kv.droppedTurns > 0 { inspectorReading("自动遗忘轮数", kv.droppedTurns.formatted(), theme: theme) }
             if let units = kv.rolledBackUnits, units > 0 { inspectorReading("打断回退", units.formatted(), theme: theme) }
             if showsTechInfo, let revision = kv.revision, revision > 0 { inspectorReading("修订号", revision.formatted(), theme: theme) }
@@ -209,16 +222,18 @@ private struct InspectorVoiceSection: View {
     let onResetDefaultVoice: (() -> Void)?
 
     var body: some View {
-        inspectorReading("当前音色", store.voiceState?.displayName ?? "默认音色", numeric: false, theme: theme)
+        let currentName = store.voiceState?.displayName ?? "默认参考音色"
+        let hasCustomVoice = store.voiceState != nil && currentName != "默认参考音色"
+        inspectorReading("当前音色", currentName, numeric: false, theme: theme)
         if let ms = store.voiceState?.lastTransitionMs {
             inspectorReading("切换耗时", InstrumentText.ms(ms), theme: theme)
         }
-        if onChooseVoiceFile != nil || (store.voiceState != nil && onResetDefaultVoice != nil) {
+        if onChooseVoiceFile != nil || (hasCustomVoice && onResetDefaultVoice != nil) {
             HStack(spacing: 8) {
                 if let onChooseVoiceFile {
                     Button("更换音色…", action: onChooseVoiceFile)
                 }
-                if store.voiceState != nil, let onResetDefaultVoice {
+                if hasCustomVoice, let onResetDefaultVoice {
                     Button("恢复默认", action: onResetDefaultVoice)
                 }
             }

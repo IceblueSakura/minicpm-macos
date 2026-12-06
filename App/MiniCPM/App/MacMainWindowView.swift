@@ -2,49 +2,105 @@ import AppKit
 import MiniCPMDesign
 import MiniCPMDuplexCore
 import MiniCPMDuplexUI
+import MiniCPMMacMedia
+import Observation
 import SwiftUI
 
 struct MacMainWindowView: View {
     @Environment(\.openWindow) private var openWindow
     @SceneStorage("mac.showsInspector") private var showsInspector = false
+    @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var actionErrorMessage: String?
     @State private var isPerformingVoiceAction = false
+    @State private var audioPlayer: DualTrackAudioPlayer?
+    @State private var simulatedReplay = SimulatedReplayController()
+    @State private var cachedReplay: (id: UUID, samples: [WaveBarSample])?
     let launch: LaunchArguments
     let prefs: AppPreferences
     let store: DuplexSessionStore
+    let savedModels: SavedModelDirectoryStore
     let companion: MacCompanionPanelController
 
     var body: some View {
-        LiveWorkspaceView(
-            store: store,
-            onChooseModelDirectory: {
-                Task {
-                    if let message = await MacDesktopActions.pickModelDirectory(store: store) {
-                        actionErrorMessage = message
+        let isSim = store.runtime is SimulationRuntime
+        let progress = isSim ? simulatedReplay.progress : audioPlayer?.currentProgress
+        let samples = (cachedReplay?.id == store.lastRecording?.id ? cachedReplay?.samples : nil) ?? []
+
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            ConversationSidebarView(
+                store: store,
+                onOpenPerformanceMonitor: openPerformanceMonitor,
+                onDeleteConversation: deleteConversation
+            )
+            .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 280)
+        } detail: {
+            LiveWorkspaceView(
+                store: store,
+                onChooseModelDirectory: {
+                    Task {
+                        if let message = await MacDesktopActions.pickModelDirectory(store: store, savedStore: savedModels) {
+                            actionErrorMessage = message
+                        }
                     }
-                }
-            },
-            onToggleCompanionHUD: toggleCompanion,
-            onOpenPerformanceMonitor: openPerformanceMonitor,
-            onCaptureHDScreenFrame: {
-                try await MacDesktopActions.captureHDScreenFrame(isSimulation: store.runtime is SimulationRuntime)
-            },
-            onChooseHDImageFrame: {
-                try await MacDesktopActions.chooseHDImageFrame()
-            }
-        )
-        .frame(minWidth: 680, minHeight: 520)
+                },
+                onToggleCompanionHUD: toggleCompanion,
+                onOpenPerformanceMonitor: openPerformanceMonitor,
+                onCaptureHDScreenFrame: {
+                    try await MacDesktopActions.captureHDScreenFrame(isSimulation: isSim)
+                },
+                onChooseHDImageFrame: {
+                    try await MacDesktopActions.chooseHDImageFrame()
+                },
+                replyFont: prefs.replyFont,
+                savedModelFolderName: isSim ? nil : savedModels.savedInfo?.folderName,
+                onLoadSavedModel: {
+                    Task {
+                        if let message = await MacDesktopActions.loadSavedDirectory(store: store, savedStore: savedModels) {
+                            actionErrorMessage = message
+                        }
+                    }
+                },
+                onReloadModel: {
+                    Task {
+                        if let message = await MacDesktopActions.reloadCurrentDirectory(store: store, savedStore: savedModels) {
+                            actionErrorMessage = message
+                        }
+                    }
+                },
+                replayProgress: progress,
+                replaySamples: samples,
+                onToggleReplay: toggleReplay,
+                onStopReplay: stopReplay
+            )
+        }
+        .frame(minWidth: 780, minHeight: 520)
+        .background(MainWindowVisibilityObserver { visible in
+            companion.setMainWindowVisible(visible)
+        })
         .inspector(isPresented: $showsInspector) {
             DuplexInspectorView(
                 store: store,
                 onOpenPerformanceMonitor: openPerformanceMonitor,
                 onChooseVoiceFile: { runVoice { try await MacDesktopActions.pickVoiceFile(store: store) } },
-                onResetDefaultVoice: { runVoice { try await MacDesktopActions.resetDefaultVoice(store: store) } }
+                onResetDefaultVoice: { runVoice { try await MacDesktopActions.resetDefaultVoice(store: store) } },
+                onReloadModel: {
+                    Task {
+                        if let message = await MacDesktopActions.reloadCurrentDirectory(store: store, savedStore: savedModels) {
+                            actionErrorMessage = message
+                        }
+                    }
+                }
             )
             .inspectorColumnWidth(min: 260, ideal: 296, max: 360)
         }
         .toolbar {
             ToolbarItemGroup {
+                Button("新建对话", systemImage: "square.and.pencil") {
+                    try? store.createNewConversation()
+                }
+                .disabled(store.isGeneratingTurn)
+                .help("新建对话 (⌘N)")
+
                 Button("临时对话", systemImage: "eye.slash") {
                     if !store.isLiveNonEnded { store.isTemporary.toggle() }
                 }
@@ -66,7 +122,17 @@ struct MacMainWindowView: View {
         } message: { message in
             Text(message)
         }
+        .onChange(of: store.isLiveNonEnded) { _, _ in
+            companion.syncAutoPresence()
+        }
+        .onChange(of: store.lastRecording) { _, next in
+            refreshReplaySamples(for: next)
+        }
         .task {
+            if audioPlayer == nil, !(store.runtime is SimulationRuntime) {
+                audioPlayer = DualTrackAudioPlayer(recordingsDirectory: MacDesktopActions.recordingsDirectory())
+            }
+            refreshReplaySamples(for: store.lastRecording)
             configureCompanion()
             if launch.contains("-inspector") { showsInspector = true }
             if launch.contains("-perf") { openPerformanceMonitor() }
@@ -80,6 +146,46 @@ struct MacMainWindowView: View {
                 try? await store.loadModel(request)
             }
         }
+    }
+
+    private func toggleReplay(_ ref: DualTrackRecordingRef) {
+        if store.runtime is SimulationRuntime {
+            simulatedReplay.toggle(ref)
+            return
+        }
+        guard let player = audioPlayer else { return }
+        do {
+            try player.togglePlayPause(ref)
+        } catch {
+            actionErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func stopReplay() {
+        simulatedReplay.stop()
+        audioPlayer?.stop()
+    }
+
+    private func refreshReplaySamples(for ref: DualTrackRecordingRef?) {
+        guard let ref else {
+            cachedReplay = nil
+            stopReplay()
+            return
+        }
+        if store.runtime is SimulationRuntime {
+            let bars = (0..<72).map { index in
+                let you = Double((index * 7 + 3) % 11) / 14.0
+                let model = Double((index * 5 + 1) % 13) / 15.0
+                return WaveBarSample(you: you, model: model, overlap: you > 0.45 && model > 0.45)
+            }
+            cachedReplay = (ref.id, bars)
+            return
+        }
+        guard let player = audioPlayer else { return }
+        let bars = player.waveformSamples(for: ref, barCount: 72).map {
+            WaveBarSample(you: $0.you, model: $0.model, overlap: $0.overlap, frameTick: $0.frameTick)
+        }
+        cachedReplay = (ref.id, bars)
     }
 
     private func openPerformanceMonitor() {
@@ -113,6 +219,25 @@ struct MacMainWindowView: View {
         )
     }
 
+    private func deleteConversation(_ id: UUID) {
+        if store.activeConversationID == id {
+            stopReplay()
+        }
+        do {
+            try store.deleteConversation(id)
+        } catch {
+            actionErrorMessage = error.localizedDescription
+            return
+        }
+        guard let deletedID = store.pendingDeletionConversation?.summary.id else { return }
+        Task { [store] in
+            do { try await Task.sleep(for: .seconds(7)) } catch { return }
+            if store.pendingDeletionConversation?.summary.id == deletedID {
+                store.commitConversationDeletion()
+            }
+        }
+    }
+
     private func toggleCompanion() {
         configureCompanion()
         companion.toggle()
@@ -128,6 +253,124 @@ struct MacMainWindowView: View {
             } catch is CancellationError {
             } catch {
                 actionErrorMessage = error.localizedDescription
+            }
+        }
+    }
+}
+
+@MainActor
+@Observable
+private final class SimulatedReplayController {
+    private(set) var progress: RecordingPlaybackProgress?
+    @ObservationIgnored private var timerTask: Task<Void, Never>?
+
+    func toggle(_ ref: DualTrackRecordingRef) {
+        if let current = progress, current.recordingID == ref.id {
+            if current.isPlaying {
+                pause()
+            } else {
+                resume(current)
+            }
+            return
+        }
+        let fresh = RecordingPlaybackProgress(recordingID: ref.id, isPlaying: true, elapsedSeconds: 0, durationSeconds: Double(max(1, ref.durationSeconds)))
+        progress = fresh
+        runTimer()
+    }
+
+    func pause() {
+        timerTask?.cancel()
+        timerTask = nil
+        if let current = progress {
+            progress = RecordingPlaybackProgress(recordingID: current.recordingID, isPlaying: false,
+                                                 elapsedSeconds: current.elapsedSeconds, durationSeconds: current.durationSeconds)
+        }
+    }
+
+    private func resume(_ current: RecordingPlaybackProgress) {
+        progress = RecordingPlaybackProgress(recordingID: current.recordingID, isPlaying: true,
+                                             elapsedSeconds: current.elapsedSeconds, durationSeconds: current.durationSeconds)
+        runTimer()
+    }
+
+    func stop() {
+        timerTask?.cancel()
+        timerTask = nil
+        progress = nil
+    }
+
+    private func runTimer() {
+        timerTask?.cancel()
+        timerTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                guard let self, let current = self.progress, current.isPlaying else { return }
+                let next = current.elapsedSeconds + 0.1
+                if next >= current.durationSeconds {
+                    self.stop()
+                    return
+                }
+                self.progress = RecordingPlaybackProgress(recordingID: current.recordingID, isPlaying: true,
+                                                          elapsedSeconds: next, durationSeconds: current.durationSeconds)
+            }
+        }
+    }
+}
+
+private struct MainWindowVisibilityObserver: NSViewRepresentable {
+    let onChange: @MainActor (Bool) -> Void
+
+    func makeNSView(context: Context) -> ObserverView {
+        let view = ObserverView()
+        view.onChange = onChange
+        return view
+    }
+
+    func updateNSView(_ nsView: ObserverView, context: Context) {
+        nsView.onChange = onChange
+    }
+
+    final class ObserverView: NSView {
+        var onChange: (@MainActor (Bool) -> Void)?
+        private var observers: [NSObjectProtocol] = []
+        private weak var observedWindow: NSWindow?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            clearObservers()
+            guard let window else {
+                Task { @MainActor in onChange?(false) }
+                return
+            }
+            observedWindow = window
+            let center = NotificationCenter.default
+            let names: [Notification.Name] = [
+                NSWindow.didBecomeKeyNotification,
+                NSWindow.didMiniaturizeNotification,
+                NSWindow.didDeminiaturizeNotification,
+                NSWindow.willCloseNotification
+            ]
+            for name in names {
+                observers.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] notification in
+                    let isVisible = notification.name != NSWindow.didMiniaturizeNotification &&
+                        notification.name != NSWindow.willCloseNotification
+                    Task { @MainActor in self?.onChange?(isVisible) }
+                })
+            }
+            let visibleNow = window.isVisible && !window.isMiniaturized
+            Task { @MainActor in onChange?(visibleNow) }
+        }
+
+        private func clearObservers() {
+            for observer in observers {
+                NotificationCenter.default.removeObserver(observer)
+            }
+            observers.removeAll()
+        }
+
+        isolated deinit {
+            for observer in observers {
+                NotificationCenter.default.removeObserver(observer)
             }
         }
     }

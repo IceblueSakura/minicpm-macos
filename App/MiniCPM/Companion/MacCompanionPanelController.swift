@@ -8,22 +8,51 @@ import SwiftUI
 /// Non-activating floating NSPanel hosting the Desktop Companion HUD.
 /// Full-Screen Space policy: `.moveToActiveSpace` when idle; upgrades to `.canJoinAllSpaces` + `.fullScreenAuxiliary`
 /// while actively capturing (L1) or explicitly summoned by the user.
+/// Auto-presence policy (A1): never duplicate-pop while the main window is active in foreground;
+/// auto-surface collapsed capsule when a live session runs while main window is unfocused/minimized/closed.
 @MainActor
 @Observable
 final class MacCompanionPanelController {
     private(set) var isVisible = false
     var isExpanded = true
+    private var pinnedByUser = false
     private var explicitlySummoned = false
+    private var isAppActive = true
+    private var isMainWindowVisible = true
 
     @ObservationIgnored private var panel: CompanionFloatingPanel?
     @ObservationIgnored private var hostingView: NSHostingView<CompanionPanelRootView>?
     @ObservationIgnored private weak var store: DuplexSessionStore?
     @ObservationIgnored private var onOpenMainWindow: (@MainActor () -> Void)?
     @ObservationIgnored private var onQuickScreenshot: (@MainActor () -> Void)?
+    @ObservationIgnored private var appObservers: [NSObjectProtocol] = []
 
     private var themeID = ThemeCatalog.defaultID
     private var appearance: AppAppearance = .system
     private var accentPreference: AccentPreference = .system
+
+    init() {
+        isAppActive = NSApp?.isActive ?? true
+        let center = NotificationCenter.default
+        appObservers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.isAppActive = true
+                self?.syncAutoPresence()
+            }
+        })
+        appObservers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.isAppActive = false
+                self?.syncAutoPresence()
+            }
+        })
+    }
+
+    isolated deinit {
+        for observer in appObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
 
     func configure(
         store: DuplexSessionStore,
@@ -39,8 +68,11 @@ final class MacCompanionPanelController {
         self.appearance = appearance
         self.accentPreference = accentPreference
         self.onOpenMainWindow = onOpenMainWindow
-        self.onQuickScreenshot = onQuickScreenshot
+        if let onQuickScreenshot {
+            self.onQuickScreenshot = onQuickScreenshot
+        }
         refreshPanelContent(rebuildRoot: storeChanged)
+        syncAutoPresence()
     }
 
     func updateTheme(themeID: String, appearance: AppAppearance, accentPreference: AccentPreference) {
@@ -50,13 +82,36 @@ final class MacCompanionPanelController {
         panel?.appearance = appearance.nsAppearance
     }
 
+    func setMainWindowVisible(_ visible: Bool) {
+        guard isMainWindowVisible != visible else { return }
+        isMainWindowVisible = visible
+        syncAutoPresence()
+    }
+
+    func syncAutoPresence() {
+        let isLive = store?.isLiveNonEnded ?? false
+        let foregroundMain = isAppActive && isMainWindowVisible
+        if isLive && !foregroundMain {
+            if !isVisible {
+                show(expanded: false, summonedByUser: false)
+            }
+        } else if !pinnedByUser && isVisible {
+            hide()
+        }
+    }
+
     func toggle() {
         if isVisible { hide() } else { show(summonedByUser: true) }
     }
 
     func show(expanded: Bool? = nil, summonedByUser: Bool = true) {
         if let expanded { isExpanded = expanded }
-        explicitlySummoned = summonedByUser
+        if summonedByUser {
+            pinnedByUser = true
+            explicitlySummoned = true
+        } else {
+            explicitlySummoned = false
+        }
         let panel = ensurePanel()
         syncSpaceBehavior()
         refreshPanelFrame()
@@ -65,6 +120,7 @@ final class MacCompanionPanelController {
     }
 
     func hide() {
+        pinnedByUser = false
         explicitlySummoned = false
         panel?.orderOut(nil)
         isVisible = false
@@ -173,7 +229,8 @@ private struct CompanionPanelRootView: View {
                 ),
                 onOpenMainWindow: { controller.openMainWindow() },
                 onCloseHUD: { controller.hide() },
-                onQuickScreenshot: controller.hasQuickScreenshotHandler ? { controller.invokeQuickScreenshot() } : nil
+                onQuickScreenshot: controller.hasQuickScreenshotHandler ? { controller.invokeQuickScreenshot() } : nil,
+                onIntrinsicSizeChanged: { controller.refreshPanelFrame() }
             )
             .padding(14)
             .minicpmTheme(
@@ -183,6 +240,9 @@ private struct CompanionPanelRootView: View {
             )
             .onChange(of: store.isActivelyCapturing) { _, _ in
                 controller.syncSpaceBehavior()
+            }
+            .onChange(of: store.isLiveNonEnded) { _, _ in
+                controller.syncAutoPresence()
             }
         }
     }

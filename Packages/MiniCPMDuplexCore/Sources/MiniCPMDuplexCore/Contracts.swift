@@ -58,8 +58,28 @@ public enum RuntimeEvent: Sendable, Equatable {
     case suspended(kv: LiveKvTelemetry?, epoch: UInt64? = nil)
     case resumed(kv: LiveKvTelemetry?, helperFootprintBytes: UInt64?, epoch: UInt64? = nil)
     case closed(summary: LiveSessionSummary?, helperFootprintBytes: UInt64?)
+    case commandRejected(op: String, reason: String)
     case faulted(quarantined: Bool, reason: String)
     case processReaped
+}
+
+public struct RecordingPlaybackProgress: Sendable, Equatable {
+    public let recordingID: UUID
+    public let isPlaying: Bool
+    public let elapsedSeconds: Double
+    public let durationSeconds: Double
+
+    public init(recordingID: UUID, isPlaying: Bool, elapsedSeconds: Double, durationSeconds: Double) {
+        self.recordingID = recordingID
+        self.isPlaying = isPlaying
+        self.elapsedSeconds = elapsedSeconds
+        self.durationSeconds = durationSeconds
+    }
+
+    public var progress: Double {
+        guard durationSeconds > 0 else { return 0 }
+        return min(1, max(0, elapsedSeconds / durationSeconds))
+    }
 }
 
 public enum DecisionOutcome: String, Sendable, Equatable {
@@ -179,6 +199,8 @@ public protocol MediaHost: AnyObject {
     var onPlayedFramesAdvanced: (@MainActor (_ unitSeq: UInt64, _ epoch: UInt64, _ playedFrames: UInt64) -> Void)? { get set }
 
     func startAudioCapture(isTemporary: Bool) throws
+    func pauseAudioCapture()
+    func resumeAudioCapture() throws
     func stopAudioCapture()
     func setMicMuted(_ muted: Bool)
     func enqueueModelPlayback(_ pcm24k: Data, unitSeq: UInt64, epoch: UInt64)
@@ -186,4 +208,9 @@ public protocol MediaHost: AnyObject {
     func flushPlaybackImmediately()
     func finalizeRecording() -> DualTrackRecordingRef?
     func reclaimRecording(_ ref: DualTrackRecordingRef)
+}
+
+public extension MediaHost {
+    func pauseAudioCapture() { stopAudioCapture() }
+    func resumeAudioCapture() throws { try startAudioCapture(isTemporary: false) }
 }

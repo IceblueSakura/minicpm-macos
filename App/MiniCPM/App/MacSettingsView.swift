@@ -33,6 +33,11 @@ struct MacSettingsView: View {
                             Text("跟随系统").tag(AccentPreference.system)
                             Text("跟随主题").tag(AccentPreference.theme)
                         }
+                        Picker("回答字体", selection: $prefs.replyFont) {
+                            Text("系统字体").tag(ReplyFont.system)
+                            Text("更纱黑体").tag(ReplyFont.sarasa)
+                            Text("思源宋体").tag(ReplyFont.notoSerif)
+                        }
                     }
                     Section("主题（纸与器）") {
                         ThemeSwatchGrid(selection: $prefs.themeID)

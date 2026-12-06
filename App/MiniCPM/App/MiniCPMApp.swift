@@ -26,15 +26,78 @@ struct LaunchArguments {
 @MainActor
 @Observable
 final class AppPreferences {
-    var themeID: String = ThemeCatalog.defaultID
-    var appearance: AppAppearance = .system
-    var accentPreference: AccentPreference = .system
-    var keepInMenuBar: Bool = true
+    private enum Keys {
+        static let themeID = "minicpm.prefs.themeID"
+        static let appearance = "minicpm.prefs.appearance"
+        static let accentPreference = "minicpm.prefs.accentPreference"
+        static let keepInMenuBar = "minicpm.prefs.keepInMenuBar"
+        static let replyFont = "minicpm.prefs.replyFont"
+        static let showsTechInfo = "minicpm.prefs.showsTechInfo"
+    }
 
-    init(launch: LaunchArguments = LaunchArguments()) {
-        if let t = launch.flagValue("-theme") { themeID = ThemeCatalog.resolve(t).id }
-        if let a = launch.flagValue("-appearance").flatMap(AppAppearance.init(rawValue:)) { appearance = a }
-        if let acc = launch.flagValue("-accent").flatMap(AccentPreference.init(rawValue:)) { accentPreference = acc }
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var themeFromLaunch = false
+    @ObservationIgnored private var appearanceFromLaunch = false
+    @ObservationIgnored private var accentFromLaunch = false
+
+    var themeID: String {
+        didSet {
+            if !themeFromLaunch { defaults.set(themeID, forKey: Keys.themeID) }
+        }
+    }
+    var appearance: AppAppearance {
+        didSet {
+            if !appearanceFromLaunch { defaults.set(appearance.rawValue, forKey: Keys.appearance) }
+        }
+    }
+    var accentPreference: AccentPreference {
+        didSet {
+            if !accentFromLaunch { defaults.set(accentPreference.rawValue, forKey: Keys.accentPreference) }
+        }
+    }
+    var keepInMenuBar: Bool {
+        didSet { defaults.set(keepInMenuBar, forKey: Keys.keepInMenuBar) }
+    }
+    var replyFont: ReplyFont {
+        didSet { defaults.set(replyFont.rawValue, forKey: Keys.replyFont) }
+    }
+
+    init(launch: LaunchArguments = LaunchArguments(), defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let savedTheme = defaults.string(forKey: Keys.themeID).map { ThemeCatalog.resolve($0).id } ?? ThemeCatalog.defaultID
+        let savedAppearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .system
+        let savedAccent = defaults.string(forKey: Keys.accentPreference).flatMap(AccentPreference.init(rawValue:)) ?? .system
+        let savedKeep = defaults.object(forKey: Keys.keepInMenuBar) as? Bool ?? true
+        let savedFont = defaults.string(forKey: Keys.replyFont).flatMap(ReplyFont.init(rawValue:)) ?? .system
+
+        if let t = launch.flagValue("-theme") {
+            themeFromLaunch = true
+            self.themeID = ThemeCatalog.resolve(t).id
+        } else {
+            self.themeID = savedTheme
+        }
+        if let a = launch.flagValue("-appearance").flatMap(AppAppearance.init(rawValue:)) {
+            appearanceFromLaunch = true
+            self.appearance = a
+        } else {
+            self.appearance = savedAppearance
+        }
+        if let acc = launch.flagValue("-accent").flatMap(AccentPreference.init(rawValue:)) {
+            accentFromLaunch = true
+            self.accentPreference = acc
+        } else {
+            self.accentPreference = savedAccent
+        }
+        self.keepInMenuBar = savedKeep
+        self.replyFont = savedFont
+    }
+
+    func savedShowsTechInfo() -> Bool {
+        defaults.object(forKey: Keys.showsTechInfo) as? Bool ?? true
+    }
+
+    func saveShowsTechInfo(_ value: Bool) {
+        defaults.set(value, forKey: Keys.showsTechInfo)
     }
 }
 
@@ -51,7 +114,9 @@ struct MiniCPMApp: App {
     private let launch = LaunchArguments()
     @State private var prefs: AppPreferences
     @State private var store: DuplexSessionStore
+    @State private var savedModels = SavedModelDirectoryStore()
     @State private var companion = MacCompanionPanelController()
+    @State private var lifecycleMonitor = MacSystemLifecycleMonitor()
     @State private var showsMenuBarItem = true
 
     init() {
@@ -69,21 +134,21 @@ struct MiniCPMApp: App {
                 mediaHost: FakeMediaHost(),
                 simulatedMemoryCapGiB: launch.contains("-cap16") ? 16 : nil
             )
+            createdStore.showsTechInfo = initialPrefs.savedShowsTechInfo()
             sim.seedShowcaseHistory(into: createdStore)
             _store = State(initialValue: createdStore)
             return
         }
 
         let adapter = OmniDuplexAdapter()
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let recordingsDir = appSupport.appendingPathComponent("MiniCPM/Recordings", isDirectory: true)
-        let mediaHost = MacAudioHost(recordingsDirectory: recordingsDir)
+        let mediaHost = MacAudioHost(recordingsDirectory: MacDesktopActions.recordingsDirectory())
         let createdStore = DuplexSessionStore(
             runtime: adapter,
             mediaHost: mediaHost,
-            platformVerified: [.liveVoice, .visionStillFrame, .screenSharing, .duplexTextInject, .voiceCloning, .localDirectoryImport]
+            platformVerified: [.liveVoice, .visionStillFrame, .screenSharing, .duplexTextInject, .voiceCloning, .localDirectoryImport],
+            conversationsDirectory: MacDesktopActions.conversationsDirectory()
         )
+        createdStore.showsTechInfo = initialPrefs.savedShowsTechInfo()
         adapter.onSystemPressureChanged = { [weak createdStore] level in
             Task { await createdStore?.applySystemPressure(level) }
         }
@@ -102,7 +167,7 @@ struct MiniCPMApp: App {
 
     var body: some Scene {
         Window("MiniCPM", id: "main") {
-            MacMainWindowView(launch: launch, prefs: prefs, store: store, companion: companion)
+            MacMainWindowView(launch: launch, prefs: prefs, store: store, savedModels: savedModels, companion: companion)
                 .minicpmTheme(themeID: prefs.themeID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
                 .onChange(of: prefs.keepInMenuBar, initial: true) { _, keeps in
                     showsMenuBarItem = keeps
@@ -111,6 +176,13 @@ struct MiniCPMApp: App {
                 .onChange(of: prefs.themeID, initial: true) { _, _ in syncCompanionTheme() }
                 .onChange(of: prefs.appearance, initial: true) { _, _ in syncCompanionTheme() }
                 .onChange(of: prefs.accentPreference, initial: true) { _, _ in syncCompanionTheme() }
+                .onChange(of: store.showsTechInfo) { _, next in
+                    prefs.saveShowsTechInfo(next)
+                }
+                .onChange(of: store.lifecycle, initial: true) { _, next in
+                    lifecycleMonitor.startObserving(store: store)
+                    lifecycleMonitor.syncSleepAssertion(isActive: next == .active)
+                }
         }
         .defaultSize(width: 1200, height: 780)
         .defaultLaunchBehavior(.presented)
@@ -129,7 +201,7 @@ struct MiniCPMApp: App {
         }
 
         MenuBarExtra("MiniCPM", systemImage: "waveform", isInserted: $showsMenuBarItem) {
-            MacMenuBarView(store: store, companion: companion)
+            MacMenuBarView(store: store, companion: companion, prefs: prefs)
                 .minicpmTheme(themeID: prefs.themeID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
         }
         .menuBarExtraStyle(.window)
@@ -147,6 +219,14 @@ private struct MiniCPMCommands: Commands {
     let prefs: AppPreferences
 
     var body: some Commands {
+        CommandGroup(after: .newItem) {
+            Button("新建对话") {
+                try? store.createNewConversation()
+            }
+            .keyboardShortcut("n", modifiers: .command)
+            .disabled(store.isGeneratingTurn)
+        }
+
         CommandGroup(before: .sidebar) {
             Button(companion.isVisible ? "隐藏桌面伴侣" : "显示桌面伴侣") {
                 companion.configure(
@@ -157,6 +237,18 @@ private struct MiniCPMCommands: Commands {
                     onOpenMainWindow: {
                         openWindow(id: "main")
                         NSApp.activate()
+                    },
+                    onQuickScreenshot: {
+                        Task {
+                            do {
+                                let jpeg = try await MacDesktopActions.captureHDScreenFrame(
+                                    isSimulation: store.runtime is SimulationRuntime
+                                )
+                                try await store.sendHDVisionFrame(jpeg, maxSliceNums: 4, note: nil)
+                            } catch is CancellationError {
+                            } catch {
+                            }
+                        }
                     }
                 )
                 companion.toggle()

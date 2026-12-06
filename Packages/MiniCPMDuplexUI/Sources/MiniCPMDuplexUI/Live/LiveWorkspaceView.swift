@@ -11,7 +11,6 @@ public struct LiveWorkspaceView: View {
     @State private var liveTextDraft = ""
     @State private var isSendingLiveText = false
     @State private var isSendingHDFrame = false
-    @State private var hdFrameTask: Task<Void, Never>?
     private let store: DuplexSessionStore
     private let onChooseModelDirectory: () -> Void
     private let onToggleCompanionHUD: () -> Void
@@ -19,6 +18,14 @@ public struct LiveWorkspaceView: View {
     private let onOpenPerformanceMonitor: (() -> Void)?
     private let onCaptureHDScreenFrame: (() async throws -> Data)?
     private let onChooseHDImageFrame: (() async throws -> Data)?
+    private let replyFont: ReplyFont
+    private let savedModelFolderName: String?
+    private let onLoadSavedModel: (() -> Void)?
+    private let onReloadModel: (() -> Void)?
+    private let replayProgress: RecordingPlaybackProgress?
+    private let replaySamples: [WaveBarSample]
+    private let onToggleReplay: ((DualTrackRecordingRef) -> Void)?
+    private let onStopReplay: (() -> Void)?
 
     public init(
         store: DuplexSessionStore,
@@ -27,7 +34,15 @@ public struct LiveWorkspaceView: View {
         onOpenModelSwitcher: (() -> Void)? = nil,
         onOpenPerformanceMonitor: (() -> Void)? = nil,
         onCaptureHDScreenFrame: (() async throws -> Data)? = nil,
-        onChooseHDImageFrame: (() async throws -> Data)? = nil
+        onChooseHDImageFrame: (() async throws -> Data)? = nil,
+        replyFont: ReplyFont = .system,
+        savedModelFolderName: String? = nil,
+        onLoadSavedModel: (() -> Void)? = nil,
+        onReloadModel: (() -> Void)? = nil,
+        replayProgress: RecordingPlaybackProgress? = nil,
+        replaySamples: [WaveBarSample] = [],
+        onToggleReplay: ((DualTrackRecordingRef) -> Void)? = nil,
+        onStopReplay: (() -> Void)? = nil
     ) {
         self.store = store
         self.onChooseModelDirectory = onChooseModelDirectory
@@ -36,6 +51,14 @@ public struct LiveWorkspaceView: View {
         self.onOpenPerformanceMonitor = onOpenPerformanceMonitor
         self.onCaptureHDScreenFrame = onCaptureHDScreenFrame
         self.onChooseHDImageFrame = onChooseHDImageFrame
+        self.replyFont = replyFont
+        self.savedModelFolderName = savedModelFolderName
+        self.onLoadSavedModel = onLoadSavedModel
+        self.onReloadModel = onReloadModel
+        self.replayProgress = replayProgress
+        self.replaySamples = replaySamples
+        self.onToggleReplay = onToggleReplay
+        self.onStopReplay = onStopReplay
     }
 
     public var body: some View {
@@ -43,21 +66,35 @@ public struct LiveWorkspaceView: View {
             quietBar
             InstrumentHairline()
             ScrollView {
-                LiveConversationTimeline(store: store, onChooseModelDirectory: onChooseModelDirectory,
-                                         onToggleCompanionHUD: onToggleCompanionHUD, onOpenModelSwitcher: openModelSwitcher)
-                    .padding(24)
-                    .frame(maxWidth: 760, alignment: .leading)
-                    .frame(maxWidth: .infinity)
+                LiveConversationTimeline(
+                    store: store,
+                    onChooseModelDirectory: onChooseModelDirectory,
+                    onToggleCompanionHUD: onToggleCompanionHUD,
+                    onOpenModelSwitcher: openModelSwitcher,
+                    replyFont: replyFont,
+                    savedModelFolderName: savedModelFolderName,
+                    onLoadSavedModel: onLoadSavedModel,
+                    replayProgress: replayProgress,
+                    replaySamples: replaySamples,
+                    onToggleReplay: onToggleReplay,
+                    onStopReplay: onStopReplay
+                )
+                .padding(24)
+                .frame(maxWidth: 760, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
             VStack(alignment: .leading, spacing: 10) {
-                if !store.isLiveNonEnded {
-                    CapabilityGapBanner(store: store) { failure = $0 }
-                }
-                if let failure {
-                    Label(failure, systemImage: "exclamationmark.triangle")
-                        .font(.callout).foregroundStyle(theme.ink2)
-                }
-                if store.isLiveNonEnded {
+                WorkspaceStatusBanner(
+                    store: store,
+                    failure: $failure,
+                    savedModelFolderName: savedModelFolderName,
+                    onChooseModelDirectory: onChooseModelDirectory,
+                    onLoadSavedModel: onLoadSavedModel,
+                    onReloadModel: onReloadModel
+                )
+                if store.isViewingOtherConversationDuringLive {
+                    ReadOnlyOtherLiveBar(store: store) { failure = $0 }
+                } else if store.isLiveNonEnded {
                     LiveControlsBar(
                         store: store,
                         liveTextDraft: $liveTextDraft,
@@ -67,8 +104,17 @@ public struct LiveWorkspaceView: View {
                         onChooseHDImageFrame: onChooseHDImageFrame,
                         onFailure: { failure = $0 }
                     )
-                } else {
+                } else if store.capabilities.allows(.turnBasedText) {
                     TurnComposerView(store: store) { failure = $0 }
+                } else {
+                    LiveLaunchBar(
+                        store: store,
+                        savedModelFolderName: savedModelFolderName,
+                        onChooseModelDirectory: onChooseModelDirectory,
+                        onLoadSavedModel: onLoadSavedModel,
+                        onToggleCompanionHUD: onToggleCompanionHUD,
+                        onFailure: { failure = $0 }
+                    )
                 }
             }
             .padding(.horizontal, 20).padding(.vertical, 12)
@@ -86,8 +132,8 @@ public struct LiveWorkspaceView: View {
             Spacer(minLength: 8)
             Label(privacyLabel, systemImage: "shield")
                 .font(.caption).foregroundStyle(theme.ink2).lineLimit(1).help(privacyLabel)
-            if let onOpenPerformanceMonitor {
-                Button(action: onOpenPerformanceMonitor) {
+            if let openPerf = onOpenPerformanceMonitor {
+                Button(action: openPerf) {
                     Label("打开性能监测窗", systemImage: "chart.xyaxis.line").labelStyle(.iconOnly)
                 }
                 .buttonStyle(.plain).foregroundStyle(theme.ink2)
@@ -115,6 +161,202 @@ public struct LiveWorkspaceView: View {
     }
 }
 
+private struct WorkspaceStatusBanner: View {
+    @Environment(\.minicpmTheme) private var theme
+    let store: DuplexSessionStore
+    @Binding var failure: String?
+    let savedModelFolderName: String?
+    let onChooseModelDirectory: () -> Void
+    let onLoadSavedModel: (() -> Void)?
+    let onReloadModel: (() -> Void)?
+
+    var body: some View {
+        if store.isViewingOtherConversationDuringLive {
+            bannerRow(
+                icon: "waveform",
+                tint: theme.jade,
+                background: theme.jadeSoft,
+                text: "正在另一个对话中进行实时通话，当前历史对话为只读浏览。"
+            ) {
+                Button("返回通话") {
+                    try? store.returnToLiveConversation()
+                }
+                .minicpmProminentPill()
+            }
+        } else if case .quarantined(let reason, let waiting) = store.bundleState {
+            bannerRow(
+                icon: "exclamationmark.triangle.fill",
+                tint: theme.cinnabar,
+                background: theme.cinnabarSoft,
+                text: waiting
+                    ? "后台推理服务正在重置（\(RuntimeCopy.faultReason(reason, technical: store.showsTechInfo))）…"
+                    : "后台推理服务已重置，请重新载入模型。"
+            ) {
+                if !waiting {
+                    Button("重新选择目录…", action: onChooseModelDirectory).buttonStyle(.link)
+                }
+            }
+        } else if let err = failure ?? store.lastRuntimeError {
+            bannerRow(
+                icon: "exclamationmark.triangle",
+                tint: theme.cinnabar,
+                background: theme.cinnabarSoft,
+                text: err
+            ) {
+                Button("知道了") {
+                    failure = nil
+                    store.dismissRuntimeError()
+                }
+                .buttonStyle(.link)
+            }
+        } else if case .failed(let reason) = store.bundleState, !store.timeline.isEmpty {
+            bannerRow(
+                icon: "exclamationmark.triangle",
+                tint: theme.cinnabar,
+                background: theme.cinnabarSoft,
+                text: RuntimeCopy.faultReason(reason, technical: store.showsTechInfo)
+            ) {
+                Button("重新载入", action: onLoadSavedModel ?? onChooseModelDirectory).buttonStyle(.link)
+            }
+        } else if case .loading(let stage, let progress) = store.bundleState, !store.timeline.isEmpty {
+            HStack(spacing: 10) {
+                ProgressView(value: progress).frame(width: 96)
+                Text("\(RuntimeCopy.loadingStage(stage, technical: store.showsTechInfo))…")
+                    .font(.caption).foregroundStyle(theme.ink2)
+                Spacer()
+            }
+            .padding(10).background(theme.raised, in: .rect(cornerRadius: 10))
+        } else if case .unloading = store.bundleState, !store.timeline.isEmpty {
+            bannerRow(icon: "arrow.triangle.2.circlepath", tint: theme.ink2, background: theme.raised, text: "正在释放模型内存…") {
+                EmptyView()
+            }
+        } else if let remaining = store.idleCountdownSeconds, store.lifecycle == .active {
+            bannerRow(
+                icon: "clock",
+                tint: theme.amber,
+                background: theme.amberSoft,
+                text: "长时间未听到声音，将在 \(remaining) 秒后自动暂停。"
+            ) {
+                Button("继续聊") { store.keepLiveSessionAlive() }.minicpmProminentPill()
+            }
+        } else if !store.isModelLoaded, !store.timeline.isEmpty, !store.isLiveNonEnded {
+            bannerRow(icon: "cube", tint: theme.ink2, background: theme.raised, text: "当前未载入模型。") {
+                if let folder = savedModelFolderName, let load = onLoadSavedModel {
+                    Button("载入上次模型（\(folder)）", action: load).buttonStyle(.link)
+                } else {
+                    Button("选择模型目录…", action: onChooseModelDirectory).buttonStyle(.link)
+                }
+            }
+        } else if store.pendingReloadRequired, !store.isLiveNonEnded {
+            bannerRow(icon: "arrow.clockwise", tint: theme.amber, background: theme.amberSoft, text: "参数已改动，将在重新载入模型后生效。") {
+                if let reload = onReloadModel {
+                    Button("立即重载", action: reload).buttonStyle(.link)
+                        .disabled(store.isGeneratingTurn)
+                }
+            }
+        } else if !store.isLiveNonEnded {
+            CapabilityGapBanner(store: store) { failure = $0 }
+        }
+    }
+
+    private func bannerRow<Trailing: View>(
+        icon: String,
+        tint: Color,
+        background: Color,
+        text: String,
+        @ViewBuilder trailing: () -> Trailing
+    ) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon).foregroundStyle(tint)
+            Text(text).font(.caption).foregroundStyle(theme.ink).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 6)
+            trailing()
+        }
+        .padding(10)
+        .background(background, in: .rect(cornerRadius: 10))
+    }
+}
+
+private struct LiveLaunchBar: View {
+    @Environment(\.minicpmTheme) private var theme
+    let store: DuplexSessionStore
+    let savedModelFolderName: String?
+    let onChooseModelDirectory: () -> Void
+    let onLoadSavedModel: (() -> Void)?
+    let onToggleCompanionHUD: () -> Void
+    let onFailure: (String?) -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if store.isModelLoaded {
+                Button {
+                    onFailure(nil)
+                    Task {
+                        do { try await store.requestStartLiveOrPrompt() }
+                        catch { onFailure(error.localizedDescription) }
+                    }
+                } label: {
+                    Label("开始实时语音", systemImage: "waveform").font(.callout.weight(.semibold))
+                }
+                .minicpmProminentPill()
+                .disabled(!store.canReloadOrStartModel || store.currentPressure == .critical)
+
+                Button("桌面伴侣", systemImage: "macwindow.on.rectangle", action: onToggleCompanionHUD)
+                    .buttonStyle(.bordered)
+                Spacer(minLength: 8)
+                Text("全双工语音模式 · 通话中支持文字补充与高清看图")
+                    .font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
+            } else if let folder = savedModelFolderName, let loadSaved = onLoadSavedModel {
+                Button("载入上次模型（\(folder)）", action: loadSaved)
+                    .font(.callout.weight(.semibold))
+                    .minicpmProminentPill()
+                    .disabled(!store.canReloadOrStartModel)
+                Button("更换目录…", action: onChooseModelDirectory)
+                    .buttonStyle(.bordered)
+                    .disabled(!store.canReloadOrStartModel)
+                Spacer(minLength: 8)
+                Text("就绪后即可开始本机实时对话")
+                    .font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
+            } else {
+                Button("选择本地模型目录…", action: onChooseModelDirectory)
+                    .font(.callout.weight(.semibold))
+                    .minicpmProminentPill()
+                    .disabled(!store.canReloadOrStartModel)
+                Spacer(minLength: 8)
+                Text("载入本地模型后开始全双工实时语音")
+                    .font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
+            }
+        }
+        .padding(12)
+        .glassEffect(.regular, in: .rect(cornerRadius: 18))
+    }
+}
+
+private struct ReadOnlyOtherLiveBar: View {
+    @Environment(\.minicpmTheme) private var theme
+    let store: DuplexSessionStore
+    let onFailure: (String?) -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            LiveTurnBadge(store: store)
+            Spacer(minLength: 8)
+            Button("返回实时通话") {
+                do { try store.returnToLiveConversation() }
+                catch { onFailure(error.localizedDescription) }
+            }
+            .minicpmProminentPill()
+            Button("结束会话") {
+                Task { await store.endLiveSession() }
+            }
+            .font(.callout.weight(.semibold))
+            .minicpmProminentPill(background: theme.cinnabar, foreground: theme.onCinnabar)
+        }
+        .padding(12)
+        .glassEffect(.regular, in: .rect(cornerRadius: 18))
+    }
+}
+
 private struct LiveControlsBar: View {
     @Environment(\.minicpmTheme) private var theme
     let store: DuplexSessionStore
@@ -128,17 +370,26 @@ private struct LiveControlsBar: View {
 
     var body: some View {
         VStack(spacing: 8) {
+            HStack(spacing: 12) {
+                LiveTurnBadge(store: store)
+                LiveWaveformStrip(store: store, style: .regular)
+            }
+            if store.lifecycle == .paused {
+                LivePauseBanner(store: store, compact: false) { onFailure($0) }
+            }
             if store.capabilities.allows(.duplexTextInject) {
+                InstrumentHairline()
                 HStack(spacing: 8) {
                     TextField("通话中发文字补充…", text: $liveTextDraft)
                         .textFieldStyle(.plain)
                         .onSubmit(sendLiveText)
+                        .disabled(store.lifecycle != .active)
                     Button("发送", action: sendLiveText)
                         .buttonStyle(.bordered)
                         .disabled(!canSendLiveText)
                 }
-                InstrumentHairline()
             }
+            InstrumentHairline()
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
                     voiceControls
@@ -172,20 +423,19 @@ private struct LiveControlsBar: View {
     private var voiceControls: some View {
         Button("停下回应") { runLiveAction { try await store.interruptResponse() } }
             .buttonStyle(.bordered)
+            .disabled(store.lifecycle != .active)
         Button(store.forceListen ? "取消先听我说" : "先听我说") {
             runLiveAction { try await store.setForceListen(!store.forceListen) }
         }
         .buttonStyle(.bordered)
+        .disabled(store.lifecycle != .active)
         Button(store.micOn ? "静音麦" : "取消静音") { store.setMicMuted(store.micOn) }
             .buttonStyle(.bordered)
+            .disabled(!store.isLiveNonEnded)
     }
 
     @ViewBuilder
     private var liveFrameControls: some View {
-        if store.lifecycle == .paused {
-            Button("恢复会话") { runLiveAction { try await store.userResumeFromPause() } }
-                .buttonStyle(.bordered)
-        }
         let captureScreen = store.capabilities.allows(.screenSharing) ? onCaptureHDScreenFrame : nil
         if store.capabilities.allows(.visionStillFrame), captureScreen != nil || onChooseHDImageFrame != nil {
             let suffix = store.showsTechInfo ? "（最多 4 切片）" : ""

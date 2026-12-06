@@ -177,7 +177,7 @@ public enum UnifiedMemoryEstimator {
     }
 }
 
-public struct TurnAttachment: Identifiable, Sendable, Equatable {
+public struct TurnAttachment: Identifiable, Codable, Sendable, Equatable {
     public enum Kind: String, Codable, Sendable { case image, document }
     public let id: UUID
     public let filename: String
@@ -192,7 +192,7 @@ public struct TurnAttachment: Identifiable, Sendable, Equatable {
     }
 }
 
-public struct TurnMetrics: Sendable, Equatable {
+public struct TurnMetrics: Codable, Sendable, Equatable {
     public let prefillMs: Double?
     public let visionEncodeMs: Double?
     public let decodeMs: Double?
@@ -215,7 +215,7 @@ public struct TurnMetrics: Sendable, Equatable {
     }
 }
 
-public struct TurnMessage: Identifiable, Sendable, Equatable {
+public struct TurnMessage: Identifiable, Codable, Sendable, Equatable {
     public enum Role: String, Codable, Sendable { case user, assistant }
     public let id: UUID
     public let role: Role
@@ -290,6 +290,18 @@ public struct CapabilityGapPrompt: Identifiable, Sendable, Equatable {
         self.actionLabel = actionLabel
         self.pendingAttachment = pendingAttachment
         self.wantsLiveStart = wantsLiveStart
+    }
+}
+
+public enum TimelineEntry: Identifiable, Codable, Sendable, Equatable {
+    case turnMessage(TurnMessage)
+    case liveEntry(LiveTranscriptEntry)
+
+    public var id: UUID {
+        switch self {
+        case .turnMessage(let message): message.id
+        case .liveEntry(let entry): entry.id
+        }
     }
 }
 

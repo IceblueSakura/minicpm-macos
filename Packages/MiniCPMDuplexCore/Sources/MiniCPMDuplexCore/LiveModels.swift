@@ -178,7 +178,7 @@ public enum LiveQualityTier: String, Sendable, Equatable {
     case suspended
 }
 
-public enum LivePauseReason: String, Sendable, Equatable {
+public enum LivePauseReason: String, Codable, Sendable, Equatable {
     case headphoneUnplugged
     case thermalCritical
     case lowBattery
@@ -186,6 +186,11 @@ public enum LivePauseReason: String, Sendable, Equatable {
     case screenLocked
     case appInterrupted
     case userPaused
+}
+
+public enum TelemetrySource: String, Sendable, Equatable {
+    case live
+    case turn
 }
 
 // MARK: - Transcript, Waveform & Four-Layer Measurements
@@ -204,8 +209,8 @@ public struct WaveLevelSample: Sendable, Equatable {
     }
 }
 
-public struct LiveTranscriptEntry: Identifiable, Sendable, Equatable {
-    public enum Kind: Sendable, Equatable {
+public struct LiveTranscriptEntry: Identifiable, Codable, Sendable, Equatable {
+    public enum Kind: Codable, Sendable, Equatable {
         case model(text: String, interrupted: Bool)
         case gap(reason: LivePauseReason, durationSeconds: Int)
         case userNote(label: String, text: String, hasSnapshot: Bool)
@@ -435,9 +440,23 @@ public struct DuplexTuningParams: Codable, Sendable, Equatable {
             DuplexTuningParams(listenProbScale: 0.9, startupListenUnits: 2, maxSpeakTokensPerChunk: 30, nCtx: 8192)
         }
     }
+
+    public func modifiedCount(comparedTo preset: RunPreset) -> Int {
+        let base = Self.forPreset(preset)
+        var count = 0
+        if abs(listenProbScale - base.listenProbScale) > 0.001 { count += 1 }
+        if startupListenUnits != base.startupListenUnits { count += 1 }
+        if maxSpeakTokensPerChunk != base.maxSpeakTokensPerChunk { count += 1 }
+        if abs(llmTemperature - base.llmTemperature) > 0.001 { count += 1 }
+        if abs(ttsTemperature - base.ttsTemperature) > 0.001 { count += 1 }
+        if overlapEncode != base.overlapEncode { count += 1 }
+        if nCtx != base.nCtx { count += 1 }
+        if nGpuLayers != base.nGpuLayers { count += 1 }
+        return count
+    }
 }
 
-public struct DualTrackRecordingRef: Identifiable, Sendable, Equatable {
+public struct DualTrackRecordingRef: Identifiable, Codable, Sendable, Equatable {
     public let id: UUID
     public let userTrackFilename: String
     public let modelTrackFilename: String

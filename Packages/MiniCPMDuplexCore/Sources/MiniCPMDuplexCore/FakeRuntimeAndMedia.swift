@@ -179,6 +179,23 @@ public final class FakeMediaHost: MediaHost {
         audioCaptureStarted = true
         recordingTemporaryBypass = isTemporary
         if !isTemporary { recorderOpenedCount += 1 }
+        beginCaptureTask()
+    }
+
+    public func pauseAudioCapture() {
+        audioCaptureStarted = false
+        captureTask?.cancel()
+        captureTask = nil
+        captureTruth = HardwareCaptureTruth()
+        onCaptureTruthChanged?(captureTruth)
+    }
+
+    public func resumeAudioCapture() throws {
+        audioCaptureStarted = true
+        beginCaptureTask()
+    }
+
+    private func beginCaptureTask() {
         captureTruth.micCapturing = true
         onCaptureTruthChanged?(captureTruth)
         if simulatesAudio, captureTask == nil {

@@ -34,7 +34,7 @@ flowchart LR
    - 桌面伴侣浮条（`⇧⌘L`）零数字、非抢焦、无拟人；主对话区保持安静，回答末尾仅留一行等宽刻度。
    - 按需展开两级原生 `Swift Charts` 精密面板（继承 6 套“纸与器”主题、禁止赛博霓虹与卡片套卡片、缺失字段隐藏绝不补 `0`）：
      - **一级 `⌘I` 右侧微距检查器**：单轮耗时瀑布条、KV 上下文槽位条、实时 `tok/s` / `RTF` 微折线与 Hover 读数；
-     - **二级 `⌥⌘P` 独立性能监测窗（规划）**：16G/32G 统一内存预算地图（权重 + KV + 编码器 + App + 余量 + 一键释放）、吞吐/延迟/热状态时间轴、同机多模型实测对照卡。
+     - **二级 `⌥⌘P` 独立性能监测窗**：16G/32G 统一内存预算地图（权重 + KV + 编码器 + App + 余量 + 一键释放）、吞吐/延迟/热状态时间轴、同机多模型实测对照卡。
 4. **16 GiB+ 主力机型与 32 GiB M5 基准治理**：
    - **16 GiB 基线（安全推理预算约 9–10.5 GiB）**：默认严格单槽常驻（`I4` 排空卸载切换），强化加载前内存估算与菜单栏“一键释放模型内存”。
    - **32 GiB+ 基准（安全预算约 21–24 GiB，以本机 Apple M5 32 GiB 为准）**：解锁 35B MoE 级多模态与超长上下文，并在 `SimulationRuntime` 内支持“在 32 GiB 本机模拟 16 GiB 上限”验证边界体验；未来可探索受明确内存预算约束的只读权重常驻池（仍严守 `I4` 单计算槽与排空栅栏）。
@@ -46,12 +46,12 @@ flowchart LR
 ### 轨道 A：真实接入 `omni-duplex`，闭环 `F0-1`（M1 门 1–6）
 
 1. **推进 Submodule 与 Adapter 对接（已完成）**：
-   - `vendor/omni-duplex` 已推进至 `b264e83`（包含已封版预集成基线 `1a2346e` 与 Stage 4 `E1` / `E2` 所需的引擎协议）。
-   - 已在 [OmniDuplexAdapter.swift](../App/MiniCPM/Adapter/OmniDuplexAdapter.swift) 补齐 `pushMedia`（图像帧传递）、`ackPlayback`（播放前沿确认，配合 `F0-2` 因果回滚）、`VisionPolicy`、`SystemPressureMonitor`、`L1VisionIndicator`、`visionFrame` 遥测、`closed.summary_metrics`、8 项必备权重目录校验与动态 `footprintBytes`。
-2. **补全 `Packages/MiniCPMMacMedia` 真实硬件链路（音频/路由/双轨录制已完成，连续视觉采集后续）**：
+   - `vendor/omni-duplex` 已推进至 `2073c3b`（包含已封版预集成基线 `1a2346e`、Stage 4 `E1` / `E2` 与 `2073c3b` 事件唤醒/SessionHost 精简）。
+   - 已在 [OmniDuplexAdapter.swift](../App/MiniCPM/Adapter/OmniDuplexAdapter.swift) 补齐 `pushMedia`（图像帧传递）、`ackPlayback`（播放前沿确认，配合 `F0-2` 因果回滚）、`VisionPolicy`、`SystemPressureMonitor`、`L1VisionIndicator`、`visionFrame` 遥测、`closed.summary_metrics`、8 项必备权重目录校验、动态 `footprintBytes`、异步 `unload/suspend/resume/finish` 完成边界与 `.rejected` 非致命分流。
+2. **补全 `Packages/MiniCPMMacMedia` 真实硬件链路（音频/路由/双轨录播与暂停续写已完成，连续视觉采集后续）**：
    - 已落地 `AVAudioEngine` + `VoiceProcessingIO` 外放回声消除（16 kHz 采集 + 24 kHz 环形播放、`flushPlaybackImmediately()` 打断瞬时清空、12 Hz 双轨电平采样，本机探针实测启用）；
    - 已将 `mac-media-probe` 升级为 `AudioObjectAddPropertyListenerBlock` 实时路由监听（耳机切外放立即触发 `L3` 自动暂停）；
-   - 已落地普通会话双轨录制与 `I5` 临时对话零句柄旁路、`I9` 7 秒撤销清理（注：`MediaHost` 当前只有 `start/stopAudioCapture`，`L3`/热压力暂停后恢复会开启新录制分段而非续写暂停前分段，后续可按需细化 `pauseAudioCapture`）。连续屏幕 / 相机采集及其 `L1` 送帧确认留待后续。
+   - 已落地普通会话双轨录制与 `I5` 临时对话零句柄旁路、`I9` 7 秒撤销清理、`pauseAudioCapture` / `resumeAudioCapture` 暂停续写同一双轨录音文件，以及主窗 `DualTrackAudioPlayer` 回放接入。连续屏幕 / 相机采集及其 `L1` 送帧确认留待后续。
 3. **签名沙盒端到端验收（Finder 启动，打包已通、真实权重待实测）**：
    - 已通过 [build-signed-app.sh](../scripts/build-signed-app.sh) 生成自包含签名 `.app` 并通过 `codesign --verify --strict --deep`；下一步在真实 `.app` 中导入本地 `MiniCPM-o-4_5-gguf` 目录，对照 `../omni-duplex/docs/requirements-and-duplex-session.md` 逐项实测 M1 门 1–6 **[待实测]**。
 4. **Stage 4 `E1` / `E2` App 接入（已完成）**：

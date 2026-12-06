@@ -77,7 +77,10 @@ public final class DualTrackRecorder {
     private let writer = TrackWriter()
     private var activeSessionID: UUID?
     private var activeIsTemporary: Bool = true
-    private var startedAt: Date?
+    private var accumulatedDuration: TimeInterval = 0
+    private var segmentStartedAt: Date?
+
+    public var hasActiveSession: Bool { !activeIsTemporary && activeSessionID != nil }
 
     public init(baseDirectory: URL) {
         self.baseDirectory = baseDirectory
@@ -122,7 +125,19 @@ public final class DualTrackRecorder {
         writer.openTracks(userFD: userFD, modelFD: modelFD)
         activeSessionID = id
         activeIsTemporary = false
-        startedAt = Date()
+        accumulatedDuration = 0
+        segmentStartedAt = Date()
+    }
+
+    public func pause() {
+        guard !activeIsTemporary, activeSessionID != nil, let segmentStartedAt else { return }
+        accumulatedDuration += max(0, Date().timeIntervalSince(segmentStartedAt))
+        self.segmentStartedAt = nil
+    }
+
+    public func resume() {
+        guard !activeIsTemporary, activeSessionID != nil, segmentStartedAt == nil else { return }
+        segmentStartedAt = Date()
     }
 
     public func appendUserPCM16k(_ data: Data) {
@@ -137,9 +152,10 @@ public final class DualTrackRecorder {
 
     public func finalize() -> DualTrackRecordingRef? {
         guard !activeIsTemporary, let id = activeSessionID else { return nil }
+        let total = accumulatedDuration + (segmentStartedAt.map { max(0, Date().timeIntervalSince($0)) } ?? 0)
         defer { endAndDiscardHandles() }
         let (userFilename, modelFilename) = Self.trackNames(id)
-        let duration = max(1, Int(Date().timeIntervalSince(startedAt ?? Date()).rounded()))
+        let duration = max(1, Int(total.rounded()))
         return DualTrackRecordingRef(
             id: id,
             userTrackFilename: userFilename,
@@ -185,7 +201,8 @@ public final class DualTrackRecorder {
     private func endAndDiscardHandles() {
         writer.flushAndClose()
         activeSessionID = nil
-        startedAt = nil
+        accumulatedDuration = 0
+        segmentStartedAt = nil
     }
 
     isolated deinit { discardUnfinalized() }

@@ -3,9 +3,9 @@ import Foundation
 enum MarkdownBlock: Sendable {
     case heading(level: Int, String)
     case paragraph(String)
-    case item(marker: String, String)
+    case item(marker: String, indent: Int, String)
     case quote(String)
-    case code(String)
+    case code(language: String?, String)
     case table([[String]])
 
     private final class CachedBlocks: NSObject {
@@ -37,6 +37,7 @@ enum MarkdownBlock: Sendable {
         var blocks: [MarkdownBlock] = []
         var paragraph: [String] = []
         var code: [String]?
+        var codeLanguage: String?
         var table: [String] = []
 
         func flush() {
@@ -52,9 +53,12 @@ enum MarkdownBlock: Sendable {
             if line.hasPrefix("```") {
                 flush()
                 if let lines = code {
-                    blocks.append(.code(lines.joined(separator: "\n")))
+                    blocks.append(.code(language: codeLanguage, lines.joined(separator: "\n")))
                     code = nil
+                    codeLanguage = nil
                 } else {
+                    let lang = line.dropFirst(3).trimmingCharacters(in: .whitespaces)
+                    codeLanguage = lang.isEmpty ? nil : lang
                     code = []
                 }
             } else if code != nil {
@@ -63,12 +67,14 @@ enum MarkdownBlock: Sendable {
                 flush()
             } else if line.hasPrefix("|") {
                 table.append(line)
-            } else if let heading = line.prefixMatch(of: /^(#{1,3})\s+(.+)$/) {
+            } else if let heading = line.prefixMatch(of: /^(#{1,6})\s+(.+)$/) {
                 flush()
                 blocks.append(.heading(level: heading.1.count, String(heading.2)))
-            } else if let item = line.prefixMatch(of: /^(\d+\.|[-*])\s+(.+)$/) {
+            } else if let item = raw.prefixMatch(of: /^([ \t]*)(\d+\.|[-*])\s+(.+)$/) {
                 flush()
-                blocks.append(.item(marker: item.1 == "-" || item.1 == "*" ? "•" : String(item.1), String(item.2)))
+                let indent = item.1.reduce(0) { $0 + ($1 == "\t" ? 2 : 1) } / 2
+                let marker = item.2 == "-" || item.2 == "*" ? "•" : String(item.2)
+                blocks.append(.item(marker: marker, indent: min(indent, 4), String(item.3)))
             } else if line.hasPrefix("> ") {
                 flush()
                 blocks.append(.quote(String(line.dropFirst(2))))
@@ -76,7 +82,7 @@ enum MarkdownBlock: Sendable {
                 paragraph.append(line)
             }
         }
-        if let code { blocks.append(.code(code.joined(separator: "\n"))) }
+        if let code { blocks.append(.code(language: codeLanguage, code.joined(separator: "\n"))) }
         flush()
         return blocks
     }

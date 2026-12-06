@@ -59,7 +59,7 @@ struct TelemetryTimelineChart: View {
     var body: some View {
         let analysis = analyzeHistory()
         let selected = selectedTime.flatMap { time in
-            history.min { abs($0.timestamp.timeIntervalSince(time)) < abs($1.timestamp.timeIntervalSince(time)) }
+            analysis.samples.map(\.point).min { abs($0.timestamp.timeIntervalSince(time)) < abs($1.timestamp.timeIntervalSince(time)) }
         }
         let title = metric.title(showsTechInfo: showsTechInfo)
         VStack(alignment: .leading, spacing: 5) {

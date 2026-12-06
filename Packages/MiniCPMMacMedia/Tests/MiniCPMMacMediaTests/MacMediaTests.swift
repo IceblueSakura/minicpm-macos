@@ -203,4 +203,50 @@ struct MacMediaTests {
         #expect(FileManager.default.fileExists(atPath: unrelated.path))
         #expect(!FileManager.default.fileExists(atPath: model.path))
     }
+
+    @Test("Pause and resume keep the same dual-track recording files intact and provide replay samples")
+    func testPauseResumeDualTrackRecordingAndWaveform() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("minicpm-media-pause-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let recorder = DualTrackRecorder(baseDirectory: dir)
+        try recorder.begin(isTemporary: false)
+        recorder.appendUserPCM16k(Data(repeating: 0x10, count: 640))
+        recorder.appendModelPCM24k(Data(repeating: 0x20, count: 960))
+        recorder.pause()
+        #expect(recorder.hasActiveSession)
+
+        recorder.resume()
+        recorder.appendUserPCM16k(Data(repeating: 0x11, count: 640))
+        recorder.appendModelPCM24k(Data(repeating: 0x21, count: 960))
+        let ref = try #require(recorder.finalize())
+
+        let userBytes = try Data(contentsOf: dir.appendingPathComponent(ref.userTrackFilename))
+        let modelBytes = try Data(contentsOf: dir.appendingPathComponent(ref.modelTrackFilename))
+        #expect(userBytes.count == 1280)
+        #expect(modelBytes.count == 1920)
+        #expect(userBytes.prefix(640) == Data(repeating: 0x10, count: 640))
+        #expect(userBytes.suffix(640) == Data(repeating: 0x11, count: 640))
+
+        let player = DualTrackAudioPlayer(recordingsDirectory: dir)
+        let samples = player.waveformSamples(for: ref, barCount: 16)
+        #expect(samples.count == 16)
+        #expect(samples.contains { $0.you > 0 || $0.model > 0 })
+    }
+
+    @Test("PlaybackRingBuffer handles ring wrap-around and advance overflow cleanly")
+    func testPlaybackRingWrapAroundAndOverflow() {
+        let ring = PlaybackRingBuffer(recordsPlayback: true)
+        for seq in 1...80 {
+            ring.enqueue(Data([0x10, 0x20, 0x30, 0x40]), unitSeq: UInt64(seq), epoch: 1)
+        }
+        var out = [Float](repeating: 0, count: 160)
+        _ = out.withUnsafeMutableBufferPointer { ring.renderInto($0.baseAddress!, frameCount: $0.count) }
+        let drained = ring.drain()
+        // Advance ring capacity is 64; overflow keeps the latest 64 sequential advances.
+        #expect(drained.advances.count == 64)
+        #expect(drained.advances.last?.unitSeq == 80)
+        // Recording contains 160 rendered Int16 samples = 320 bytes.
+        #expect(drained.recording?.count == 320)
+    }
 }

@@ -1,0 +1,159 @@
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+public final class LiveDuplexController {
+    typealias PlaybackPosition = (unitSeq: UInt64, epoch: UInt64, playedFrames: UInt64)
+
+    struct DirectUnit {
+        let id = UUID()
+        let imageJPEG: Data?
+        let maxSliceNums: Int
+        let userText: String?
+        var requestingVisionTier = false
+    }
+
+    public internal(set) var lifecycle: LiveLifecycle = .idle
+    public internal(set) var turnState: LiveTurnState = .preparing
+    public internal(set) var micOn: Bool = true
+    public internal(set) var visionChannel: LiveVisionChannel = .off
+    public internal(set) var forceListen: Bool = false
+    public internal(set) var pauseReason: LivePauseReason?
+    public internal(set) var currentPressure: PressureLevel = .nominal
+    public internal(set) var visionState: VisionRuntimeState?
+    var currentVisionFrame: VisionFrameStatus?
+
+    public internal(set) var hardwareCapture = HardwareCaptureTruth()
+    public internal(set) var outputRoute: AudioOutputRoute = .privateHeadphones
+    public internal(set) var elapsedSeconds: Int = 0
+    public var idleTimeoutSeconds: Int? = 600
+    public internal(set) var idleCountdownSeconds: Int?
+
+    @ObservationIgnored public internal(set) var nextCreditSeq: UInt64?
+    public var hasInputCredit: Bool { nextCreditSeq != nil }
+    @ObservationIgnored public internal(set) var currentEpoch: UInt64 = 0
+    @ObservationIgnored public internal(set) var lastPlaybackAck: (unitSeq: UInt64, epoch: UInt64, playedFrames: UInt64)?
+
+    @ObservationIgnored var pendingDirectUnit: DirectUnit?
+    @ObservationIgnored var pendingAudioUnit: Data?
+    @ObservationIgnored var pendingImageJPEG: Data?
+    @ObservationIgnored var lastConsumedCredit: UInt64?
+    @ObservationIgnored var inputTask: Task<Void, any Error>?
+    @ObservationIgnored var playbackAckTask: Task<Void, Never>?
+    @ObservationIgnored var elapsedTimerTask: Task<Void, Never>?
+    @ObservationIgnored var pendingPlaybackAcks: [PlaybackPosition] = []
+    @ObservationIgnored var latestPlayedPosition: PlaybackPosition?
+    @ObservationIgnored var liveSessionID: String?
+    @ObservationIgnored var playbackControlInProgress = false
+    @ObservationIgnored var liveClosing = false
+    @ObservationIgnored var isSuspending = false
+    @ObservationIgnored var isResuming = false
+    @ObservationIgnored var userSpeechHoldTicks = 0
+    @ObservationIgnored var idleSilentSeconds = 0
+    @ObservationIgnored var pauseStartedElapsed: Int?
+
+    public init(hardwareCapture: HardwareCaptureTruth, outputRoute: AudioOutputRoute) {
+        self.hardwareCapture = hardwareCapture
+        self.outputRoute = outputRoute
+    }
+
+    isolated deinit {
+        elapsedTimerTask?.cancel()
+    }
+
+    public var isActivelyCapturing: Bool {
+        lifecycle == .active && turnState.allowsCapture && hardwareCapture.isAnyCapturing
+    }
+
+    public var isLiveNonEnded: Bool {
+        switch lifecycle {
+        case .connecting, .active, .paused: true
+        case .idle, .ended: false
+        }
+    }
+
+    public var qualityTier: LiveQualityTier {
+        if lifecycle == .paused, pauseReason == .thermalCritical { return .suspended }
+        guard let visionState else { return .normal }
+        return switch visionState.effectiveTier {
+        case .audioOnly: .audioOnly
+        case .throttled: .throttled
+        case .full: .normal
+        }
+    }
+
+    public var l1VisionStatus: L1VisionStatus? {
+        let preview = visionChannel != .off
+        guard visionState != nil || preview else { return nil }
+        return L1VisionStatus(
+            isPreviewActive: preview,
+            isSessionActive: lifecycle == .active,
+            vision: visionState ?? VisionRuntimeState(visionLoaded: false, effectiveTier: .audioOnly, effectiveStride: 1),
+            frameStatus: currentVisionFrame
+        )
+    }
+
+    func setTurnState(_ next: LiveTurnState) {
+        guard turnState != next else { return }
+        turnState = next
+    }
+
+    public func keepLiveSessionAlive() {
+        idleSilentSeconds = 0
+        idleCountdownSeconds = nil
+    }
+
+    func resetPipeline(epoch: UInt64) {
+        currentEpoch = epoch
+        nextCreditSeq = nil
+        lastConsumedCredit = nil
+        pendingDirectUnit = nil
+        pendingAudioUnit = nil
+        pendingImageJPEG = nil
+        currentVisionFrame = nil
+        pendingPlaybackAcks.removeAll()
+        latestPlayedPosition = nil
+        userSpeechHoldTicks = 0
+        idleSilentSeconds = 0
+        idleCountdownSeconds = nil
+    }
+
+    func isLater(_ position: PlaybackPosition, than previous: PlaybackPosition) -> Bool {
+        position.epoch > previous.epoch || (position.epoch == previous.epoch &&
+            (position.unitSeq > previous.unitSeq || (position.unitSeq == previous.unitSeq && position.playedFrames > previous.playedFrames)))
+    }
+
+    func recordPlaybackAck(_ position: PlaybackPosition) {
+        guard isLiveNonEnded, position.epoch == currentEpoch else { return }
+        if let lastPlaybackAck, !isLater(position, than: lastPlaybackAck) { return }
+        lastPlaybackAck = position
+    }
+
+    func updateTurnStateFromWaveSample(_ sample: WaveLevelSample) {
+        guard lifecycle == .active, !liveClosing,
+              turnState != .forceListen, turnState != .preparing, turnState != .restarting else { return }
+        let userTalking = micOn && hardwareCapture.micCapturing && sample.you > 0.045
+        let modelTalking = sample.model > 0.03
+        if userTalking {
+            userSpeechHoldTicks = 6
+            keepLiveSessionAlive()
+        } else if userSpeechHoldTicks > 0 {
+            userSpeechHoldTicks -= 1
+        }
+        let userActive = userSpeechHoldTicks > 0
+        if userActive {
+            if (turnState == .responding || turnState == .overlap) && (modelTalking || sample.overlap) {
+                setTurnState(.overlap)
+            } else if turnState == .listening || turnState == .userSpeaking {
+                setTurnState(.userSpeaking)
+            }
+        } else {
+            if turnState == .userSpeaking {
+                setTurnState(.listening)
+            } else if turnState == .overlap {
+                setTurnState(modelTalking ? .responding : .listening)
+            }
+        }
+    }
+}

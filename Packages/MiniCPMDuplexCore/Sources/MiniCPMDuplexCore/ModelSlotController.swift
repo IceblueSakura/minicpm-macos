@@ -1,0 +1,124 @@
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+public final class ModelSlotController {
+    @ObservationIgnored private let onSimulatedCapChanged: @MainActor (Int?) -> Void
+
+    public internal(set) var place: RunPlace = .local
+    public var remoteURL: String = ""
+    public var offlineMode: Bool = false
+    public var backupOn: Bool = false
+
+    public internal(set) var bundleState: ModelBundleState = .unloaded
+    public internal(set) var capabilities: CapabilityIntersection
+    public let availableModels = ModelCatalog.all
+    public internal(set) var selectedModel: ModelProfile
+    public internal(set) var residentModelIDs: Set<String> = []
+    public var simulatedMemoryCapGiB: Int? {
+        didSet { onSimulatedCapChanged(simulatedMemoryCapGiB) }
+    }
+
+    public internal(set) var preset: RunPreset = .balanced
+    public var params: DuplexTuningParams = .forPreset(.balanced)
+    public internal(set) var pendingReloadRequired: Bool = false
+    public internal(set) var voiceState: VoiceRuntimeState?
+    public internal(set) var capabilityGapPrompt: CapabilityGapPrompt?
+
+    @ObservationIgnored var modelOperationInProgress = false
+    @ObservationIgnored var loadingProfileID: String?
+    @ObservationIgnored var previousLoadedBundleState: ModelBundleState?
+
+    public init(
+        selectedModel: ModelProfile,
+        capabilities: CapabilityIntersection,
+        simulatedMemoryCapGiB: Int?,
+        onSimulatedCapChanged: @escaping @MainActor (Int?) -> Void
+    ) {
+        self.selectedModel = selectedModel
+        self.capabilities = capabilities
+        self.simulatedMemoryCapGiB = simulatedMemoryCapGiB
+        self.onSimulatedCapChanged = onSimulatedCapChanged
+    }
+
+    public var isModelLoaded: Bool {
+        if case .loaded = bundleState { true } else { false }
+    }
+
+    public var canReloadOrStartModel: Bool {
+        if case .quarantined(_, let waiting) = bundleState, waiting {
+            return false
+        }
+        return !modelOperationInProgress
+    }
+
+    public var privacyStatement: PrivacyStatement {
+        switch place {
+        case .remote:
+            if remoteURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return .remoteNotSet
+            }
+            if offlineMode {
+                return .offlineBlocksRemote
+            }
+            return .sendingTo(host: remoteURL)
+        case .local:
+            let active = capabilities.effective
+            return backupOn ? .onDeviceBackedUp(capabilities: active) : .onDevice(capabilities: active)
+        }
+    }
+
+    public func memoryFit(for profile: ModelProfile) -> MemoryFitAssessment {
+        UnifiedMemoryEstimator.assess(profile: profile, nCtx: params.nCtx, simulatedMemoryCapGiB: simulatedMemoryCapGiB)
+    }
+
+    public var memoryBreakdown: UnifiedMemoryBreakdown {
+        UnifiedMemoryEstimator.breakdown(profile: selectedModel, nCtx: params.nCtx, simulatedMemoryCapGiB: simulatedMemoryCapGiB)
+    }
+
+    public func requireMemoryFit(for profile: ModelProfile) throws {
+        let level = memoryFit(for: profile).level
+        if level == .modelTooLarge || level == .contextTooLong {
+            throw StoreActionRejection.insufficientMemory(level)
+        }
+    }
+
+    public func makeCapabilityGap(
+        _ missing: RuntimeCapability, attachment: TurnAttachment? = nil, wantsLiveStart: Bool = false
+    ) -> CapabilityGapPrompt? {
+        guard capabilities.engine.contains(missing), capabilities.platformVerified.contains(missing) else { return nil }
+        let candidates = availableModels.filter { $0.capabilities.contains(missing) }
+        let suggested = candidates.last { profile in
+            switch memoryFit(for: profile).level {
+            case .fits, .tight: true
+            case .modelTooLarge, .contextTooLong: false
+            }
+        } ?? candidates.first
+        guard let suggested else { return nil }
+        return CapabilityGapPrompt(
+            missingCapability: missing, currentModelName: selectedModel.displayName, suggestedModel: suggested,
+            headline: wantsLiveStart ? "当前模型不支持实时语音。" : "当前模型不支持图片或文档。",
+            actionLabel: wantsLiveStart ? "切换并开始实时会话" : "切换模型并保留附件",
+            pendingAttachment: attachment, wantsLiveStart: wantsLiveStart
+        )
+    }
+
+    public func applyPreset(_ next: RunPreset) {
+        let updated = DuplexTuningParams.forPreset(next)
+        let needsReload = updated.nCtx != params.nCtx || updated.nGpuLayers != params.nGpuLayers
+        preset = next
+        params = updated
+        if needsReload, isModelLoaded {
+            pendingReloadRequired = true
+        }
+    }
+
+    public func updateContextLength(_ nCtx: Int) {
+        guard params.nCtx != nCtx else { return }
+        params.nCtx = nCtx
+        if isModelLoaded {
+            pendingReloadRequired = true
+        }
+    }
+}

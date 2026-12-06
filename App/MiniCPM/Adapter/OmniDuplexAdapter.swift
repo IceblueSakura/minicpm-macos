@@ -13,7 +13,7 @@ public struct OmniModelDirectoryValidation: Sendable, Equatable {
 public final class OmniDuplexAdapter: AssistantRuntime {
     public enum AdapterError: LocalizedError {
         case missingHelperExecutable, missingReferenceAudio, invalidTuning, invalidModelDirectory(String)
-        case voiceSwitchFailed(String)
+        case voiceSwitchFailed(String), commandRejected(String)
 
         public var errorDescription: String? {
             switch self {
@@ -22,12 +22,16 @@ public final class OmniDuplexAdapter: AssistantRuntime {
             case .invalidTuning: "模型或会话参数超出支持范围，请恢复默认参数。"
             case .invalidModelDirectory(let reason): "无法导入模型目录：\(reason)"
             case .voiceSwitchFailed(let reason): "无法切换参考音色：\(reason)"
+            case .commandRejected(let reason): RuntimeCopy.faultReason(reason)
             }
         }
     }
 
-    public let capabilities: Set<RuntimeCapability> = [.liveVoice, .visionStillFrame, .screenSharing, .duplexTextInject,
-                                                       .voiceCloning, .localDirectoryImport]
+    private let baseCapabilities: Set<RuntimeCapability> = [.liveVoice, .duplexTextInject, .voiceCloning, .localDirectoryImport]
+    private let visionCapabilities: Set<RuntimeCapability> = [.visionStillFrame, .screenSharing]
+    public var capabilities: Set<RuntimeCapability> {
+        loadedHasVisionWeights == false ? baseCapabilities : baseCapabilities.union(visionCapabilities)
+    }
     public var onEvent: (@MainActor (RuntimeEvent) -> Void)?
     public var onSystemPressureChanged: (@MainActor (PressureLevel) -> Void)? {
         didSet {
@@ -49,7 +53,13 @@ public final class OmniDuplexAdapter: AssistantRuntime {
     private let log = Logger(subsystem: "MiniCPM", category: "OmniDuplexAdapter")
     private var acceptsSessionControls = false
     private var pendingLoad: (ResidentHelperHost.ModelDirectoryBookmark, String, URL, ResidentHelperHost.BundleLoadOptions)?
+    private var pendingHasVisionWeights: Bool?
+    private var loadedHasVisionWeights: Bool?
     private var pendingVoice: (displayName: String, completion: CheckedContinuation<Void, any Error>)?
+    private var pendingUnload: CheckedContinuation<Void, any Error>?
+    private var pendingSuspend: CheckedContinuation<Void, any Error>?
+    private var pendingResume: CheckedContinuation<Void, any Error>?
+    private var pendingFinish: CheckedContinuation<Void, any Error>?
     private var activeModelName = "MiniCPM-o 4.5"
 
     public init() { _ = pressureMonitor }
@@ -79,7 +89,7 @@ public final class OmniDuplexAdapter: AssistantRuntime {
 
     public func loadBundle(_ request: BundleLoadRequest) async throws {
         // Release the App's Powerbox grant before launching/sending to the Helper.
-        let bookmark: ResidentHelperHost.ModelDirectoryBookmark = try {
+        let (bookmark, hasVisionWeights): (ResidentHelperHost.ModelDirectoryBookmark, Bool) = try {
             defer { request.directoryURL.stopAccessingSecurityScopedResource() }
             let validation = try Self.validateOmniDirectory(request.directoryURL)
             guard validation.modelFilename == request.modelFilename else {
@@ -88,11 +98,13 @@ public final class OmniDuplexAdapter: AssistantRuntime {
             guard !request.enableVision || validation.hasVisionWeights else {
                 throw AdapterError.invalidModelDirectory("要启用视觉，请补齐 vision/MiniCPM-o-4_5-vision-F16.gguf。")
             }
-            return try ResidentHelperHost.ModelDirectoryBookmark(selectedDirectory: request.directoryURL)
+            return (try ResidentHelperHost.ModelDirectoryBookmark(selectedDirectory: request.directoryURL),
+                    validation.hasVisionWeights)
         }()
         guard let voice = Bundle.main.url(forResource: "default_ref_audio", withExtension: "wav") else { throw AdapterError.missingReferenceAudio }
         guard let ctx = Int32(exactly: request.params.nCtx), let gpu = Int32(exactly: request.params.nGpuLayers) else { throw AdapterError.invalidTuning }
         let options = ResidentHelperHost.BundleLoadOptions(nCtx: ctx, nGpuLayers: gpu, enableVision: request.enableVision)
+        pendingHasVisionWeights = hasVisionWeights
         if host.processID != nil {
             try host.loadBundle(modelDirectory: bookmark, modelFilename: request.modelFilename, referenceAudio: voice, options: options)
         } else {
@@ -104,7 +116,17 @@ public final class OmniDuplexAdapter: AssistantRuntime {
         activeModelName = request.modelFilename
     }
 
-    public func unloadBundle() async throws { try host.unloadBundle() }
+    public func unloadBundle() async throws {
+        guard pendingUnload == nil else { throw StoreActionRejection.invalidState }
+        try await withCheckedThrowingContinuation { (completion: CheckedContinuation<Void, any Error>) in
+            do {
+                try host.unloadBundle()
+                pendingUnload = completion
+            } catch {
+                completion.resume(throwing: error)
+            }
+        }
+    }
     public func startLiveSession(_ request: SessionStartRequest) async throws {
         let p = request.params
         guard let startup = Int32(exactly: p.startupListenUnits), let tokens = Int32(exactly: p.maxSpeakTokensPerChunk) else { throw AdapterError.invalidTuning }
@@ -137,10 +159,50 @@ public final class OmniDuplexAdapter: AssistantRuntime {
     public func interrupt() async throws { try host.interrupt() }
     public func setForceListen(_ enabled: Bool) async throws { try host.setForceListen(enabled) }
     public func updateLiveParams(listenProbScale: Double) async throws { try host.updateRuntimeParams(.init(listenProbScale: listenProbScale)) }
-    public func suspend() async throws { try host.suspend() }
-    public func resume() async throws { try host.resume(); acceptsSessionControls = false }
-    public func finish() async throws { try host.finish(); acceptsSessionControls = false }
-    public func abortAndTerminate() async { acceptsSessionControls = false; host.terminate() }
+    public func suspend() async throws {
+        guard pendingSuspend == nil else { throw StoreActionRejection.invalidState }
+        try await withCheckedThrowingContinuation { (completion: CheckedContinuation<Void, any Error>) in
+            do {
+                try host.suspend()
+                pendingSuspend = completion
+            } catch {
+                completion.resume(throwing: error)
+            }
+        }
+    }
+
+    public func resume() async throws {
+        guard pendingResume == nil else { throw StoreActionRejection.invalidState }
+        try await withCheckedThrowingContinuation { (completion: CheckedContinuation<Void, any Error>) in
+            do {
+                try host.resume()
+                pendingResume = completion
+            } catch {
+                completion.resume(throwing: error)
+            }
+        }
+    }
+
+    public func finish() async throws {
+        guard pendingFinish == nil else { throw StoreActionRejection.invalidState }
+        try await withCheckedThrowingContinuation { (completion: CheckedContinuation<Void, any Error>) in
+            do {
+                try host.finish()
+                pendingFinish = completion
+            } catch {
+                completion.resume(throwing: error)
+            }
+        }
+    }
+
+    public func abortAndTerminate() async {
+        acceptsSessionControls = false
+        pendingLoad = nil
+        pendingHasVisionWeights = nil
+        loadedHasVisionWeights = nil
+        failAllPendingContinuations("推理组件已终止。")
+        host.terminate()
+    }
 
     public func ackPlayback(unitSeq: UInt64, epoch: UInt64, playedFrames: UInt64) async throws {
         try host.ackPlayback(unitSeq: unitSeq, epoch: epoch, playedFrames: playedFrames)
@@ -170,13 +232,18 @@ public final class OmniDuplexAdapter: AssistantRuntime {
         case .audio(let a): onEvent?(.audioPCM24k(unitSeq: a.unitSeq, epoch: a.epoch, data: a.pcm16le, final: a.final))
         case .reaped(_, let clean, let reason):
             pendingLoad = nil
+            pendingHasVisionWeights = nil
+            loadedHasVisionWeights = nil
             acceptsSessionControls = false
-            failPendingVoice(reason ?? "推理组件已退出。")
+            failAllPendingContinuations(reason ?? "推理组件已退出。")
             if !clean { onEvent?(.faulted(quarantined: false, reason: reason ?? "helper_exited")) }
             onEvent?(.processReaped)
         case .unresponsive(let reason):
+            pendingLoad = nil
+            pendingHasVisionWeights = nil
+            loadedHasVisionWeights = nil
             acceptsSessionControls = false
-            failPendingVoice(reason)
+            failAllPendingContinuations(reason)
             onEvent?(.faulted(quarantined: true, reason: reason))
         case .control:
             if let detail = event.voiceDetail {
@@ -200,6 +267,15 @@ public final class OmniDuplexAdapter: AssistantRuntime {
         request?.completion.resume(throwing: AdapterError.voiceSwitchFailed(reason))
     }
 
+    private func failAllPendingContinuations(_ reason: String) {
+        failPendingVoice(reason)
+        let err = AdapterError.commandRejected(reason)
+        if let c = pendingUnload { pendingUnload = nil; c.resume(throwing: err) }
+        if let c = pendingSuspend { pendingSuspend = nil; c.resume(throwing: err) }
+        if let c = pendingResume { pendingResume = nil; c.resume(throwing: err) }
+        if let c = pendingFinish { pendingFinish = nil; c.resume(throwing: err) }
+    }
+
     private func handleControl(_ control: ResidentHelperHost.ControlEvent, event: ResidentHelperHost.Event) {
         switch control {
         case .hello:
@@ -208,8 +284,17 @@ public final class OmniDuplexAdapter: AssistantRuntime {
             do { try host.loadBundle(modelDirectory: bookmark, modelFilename: filename, referenceAudio: voice, options: options) }
             catch { onEvent?(.faulted(quarantined: false, reason: error.localizedDescription)) }
         case .bundleLoading(let stage, let progress): onEvent?(.bundleLoading(stage: stage, progress: progress))
-        case .bundleReady(let bytes): onEvent?(.bundleReady(modelName: activeModelName, helperFootprintBytes: bytes))
-        case .bundleUnloaded(let bytes): onEvent?(.bundleUnloaded(helperFootprintBytes: bytes))
+        case .bundleReady(let bytes):
+            loadedHasVisionWeights = pendingHasVisionWeights ?? true
+            pendingHasVisionWeights = nil
+            onEvent?(.bundleReady(modelName: activeModelName, helperFootprintBytes: bytes))
+        case .bundleUnloaded(let bytes):
+            loadedHasVisionWeights = nil
+            pendingHasVisionWeights = nil
+            onEvent?(.bundleUnloaded(helperFootprintBytes: bytes))
+            let unload = pendingUnload
+            pendingUnload = nil
+            unload?.resume()
         case .sessionReady(_, let sid, let epoch, let kv, let bytes):
             acceptsSessionControls = true
             forwardPressure(pressureMonitor.currentLevel)
@@ -222,11 +307,18 @@ public final class OmniDuplexAdapter: AssistantRuntime {
             onEvent?(.unitMetrics(Self.mapMetrics(m), helperFootprintBytes: bytes, unitSeq: seq, epoch: epoch))
         case .playbackAcked(_, let seq, let epoch, let frames): onEvent?(.playbackAcked(unitSeq: seq, epoch: epoch, playedFrames: frames))
         case .interrupted(_, _, let epoch): onEvent?(.interrupted(newEpoch: epoch))
-        case .suspended(_, _, let epoch, let kv): onEvent?(.suspended(kv: kv.map(Self.mapKv), epoch: epoch))
+        case .suspended(_, _, let epoch, let kv):
+            onEvent?(.suspended(kv: kv.map(Self.mapKv), epoch: epoch))
+            let suspend = pendingSuspend
+            pendingSuspend = nil
+            suspend?.resume()
         case .resumed(_, _, let epoch, let kv, let bytes):
             acceptsSessionControls = true
             forwardPressure(pressureMonitor.currentLevel)
             onEvent?(.resumed(kv: kv.map(Self.mapKv), helperFootprintBytes: bytes, epoch: epoch))
+            let resume = pendingResume
+            pendingResume = nil
+            resume?.resume()
         case .closed(_, _, _, _, _, _, let summary, let bytes):
             acceptsSessionControls = false
             let mapped = summary.map { s in
@@ -236,12 +328,43 @@ public final class OmniDuplexAdapter: AssistantRuntime {
                     unitTotalP50Ms: s.unitTotalP50Ms, unitTotalP95Ms: s.unitTotalP95Ms)
             }
             onEvent?(.closed(summary: mapped, helperFootprintBytes: bytes))
+            if let suspend = pendingSuspend {
+                pendingSuspend = nil
+                suspend.resume()
+            }
+            let finish = pendingFinish
+            pendingFinish = nil
+            finish?.resume()
         case .faulted(_, _, _, let life, let reason):
             acceptsSessionControls = false
-            failPendingVoice(reason)
+            pendingHasVisionWeights = nil
+            loadedHasVisionWeights = nil
+            failAllPendingContinuations(reason)
             onEvent?(.faulted(quarantined: life == "quarantined", reason: reason))
-        case .rejected(_, "set_voice", let reason): failPendingVoice(reason)
-        case .rejected(_, _, let reason): onEvent?(.faulted(quarantined: false, reason: reason))
+        case .rejected(_, let op, let reason):
+            switch op {
+            case "set_voice":
+                failPendingVoice(reason)
+            case "unload_bundle":
+                let c = pendingUnload; pendingUnload = nil
+                c?.resume(throwing: AdapterError.commandRejected(reason))
+                onEvent?(.commandRejected(op: op, reason: reason))
+            case "suspend":
+                let c = pendingSuspend; pendingSuspend = nil
+                c?.resume(throwing: AdapterError.commandRejected(reason))
+                onEvent?(.commandRejected(op: op, reason: reason))
+            case "resume":
+                let c = pendingResume; pendingResume = nil
+                c?.resume(throwing: AdapterError.commandRejected(reason))
+                onEvent?(.commandRejected(op: op, reason: reason))
+            case "finish":
+                let c = pendingFinish; pendingFinish = nil
+                c?.resume(throwing: AdapterError.commandRejected(reason))
+                onEvent?(.commandRejected(op: op, reason: reason))
+            default:
+                if op == "load_bundle" { pendingHasVisionWeights = nil }
+                onEvent?(.commandRejected(op: op, reason: reason))
+            }
         case .status(_, _, _, let bytes, _, _, _), .visionState(_, _, _, _, _, _, let bytes, _):
             guard let v = event.visionDetail else { return }
             onEvent?(.visionState(.init(

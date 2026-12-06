@@ -77,13 +77,14 @@ private struct PerformanceMemoryMapSection: View {
         let fit = store.memoryFit(for: store.selectedModel)
         let memory = fit.breakdown
         let tech = store.showsTechInfo
+        let overflowsBudget = fit.estimatedTotalBytes > memory.safeBudgetBytes
         let segments = [
             segment("模型体积", memory.weightsBytes, theme.jade),
             segment(tech ? "KV Cache" : "对话记忆", memory.kvCacheBytes, theme.chartBlue),
             memory.multimodalEncodersBytes == 0 ? nil : segment(tech ? "多模态编码器" : "视觉/语音组件", memory.multimodalEncodersBytes, theme.chartViolet),
             segment(tech ? "App 外壳" : "应用界面", memory.appShellBytes, theme.chartSage),
-            segment("安全余量", memory.freeHeadroomBytes, theme.sunken),
-            segment("系统保留", memory.systemOtherBytes, theme.chartSlate)
+            overflowsBudget ? nil : segment("安全余量", memory.freeHeadroomBytes, theme.sunken),
+            overflowsBudget ? nil : segment("系统保留", memory.systemOtherBytes, theme.chartSlate)
         ].compactMap { $0 }
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
@@ -93,14 +94,36 @@ private struct PerformanceMemoryMapSection: View {
                 Text(memory.isSimulatedCap ? "模拟上限 \(InstrumentText.gib(memory.totalBytes))" : "物理内存 \(InstrumentText.gib(memory.totalBytes))")
                     .font(.caption.monospaced()).monospacedDigit()
             }
-            InstrumentStackChart(title: "内存估算分配", unit: "GiB", segments: segments,
-                                 safeBudget: InstrumentText.inGiB(memory.safeBudgetBytes))
-            Text("虚线 = 安全上限 \(InstrumentText.gib(memory.safeBudgetBytes)) · 此处为估算占用")
+            InstrumentStackChart(
+                title: "内存估算分配",
+                unit: "GiB",
+                segments: segments,
+                safeBudget: InstrumentText.inGiB(memory.safeBudgetBytes),
+                physicalLimit: InstrumentText.inGiB(memory.totalBytes)
+            )
+            Text("虚线 = 安全上限 \(InstrumentText.gib(memory.safeBudgetBytes)) · 红线 = 物理上限 \(InstrumentText.gib(memory.totalBytes)) · 此处为估算占用")
                 .font(.caption).monospacedDigit().foregroundStyle(theme.ink2)
-            if fit.estimatedTotalBytes > memory.safeBudgetBytes {
+            if overflowsBudget {
                 Text("预计所需内存已超出安全上限。\(fit.summaryText)").font(.caption).foregroundStyle(theme.cinnabar)
             }
+            if store.footprint.appBytes != nil || store.footprint.helperBytes != nil {
+                measuredFootprintStrip(tech: tech)
+            }
         }
+    }
+
+    @ViewBuilder
+    private func measuredFootprintStrip(tech: Bool) -> some View {
+        let app = store.footprint.appBytes
+        let helper = store.footprint.helperBytes
+        let total = (app ?? 0) + (helper ?? 0)
+        HStack(spacing: 14) {
+            Text(tech ? "实测 phys_footprint：" : "实测进程占用：").foregroundStyle(theme.ink2)
+            if let app { Text("\(tech ? "App" : "界面") \(InstrumentText.gib(app))") }
+            if let helper { Text("\(tech ? "Helper" : "引擎") \(InstrumentText.gib(helper))") }
+            if app != nil, helper != nil { Text("合计 \(InstrumentText.gib(total))") }
+        }
+        .font(.caption.monospaced()).monospacedDigit()
     }
 
     private func segment(_ label: String, _ bytes: UInt64, _ color: Color) -> InstrumentSegment? {

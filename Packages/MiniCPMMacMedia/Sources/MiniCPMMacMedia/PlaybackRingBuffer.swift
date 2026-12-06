@@ -1,6 +1,8 @@
+import Darwin
 import Foundation
 
-/// The render thread and the main actor share this queue. All mutable state is lock-protected.
+/// The render thread and the main actor share this queue.
+/// All mutable state is protected by an `os_unfair_lock`, and `renderInto` performs zero heap allocations.
 final class PlaybackRingBuffer: @unchecked Sendable {
     typealias Advance = (unitSeq: UInt64, epoch: UInt64, playedFrames: UInt64)
     private struct Unit: Hashable { let seq: UInt64; let epoch: UInt64 }
@@ -10,22 +12,28 @@ final class PlaybackRingBuffer: @unchecked Sendable {
         var cursorBytes = 0
     }
 
-    private let lock = NSLock()
+    private static let advanceCapacity = 64
+    private static let recordingSampleCapacity = 96_000 // 4s @ 24 kHz
+
+    private let lock = UnfairLock()
     private var segments: [Segment] = []
     private var head = 0
     private var currentUnit: Unit?
     private var currentUnitFrames: UInt64 = 0
-    private var pendingAdvances: [Advance] = []
+    private var pendingAdvances = [Advance?](repeating: nil, count: advanceCapacity)
+    private var advHead = 0
+    private var advCount = 0
     private var lastRendered: Advance?
     private var modelLevel = 0.0
-    private var recordedPCM: Data?
+    private var recordingRing: [Int16]?
+    private var recHead = 0
+    private var recCount = 0
     private var recordedSilenceFrames = 0
 
     init(recordsPlayback: Bool = false) {
+        segments.reserveCapacity(64)
         if recordsPlayback {
-            var data = Data()
-            data.reserveCapacity(8192)
-            recordedPCM = data
+            recordingRing = [Int16](repeating: 0, count: Self.recordingSampleCapacity)
         }
     }
 
@@ -56,12 +64,14 @@ final class PlaybackRingBuffer: @unchecked Sendable {
                 let frames = min(frameCount - written, (pcm.count - cursor) / 2)
                 pcm.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
                     squares += PCM16Codec.decodeLE(bytes, byteOffset: cursor, into: outSamples.advanced(by: written), frameCount: frames)
-                    if recordedPCM != nil {
+                    if recordingRing != nil {
                         if recordedSilenceFrames > 0 {
-                            recordedPCM?.append(Data(count: recordedSilenceFrames * 2))
+                            appendRecordingSilenceLocked(recordedSilenceFrames)
                             recordedSilenceFrames = 0
                         }
-                        recordedPCM?.append(contentsOf: bytes[cursor..<(cursor + frames * 2)])
+                        if let base = bytes.baseAddress {
+                            appendRecordingBytesLocked(base.advanced(by: cursor), sampleCount: frames)
+                        }
                     }
                 }
                 if currentUnit != unit {
@@ -77,17 +87,12 @@ final class PlaybackRingBuffer: @unchecked Sendable {
                 let position: Advance = (unit.seq, unit.epoch, cumulative)
                 lastRendered = position
                 advanced = position
-                // The Helper cannot ack a later unit before acking the end of an earlier one.
-                if let last = pendingAdvances.last, last.unitSeq == unit.seq, last.epoch == unit.epoch {
-                    pendingAdvances[pendingAdvances.count - 1] = position
-                } else {
-                    pendingAdvances.append(position)
-                }
+                pushAdvanceLocked(position)
             }
             if written < frameCount {
                 let remainingFrames = frameCount - written
                 outSamples.advanced(by: written).update(repeating: 0, count: remainingFrames)
-                if recordedPCM != nil {
+                if recordingRing != nil {
                     recordedSilenceFrames += remainingFrames
                 }
             }
@@ -111,19 +116,118 @@ final class PlaybackRingBuffer: @unchecked Sendable {
 
     func drain() -> (rms: Double, advances: [Advance], recording: Data?) {
         lock.withLock {
-            let advances = pendingAdvances
-            pendingAdvances.removeAll(keepingCapacity: true)
-            var drainedPCM: Data?
-            if var pcm = recordedPCM {
-                if recordedSilenceFrames > 0 {
-                    pcm.append(Data(count: recordedSilenceFrames * 2))
-                    recordedSilenceFrames = 0
+            var drainedAdvances: [Advance] = []
+            if advCount > 0 {
+                drainedAdvances.reserveCapacity(advCount)
+                for offset in 0..<advCount {
+                    let index = (advHead + offset) % Self.advanceCapacity
+                    if let item = pendingAdvances[index] {
+                        drainedAdvances.append(item)
+                        pendingAdvances[index] = nil
+                    }
                 }
-                drainedPCM = pcm
-                pcm.removeAll(keepingCapacity: true)
-                recordedPCM = pcm
+                advHead = 0
+                advCount = 0
             }
-            return (modelLevel, advances, drainedPCM)
+
+            var drainedPCM: Data?
+            if let ring = recordingRing {
+                let silence = recordedSilenceFrames
+                let totalSamples = recCount + silence
+                var data = Data(count: totalSamples * MemoryLayout<Int16>.size)
+                if recCount > 0 {
+                    let copiedCount = recCount
+                    let headIdx = recHead
+                    data.withUnsafeMutableBytes { dstRaw in
+                        guard let dstBase = dstRaw.baseAddress else { return }
+                        ring.withUnsafeBytes { srcRaw in
+                            guard let srcBase = srcRaw.baseAddress else { return }
+                            let firstPart = min(copiedCount, Self.recordingSampleCapacity - headIdx)
+                            let secondPart = copiedCount - firstPart
+                            memcpy(dstBase, srcBase.advanced(by: headIdx * 2), firstPart * 2)
+                            if secondPart > 0 {
+                                memcpy(dstBase.advanced(by: firstPart * 2), srcBase, secondPart * 2)
+                            }
+                        }
+                    }
+                }
+                recHead = 0
+                recCount = 0
+                recordedSilenceFrames = 0
+                drainedPCM = data
+            }
+            return (modelLevel, drainedAdvances, drainedPCM)
         }
+    }
+
+    private func pushAdvanceLocked(_ position: Advance) {
+        if advCount > 0 {
+            let lastIdx = (advHead + advCount - 1) % Self.advanceCapacity
+            if let last = pendingAdvances[lastIdx], last.unitSeq == position.unitSeq, last.epoch == position.epoch {
+                pendingAdvances[lastIdx] = position
+                return
+            }
+        }
+        if advCount < Self.advanceCapacity {
+            let writeIdx = (advHead + advCount) % Self.advanceCapacity
+            pendingAdvances[writeIdx] = position
+            advCount += 1
+        } else {
+            pendingAdvances[advHead] = position
+            advHead = (advHead + 1) % Self.advanceCapacity
+        }
+    }
+
+    private func appendRecordingSilenceLocked(_ count: Int) {
+        guard count > 0 else { return }
+        let effective = min(count, Self.recordingSampleCapacity)
+        if effective == Self.recordingSampleCapacity {
+            recordingRing?.withUnsafeMutableBytes { raw in
+                if let base = raw.baseAddress { memset(base, 0, raw.count) }
+            }
+            recHead = 0
+            recCount = Self.recordingSampleCapacity
+            return
+        }
+        let drop = max(0, recCount + effective - Self.recordingSampleCapacity)
+        if drop > 0 {
+            recHead = (recHead + drop) % Self.recordingSampleCapacity
+            recCount -= drop
+        }
+        let writeStart = (recHead + recCount) % Self.recordingSampleCapacity
+        let firstPart = min(effective, Self.recordingSampleCapacity - writeStart)
+        let secondPart = effective - firstPart
+        recordingRing?.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            memset(base.advanced(by: writeStart * 2), 0, firstPart * 2)
+            if secondPart > 0 {
+                memset(base, 0, secondPart * 2)
+            }
+        }
+        recCount += effective
+    }
+
+    private func appendRecordingBytesLocked(_ srcBase: UnsafeRawPointer, sampleCount: Int) {
+        guard sampleCount > 0 else { return }
+        let effectiveOffsetSamples = max(0, sampleCount - Self.recordingSampleCapacity)
+        let effectiveCount = sampleCount - effectiveOffsetSamples
+        let effectivePtr = srcBase.advanced(by: effectiveOffsetSamples * 2)
+
+        let drop = max(0, recCount + effectiveCount - Self.recordingSampleCapacity)
+        if drop > 0 {
+            recHead = (recHead + drop) % Self.recordingSampleCapacity
+            recCount -= drop
+        }
+        let writeStart = (recHead + recCount) % Self.recordingSampleCapacity
+        let firstPart = min(effectiveCount, Self.recordingSampleCapacity - writeStart)
+        let secondPart = effectiveCount - firstPart
+        recordingRing?.withUnsafeMutableBytes { raw in
+            guard let dstBase = raw.baseAddress else { return }
+            memcpy(dstBase.advanced(by: writeStart * 2), effectivePtr, firstPart * 2)
+            if secondPart > 0 {
+                memcpy(dstBase, effectivePtr.advanced(by: firstPart * 2), secondPart * 2)
+            }
+        }
+        recCount += effectiveCount
     }
 }

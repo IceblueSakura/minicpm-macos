@@ -144,7 +144,7 @@ enum MacDesktopActions {
     }
 
     @MainActor
-    static func pickModelDirectory(store: DuplexSessionStore) async -> String? {
+    static func pickModelDirectory(store: DuplexSessionStore, savedStore: SavedModelDirectoryStore? = nil) async -> String? {
         let panel = NSOpenPanel()
         panel.title = "选择本地模型目录"
         panel.prompt = "导入"
@@ -162,6 +162,7 @@ enum MacDesktopActions {
                 directory.stopAccessingSecurityScopedResource()
                 return error.localizedDescription
             }
+            let appBookmark = try? savedStore?.createBookmarkData(for: directory)
             do {
                 try await store.loadModel(BundleLoadRequest(
                     directoryURL: directory,
@@ -169,6 +170,9 @@ enum MacDesktopActions {
                     params: store.params,
                     enableVision: false
                 ))
+                if let appBookmark {
+                    savedStore?.save(bookmarkData: appBookmark, directoryURL: directory, modelFilename: validation.modelFilename)
+                }
                 return nil
             } catch {
                 // If Store rejected before entering adapter, release security scope cleanly.
@@ -189,6 +193,85 @@ enum MacDesktopActions {
             directory.stopAccessingSecurityScopedResource()
             return "当前推理引擎不支持导入本地模型。"
         }
+    }
+
+    @MainActor
+    static func loadSavedDirectory(store: DuplexSessionStore, savedStore: SavedModelDirectoryStore) async -> String? {
+        if store.runtime is SimulationRuntime {
+            do {
+                try await store.loadModel(simulationLoadRequest(directory: URL(fileURLWithPath: "/tmp/minicpm-sim"), store: store))
+                return nil
+            } catch {
+                return error.localizedDescription
+            }
+        }
+        guard store.runtime is OmniDuplexAdapter else {
+            return "当前推理引擎不支持载入已保存目录。"
+        }
+        let directory: URL
+        do {
+            directory = try savedStore.resolveDirectoryURL()
+        } catch {
+            return error.localizedDescription
+        }
+        let validation: OmniModelDirectoryValidation
+        do {
+            validation = try OmniDuplexAdapter.validateOmniDirectory(directory)
+        } catch {
+            directory.stopAccessingSecurityScopedResource()
+            savedStore.clear()
+            return error.localizedDescription
+        }
+        do {
+            try await store.loadModel(BundleLoadRequest(
+                directoryURL: directory,
+                modelFilename: validation.modelFilename,
+                params: store.params,
+                enableVision: false
+            ))
+            return nil
+        } catch {
+            if error is StoreActionRejection {
+                directory.stopAccessingSecurityScopedResource()
+            }
+            return error.localizedDescription
+        }
+    }
+
+    @MainActor
+    static func reloadCurrentDirectory(store: DuplexSessionStore, savedStore: SavedModelDirectoryStore) async -> String? {
+        if store.runtime is SimulationRuntime {
+            do {
+                if store.isModelLoaded { try await store.unloadModel() }
+                try await store.loadModel(simulationLoadRequest(directory: URL(fileURLWithPath: "/tmp/minicpm-sim"), store: store))
+                return nil
+            } catch {
+                return error.localizedDescription
+            }
+        }
+        guard savedStore.savedInfo != nil else {
+            return await pickModelDirectory(store: store, savedStore: savedStore)
+        }
+        do {
+            if store.isModelLoaded { try await store.unloadModel() }
+        } catch {
+            return error.localizedDescription
+        }
+        return await loadSavedDirectory(store: store, savedStore: savedStore)
+    }
+
+    @MainActor
+    static func recordingsDirectory() -> URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return appSupport.appendingPathComponent("MiniCPM/Recordings", isDirectory: true)
+    }
+
+    @MainActor
+    static func conversationsDirectory() -> URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return appSupport.appendingPathComponent("MiniCPM/Conversations", isDirectory: true)
     }
 
     @MainActor

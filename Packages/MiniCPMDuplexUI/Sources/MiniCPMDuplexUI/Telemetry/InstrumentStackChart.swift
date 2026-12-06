@@ -24,6 +24,7 @@ struct InstrumentStackChart: View {
     let unit: String
     let segments: [InstrumentSegment]
     var safeBudget: Double? = nil
+    var physicalLimit: Double? = nil
 
     private struct Band: Identifiable {
         let segment: InstrumentSegment
@@ -36,7 +37,7 @@ struct InstrumentStackChart: View {
         let bands = segments.reduce(into: [Band]()) { bands, segment in
             bands.append(Band(segment: segment, start: bands.last?.end ?? 0))
         }
-        let extent = max(bands.last?.end ?? 0, safeBudget ?? 0)
+        let extent = max(bands.last?.end ?? 0, safeBudget ?? 0, physicalLimit ?? 0)
         VStack(alignment: .leading, spacing: 8) {
             Chart {
                 ForEach(bands) { band in
@@ -51,6 +52,13 @@ struct InstrumentStackChart: View {
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                         .accessibilityLabel("安全预算")
                         .accessibilityValue(readout(safeBudget))
+                }
+                if let physicalLimit {
+                    RuleMark(x: .value("物理上限", physicalLimit))
+                        .foregroundStyle(theme.cinnabar)
+                        .lineStyle(StrokeStyle(lineWidth: 1.25))
+                        .accessibilityLabel("物理内存上限")
+                        .accessibilityValue(readout(physicalLimit))
                 }
             }
             .chartXScale(domain: 0...(extent > 0 ? extent : 1))

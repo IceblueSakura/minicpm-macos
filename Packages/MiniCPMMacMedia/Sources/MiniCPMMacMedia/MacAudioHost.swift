@@ -50,34 +50,34 @@ public final class MacAudioHost: MediaHost {
     public func startAudioCapture(isTemporary: Bool) throws {
         if graph?.isRunning == true, self.isTemporary == isTemporary { return }
         stopAudioCapture()
-        let generation = captureGeneration
-        let status = routeObserver.startObserving()
-        guard status == 0 else {
-            Self.logger.error("CoreAudio route observer failed with OSStatus \(status, privacy: .public)")
-            throw CaptureError.routeObserver
-        }
-        refreshRoute()
-        // A private-to-public refresh can synchronously stop capture through the Core callback.
-        guard captureGeneration == generation else { throw CaptureError.routeInterruptedCapture }
-        let permission = AVCaptureDevice.authorizationStatus(for: .audio)
-        guard permission != .denied, permission != .restricted else { throw CaptureError.microphonePermission }
-        micAuthorized = permission == .authorized
-        let graph = try AudioEngineGraph.start(muted: isMicMuted, records: !isTemporary)
-        do {
-            if !isTemporary { try recorder.begin(isTemporary: false) }
-        } catch {
-            graph.stop()
-            throw error
-        }
         self.isTemporary = isTemporary
-        self.graph = graph
-        meter = Task { [weak self] in
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(83)) } catch { return }
-                self?.publishAudio()
-            }
+        try startCaptureGraph(openRecorder: true)
+    }
+
+    public func pauseAudioCapture() {
+        captureGeneration &+= 1
+        meter?.cancel()
+        meter = nil
+        micAuthorized = false
+        if let graph {
+            graph.stop()
+            flushPlaybackImmediately()
+            let recorded = graph.microphone.drain(includeRecordingTail: true).recording
+            if !isTemporary { for chunk in recorded { recorder.appendUserPCM16k(chunk) } }
+            self.graph = nil
         }
+        recorder.pause()
         updateCaptureTruth()
+    }
+
+    public func resumeAudioCapture() throws {
+        if graph?.isRunning == true { return }
+        if !isTemporary && !recorder.hasActiveSession {
+            try startCaptureGraph(openRecorder: true)
+        } else {
+            try startCaptureGraph(openRecorder: false)
+            recorder.resume()
+        }
     }
 
     public func stopAudioCapture() {
@@ -91,6 +91,50 @@ public final class MacAudioHost: MediaHost {
             let recorded = graph.microphone.drain(includeRecordingTail: true).recording
             if !isTemporary { for chunk in recorded { recorder.appendUserPCM16k(chunk) } }
             self.graph = nil
+        }
+        updateCaptureTruth()
+    }
+
+    private func startCaptureGraph(openRecorder: Bool) throws {
+        let generation = captureGeneration
+        let status = routeObserver.startObserving()
+        guard status == 0 else {
+            Self.logger.error("CoreAudio route observer failed with OSStatus \(status, privacy: .public)")
+            throw CaptureError.routeObserver
+        }
+        refreshRoute()
+        // A private-to-public refresh can synchronously stop capture through the Core callback.
+        guard captureGeneration == generation else { throw CaptureError.routeInterruptedCapture }
+        let permission = AVCaptureDevice.authorizationStatus(for: .audio)
+        guard permission != .denied, permission != .restricted else { throw CaptureError.microphonePermission }
+        if permission == .notDetermined {
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
+                Task { @MainActor in
+                    guard let self else { return }
+                    if granted {
+                        self.updateCaptureTruth()
+                    } else {
+                        self.stopAudioCapture()
+                    }
+                }
+            }
+        }
+        micAuthorized = permission == .authorized
+        let graph = try AudioEngineGraph.start(muted: isMicMuted, records: !isTemporary)
+        if openRecorder, !isTemporary {
+            do {
+                try recorder.begin(isTemporary: false)
+            } catch {
+                graph.stop()
+                throw error
+            }
+        }
+        self.graph = graph
+        meter = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(83)) } catch { return }
+                self?.publishAudio()
+            }
         }
         updateCaptureTruth()
     }
@@ -129,7 +173,12 @@ public final class MacAudioHost: MediaHost {
 
     private func updateCaptureTruth() {
         if !micAuthorized, graph?.isRunning == true {
-            micAuthorized = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+            let status = AVCaptureDevice.authorizationStatus(for: .audio)
+            if status == .denied || status == .restricted {
+                stopAudioCapture()
+                return
+            }
+            micAuthorized = status == .authorized
         }
         let micCapturing = graph?.isRunning == true && !isMicMuted && micAuthorized
         guard captureTruth.micCapturing != micCapturing else { return }

@@ -312,4 +312,65 @@ struct MultiModelAndTelemetryTests {
         #expect(store.latestTurnMetrics?.tokensPerSec == 68 && store.telemetryHistory.count == 13)
         #expect(store.benchmarks[ModelCatalog.text15B.id]?.tokensPerSec == 68 && store.benchmarks[ModelCatalog.text15B.id] != baseline)
     }
+
+    @Test func timelineInterleavesLiveAndTurnChronologicallyAndTracksTelemetrySource() async throws {
+        let runtime = SimulationRuntime()
+        let store = DuplexSessionStore(runtime: runtime, mediaHost: FakeMediaHost(), simulatedMemoryCapGiB: 32)
+        try await store.switchModel(to: ModelCatalog.omni45)
+        try await store.startLiveSession()
+        runtime.onEvent?(.decision(kind: .speak, text: "第一段语音", kv: nil, metrics: .init(msApm: 22, msUnitWall: 210), unitSeq: 1, epoch: 0))
+        #expect(store.lastTelemetrySource == .live)
+        await store.endLiveSession()
+
+        try await store.switchModel(to: ModelCatalog.text15B)
+        #expect(store.latestKv == nil && store.latestMetrics == nil)
+        store.draftText = "写个总结"
+        try await store.sendDraftMessage()
+        #expect(store.lastTelemetrySource == .turn)
+
+        try await store.switchModel(to: ModelCatalog.omni45)
+        try await store.startLiveSession()
+        runtime.onEvent?(.decision(kind: .speak, text: "第二段语音", kv: nil, metrics: .init(msApm: 25, msUnitWall: 220), unitSeq: 1, epoch: 0))
+        await store.endLiveSession()
+
+        #expect(store.timeline.count == 4)
+        if case .liveEntry(let first) = store.timeline[0],
+           case .turnMessage(let second) = store.timeline[1],
+           case .turnMessage(let third) = store.timeline[2],
+           case .liveEntry(let fourth) = store.timeline[3] {
+            #expect(first.kind == .model(text: "第一段语音", interrupted: false))
+            #expect(second.role == .user && third.role == .assistant)
+            #expect(fourth.kind == .model(text: "第二段语音", interrupted: false))
+        } else {
+            Issue.record("Expected chronological interleaving of live and turn entries")
+        }
+    }
+
+    @Test func idleTimeoutShowsCountdownResetsOnKeepAliveAndPauses() async throws {
+        let (store, _, _) = try await makeLiveStore()
+        store.idleTimeoutSeconds = 35
+        for _ in 0..<5 { store.advanceElapsedSecond() }
+        #expect(store.idleCountdownSeconds == 30)
+
+        store.keepLiveSessionAlive()
+        #expect(store.idleCountdownSeconds == nil)
+
+        for _ in 0..<35 { store.advanceElapsedSecond() }
+        await Task.yield()
+        #expect(store.lifecycle == .paused)
+        #expect(store.pauseReason == .idleTimeout)
+        #expect(store.idleCountdownSeconds == nil)
+    }
+
+    @Test func presetModifiedCountAndResetWorkCleanly() throws {
+        let store = DuplexSessionStore(runtime: SimulationRuntime(), mediaHost: FakeMediaHost())
+        #expect(store.params.modifiedCount(comparedTo: .balanced) == 0)
+        store.updateTuningParams {
+            $0.llmTemperature = 0.3
+            $0.overlapEncode = false
+        }
+        #expect(store.params.modifiedCount(comparedTo: .balanced) == 2)
+        store.resetTuningToPreset()
+        #expect(store.params.modifiedCount(comparedTo: .balanced) == 0)
+    }
 }

@@ -65,7 +65,7 @@ struct SimulationMemoryPicker: View {
         if store.runtime is SimulationRuntime {
             Picker("内存预算", selection: $store.simulatedMemoryCapGiB) {
                 Text(actualLabel).tag(nil as Int?)
-                Text("模拟 16 GB").tag(16 as Int?)
+                Text("模拟 16 GiB").tag(16 as Int?)
                 if let cap = store.simulatedMemoryCapGiB, cap != 16 {
                     Text("模拟 \(cap) GiB").tag(cap as Int?)
                 }

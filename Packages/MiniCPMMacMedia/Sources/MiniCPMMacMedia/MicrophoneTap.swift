@@ -1,11 +1,14 @@
 import AVFoundation
+import CoreAudio
+import Darwin
 import Foundation
 
-/// AVAudioEngine owns the tap's callback thread. The converter and pending data
-/// stay under this lock; only value snapshots leave the callback thread.
+/// AVAudioEngine owns the tap's callback thread. The converter, reusable copy buffer, and pending
+/// chunks stay under an `os_unfair_lock`; only value snapshots leave the callback thread.
 final class MicrophoneTap: @unchecked Sendable {
-    private let lock = NSLock()
+    private let lock = UnfairLock()
     private let converter: AVAudioConverter
+    private var inputCopy: AVAudioPCMBuffer?
     private var converted: AVAudioPCMBuffer?
     private var live = AudioChunkAccumulator()
     private var ordinaryRecording: AudioChunkAccumulator?
@@ -24,6 +27,11 @@ final class MicrophoneTap: @unchecked Sendable {
             ordinaryRecording = AudioChunkAccumulator(computesRMS: false)
             recordingMirrorsLive = !muted
         }
+        let initialInputCapacity = AVAudioFrameCount(max(4096, Int(ceil(format.sampleRate / 4))))
+        inputCopy = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: initialInputCapacity)
+        let ratio = 16_000.0 / max(1, format.sampleRate)
+        let initialOutCapacity = AVAudioFrameCount(ceil(Double(initialInputCapacity) * ratio)) + 64
+        converted = AVAudioPCMBuffer(pcmFormat: pcm16k, frameCapacity: initialOutCapacity)
     }
 
     func install(on input: AVAudioInputNode, format: AVAudioFormat) throws {
@@ -62,9 +70,31 @@ final class MicrophoneTap: @unchecked Sendable {
 
     func receive(_ input: AVReadOnlyAudioPCMBuffer) {
         lock.withLock {
-            guard input.frameLength > 0, !live.isMuted || ordinaryRecording != nil else { return }
+            let inputFrames = Int(input.frameLength)
+            guard inputFrames > 0, !live.isMuted || ordinaryRecording != nil else { return }
+
+            let neededIn = AVAudioFrameCount(inputFrames)
+            if inputCopy == nil || inputCopy!.format != input.format || inputCopy!.frameCapacity < neededIn {
+                inputCopy = AVAudioPCMBuffer(pcmFormat: input.format, frameCapacity: neededIn)
+            }
+            guard let reusableInput = inputCopy else { return }
+            reusableInput.frameLength = neededIn
+            let copied = input.withUnsafeAudioBufferList { srcPtr -> Bool in
+                let srcList = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: srcPtr))
+                let dstList = UnsafeMutableAudioBufferListPointer(reusableInput.mutableAudioBufferList)
+                guard srcList.count == dstList.count else { return false }
+                for i in 0..<srcList.count {
+                    guard let srcData = srcList[i].mData, let dstData = dstList[i].mData else { return false }
+                    let byteCount = min(Int(srcList[i].mDataByteSize), Int(dstList[i].mDataByteSize))
+                    memcpy(dstData, srcData, byteCount)
+                    dstList[i].mDataByteSize = UInt32(byteCount)
+                }
+                return true
+            }
+            guard copied else { return }
+
             let ratio = converter.outputFormat.sampleRate / input.format.sampleRate
-            let capacity = AVAudioFrameCount(ceil(Double(input.frameLength) * ratio)) + 32
+            let capacity = AVAudioFrameCount(ceil(Double(inputFrames) * ratio)) + 32
             if converted.map({ $0.frameCapacity < capacity }) ?? true {
                 converted = AVAudioPCMBuffer(pcmFormat: converter.outputFormat, frameCapacity: capacity)
             }
@@ -77,7 +107,7 @@ final class MicrophoneTap: @unchecked Sendable {
                 }
                 supplied = true
                 status.pointee = .haveData
-                return AVAudioPCMBuffer(copying: input)
+                return reusableInput
             }
             guard status != .error, output.frameLength > 0, let channel = output.int16ChannelData?[0] else { return }
             let count = Int(output.frameLength)
