@@ -1,8 +1,10 @@
 import AVFoundation
 import Foundation
+import OSLog
 
 @MainActor
 package final class AudioEngineGraph {
+    private static let logger = Logger(subsystem: "com.openbmb.minicpm", category: "AudioEngineGraph")
     let engine = AVAudioEngine()
     let microphone: MicrophoneTap
     let playback: PlaybackRingBuffer
@@ -35,7 +37,8 @@ package final class AudioEngineGraph {
         let aecEnabled = input.isVoiceProcessingEnabled
         let native = input.outputFormat(forBus: 0)
         guard native.sampleRate > 0, native.channelCount > 0,
-              let mic = MicrophoneTap(format: native, muted: muted, recordsMicrophone: records),
+              let mic = MicrophoneTap(format: native, muted: muted, recordsMicrophone: records,
+                                      isVoiceProcessing: aecEnabled),
               let output = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24_000, channels: 1, interleaved: false)
         else { throw aecEnabled ? StartFailure.voiceProcessing : StartFailure.noInputFormat }
 
@@ -47,10 +50,13 @@ package final class AudioEngineGraph {
             try engine.connectNode(source, to: engine.mainMixerNode, format: output)
             if aecEnabled { input.isVoiceProcessingInputMuted = muted }
             try microphone.install(on: input, format: native)
+            engine.prepare()
             do { try engine.start() } catch {
                 stop()
                 throw error
             }
+            let layoutTag = native.channelLayout?.layoutTag ?? 0
+            Self.logger.info("Audio graph started: aec=\(aecEnabled, privacy: .public) rate=\(native.sampleRate, privacy: .public) ch=\(native.channelCount, privacy: .public) layoutTag=\(layoutTag, privacy: .public)")
         } catch {
             if aecEnabled { throw StartFailure.voiceProcessing }
             throw error

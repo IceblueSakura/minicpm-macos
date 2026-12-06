@@ -128,10 +128,24 @@ public final class OmniDuplexAdapter: AssistantRuntime {
             }
         }
     }
+    public static let defaultDuplexSystemPrompt = "Streaming Duplex Conversation! You are a helpful assistant."
+
+    /// Preserves MiniCPM-o 4.5's required duplex system prefix when the user supplies custom persona text.
+    /// Returns `nil` when empty so the Helper reuses its default prompt and cached system KV snapshot.
+    public static func resolvedDuplexSystemPrompt(_ customPrompt: String) -> String? {
+        let trimmed = customPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.localizedCaseInsensitiveContains("Streaming Duplex Conversation!") {
+            return trimmed
+        }
+        return "\(defaultDuplexSystemPrompt)\n\(trimmed)"
+    }
+
     public func startLiveSession(_ request: SessionStartRequest) async throws {
         let p = request.params
         guard let startup = Int32(exactly: p.startupListenUnits), let tokens = Int32(exactly: p.maxSpeakTokensPerChunk) else { throw AdapterError.invalidTuning }
-        try host.createSession(.init(sessionId: request.sessionID, systemPrompt: request.systemPrompt.isEmpty ? nil : request.systemPrompt,
+        let resolvedPrompt = Self.resolvedDuplexSystemPrompt(request.systemPrompt)
+        try host.createSession(.init(sessionId: request.sessionID, systemPrompt: resolvedPrompt,
             startupListen: startup, overlapEncode: p.overlapEncode, listenProbScale: p.listenProbScale,
             maxNewSpeakTokensPerChunk: tokens, llmTemperature: p.llmTemperature, ttsTemperature: p.ttsTemperature))
         activeSessionID = request.sessionID

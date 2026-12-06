@@ -49,7 +49,7 @@ flowchart LR
    - `vendor/omni-duplex` 已推进至 `2073c3b`（包含已封版预集成基线 `1a2346e`、Stage 4 `E1` / `E2` 与 `2073c3b` 事件唤醒/SessionHost 精简）。
    - 已在 [OmniDuplexAdapter.swift](../App/MiniCPM/Adapter/OmniDuplexAdapter.swift) 补齐 `pushMedia`（图像帧传递）、`ackPlayback`（播放前沿确认，配合 `F0-2` 因果回滚）、`VisionPolicy`、`SystemPressureMonitor`、`L1VisionIndicator`、`visionFrame` 遥测、`closed.summary_metrics`、8 项必备权重目录校验、动态 `footprintBytes`、异步 `unload/suspend/resume/finish` 完成边界与 `.rejected` 非致命分流。
 2. **补全 `Packages/MiniCPMMacMedia` 真实硬件链路（音频/路由/双轨录播与暂停续写已完成，连续视觉采集后续）**：
-   - 已落地 `AVAudioEngine` + `VoiceProcessingIO` 外放回声消除（16 kHz 采集 + 24 kHz 环形播放、`flushPlaybackImmediately()` 打断瞬时清空、12 Hz 双轨电平采样，本机探针实测启用）；
+   - 已落地 `AVAudioEngine` + `VoiceProcessingIO` 外放回声消除（16 kHz 采集 + 24 kHz 环形播放、`flushPlaybackImmediately()` 打断瞬时清空、12 Hz 双轨电平采样，本机探针实测启用）；并修复 Apple Silicon `VoiceProcessingIO` 暴露 9 声道 `kAudioChannelLayoutTag_Unknown | 9` 聚合总线导致 `AVAudioConverter` 静默清零麦克风采样的缺陷（改为回调内显式单声道提取/混缩后再重采样，启动前增加 `engine.prepare()`，并在 `OmniDuplexAdapter` 保留双工必填系统前缀以防自定义人设覆盖）；
    - 已将 `mac-media-probe` 升级为 `AudioObjectAddPropertyListenerBlock` 实时路由监听（耳机切外放立即触发 `L3` 自动暂停）；
    - 已落地普通会话双轨录制与 `I5` 临时对话零句柄旁路、`I9` 7 秒撤销清理、`pauseAudioCapture` / `resumeAudioCapture` 暂停续写同一双轨录音文件，以及主窗 `DualTrackAudioPlayer` 回放接入。连续屏幕 / 相机采集及其 `L1` 送帧确认留待后续。
    - macOS Workspace（已完成并 CUA 实机验收）：普通对话使用 `Conversations/<uuid>/conversation.json`，侧栏保留 `index.json`（含多模态统计、重命名与访达入口）；宏观事件追加到 `trace.jsonl`，每次通话的 `session.json`、72 柱预存波形与双轨 PCM 独立保存，`media/` 归档图片、320px 缩略图与 PDF，主窗顶栏提供 `对话 | 流图` 宏观阶段视图；临时对话图片纯内存驻留（`TemporaryMediaVault`，严守 `I5`）。旧平铺文档与录音兼容读取并归属体积；设置「隐私与数据」内嵌异步存储管理（总占用、托管模型 `Models/` 安全删除、外部导入目录只读取消关联、会话工作区立即删除与未关联历史录音安全对账清理）。已完成真实旧录音播放/拖动 Seek 与存储盘点 CUA 实机验收；新 Workspace 布局下的真实麦克风连续录制链路 **[待实测]**。
