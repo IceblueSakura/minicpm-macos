@@ -1,7 +1,9 @@
+import MiniCPMDesign
 import MiniCPMDuplexCore
 import SwiftUI
 
 struct VoiceAndPersonaSettingsPage: View {
+    @Environment(\.minicpmTheme) private var theme
     @Bindable var prefs: AppPreferences
     let store: DuplexSessionStore
     let isPerformingVoiceAction: Bool
@@ -50,8 +52,12 @@ struct VoiceAndPersonaSettingsPage: View {
                     }
                     HStack(spacing: 12) {
                         Button("选择参考音色 WAV…", action: onChooseVoiceFile)
+                            .foregroundStyle(voiceDisabled ? AnyShapeStyle(.secondary) : AnyShapeStyle(theme.ink))
+                            .tint(voiceDisabled ? .secondary : nil)
                             .disabled(voiceDisabled)
                         Button("恢复默认音色", action: onResetDefaultVoice)
+                            .foregroundStyle((!store.canModifyLoadedModel || isPerformingVoiceAction) ? AnyShapeStyle(.secondary) : AnyShapeStyle(theme.ink))
+                            .tint((!store.canModifyLoadedModel || isPerformingVoiceAction) ? .secondary : nil)
                             .disabled(!store.canModifyLoadedModel || isPerformingVoiceAction)
                     }
                 } header: {
@@ -69,10 +75,20 @@ struct VoiceAndPersonaSettingsPage: View {
                         .font(.subheadline)
                     TextEditor(text: $prefs.customSystemPrompt)
                         .font(.body)
-                        .frame(minHeight: 92, maxHeight: 130)
+                        .frame(minHeight: 76, maxHeight: 112)
                         .scrollContentBackground(.hidden)
                         .padding(6)
                         .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 8))
+                        .overlay(alignment: .topLeading) {
+                            if prefs.customSystemPrompt.isEmpty {
+                                Text("例如：回答简洁直接，复杂问题分点说明…")
+                                    .font(.body)
+                                    .foregroundStyle(.tertiary)
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 9)
+                                    .allowsHitTesting(false)
+                            }
+                        }
 
                     HStack(spacing: 8) {
                         ForEach(Self.personaPresets, id: \.title) { preset in

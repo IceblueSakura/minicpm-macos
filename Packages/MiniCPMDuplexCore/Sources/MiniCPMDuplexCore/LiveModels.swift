@@ -385,7 +385,8 @@ public enum ProcessFootprintSampler {
         // Revision 1 ends at the 64-bit phys_footprint field; the C macro isn't imported by Swift.
         let footprintEnd = MemoryLayout.offset(of: \task_vm_info_data_t.phys_footprint).map { $0 + MemoryLayout<UInt64>.size }
         guard result == KERN_SUCCESS, let footprintEnd,
-              Int(count) * MemoryLayout<integer_t>.stride >= footprintEnd else { return nil }
+              Int(count) * MemoryLayout<integer_t>.stride >= footprintEnd,
+              info.phys_footprint > 0 else { return nil }
         return info.phys_footprint
     }
 }

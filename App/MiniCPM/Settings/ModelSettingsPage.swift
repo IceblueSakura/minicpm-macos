@@ -117,6 +117,8 @@ struct ModelSettingsPage: View {
                     Button("清除已保存目录", role: .destructive) {
                         savedModels.clear()
                     }
+                    .foregroundStyle(theme.cinnabar)
+                    .tint(theme.cinnabar)
                 }
             } else {
                 Text("尚未保存本地模型目录。导入并通过校验后会记住只读文件夹权限，便于下次一键载入。")
@@ -193,21 +195,26 @@ struct ModelSettingsPage: View {
                 MemoryFitBadge(fit: fit)
             }
 
-            if available {
-                if switchingID == profile.id {
-                    ProgressView().controlSize(.small)
-                } else if selected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(theme.jade)
-                } else {
-                    Button("切换") {
-                        switchModel(profile)
+            Group {
+                if available {
+                    if switchingID == profile.id {
+                        ProgressView().controlSize(.small)
+                    } else if selected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(theme.jade)
+                    } else {
+                        Button("切换") {
+                            switchModel(profile)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(switchingID != nil || store.isLiveNonEnded || !store.canReloadOrStartModel)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(switchingID != nil || store.isLiveNonEnded || !store.canReloadOrStartModel)
+                } else {
+                    Color.clear.frame(height: 1)
                 }
             }
+            .frame(width: 56, alignment: .trailing)
         }
         .opacity(available ? 1 : 0.65)
     }

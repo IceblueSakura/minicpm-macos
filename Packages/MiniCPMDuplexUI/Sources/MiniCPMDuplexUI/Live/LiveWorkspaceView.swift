@@ -79,7 +79,7 @@ public struct LiveWorkspaceView: View {
                     onToggleReplay: onToggleReplay,
                     onStopReplay: onStopReplay
                 )
-                .padding(24)
+                .padding(.horizontal, 24).padding(.vertical, 20)
                 .frame(maxWidth: 760, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
@@ -117,7 +117,7 @@ public struct LiveWorkspaceView: View {
                     )
                 }
             }
-            .padding(.horizontal, 20).padding(.vertical, 12)
+            .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 14)
             .frame(maxWidth: 760).frame(maxWidth: .infinity)
         }
         .minicpmPaperBackground()
@@ -239,7 +239,7 @@ private struct WorkspaceStatusBanner: View {
             ) {
                 Button("继续聊") { store.keepLiveSessionAlive() }.minicpmProminentPill()
             }
-        } else if !store.isModelLoaded, !store.timeline.isEmpty, !store.isLiveNonEnded {
+        } else if !store.isModelLoaded, store.capabilities.allows(.turnBasedText), !store.timeline.isEmpty, !store.isLiveNonEnded {
             bannerRow(icon: "cube", tint: theme.ink2, background: theme.raised, text: "当前未载入模型。") {
                 if let folder = savedModelFolderName, let load = onLoadSavedModel {
                     Button("载入上次模型（\(folder)）", action: load).buttonStyle(.link)
@@ -287,6 +287,16 @@ private struct LiveLaunchBar: View {
     let onFailure: (String?) -> Void
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            barRow(showsHint: true)
+            barRow(showsHint: false)
+        }
+        .padding(12)
+        .glassEffect(.regular, in: .rect(cornerRadius: 18))
+    }
+
+    @ViewBuilder
+    private func barRow(showsHint: Bool) -> some View {
         HStack(spacing: 10) {
             if store.isModelLoaded {
                 Button {
@@ -304,8 +314,10 @@ private struct LiveLaunchBar: View {
                 Button("桌面伴侣", systemImage: "macwindow.on.rectangle", action: onToggleCompanionHUD)
                     .buttonStyle(.bordered)
                 Spacer(minLength: 8)
-                Text("全双工语音模式 · 通话中支持文字补充与高清看图")
-                    .font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
+                if showsHint {
+                    Text("全双工语音模式 · 通话中支持文字补充与高清看图")
+                        .font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
+                }
             } else if let folder = savedModelFolderName, let loadSaved = onLoadSavedModel {
                 Button("载入上次模型（\(folder)）", action: loadSaved)
                     .font(.callout.weight(.semibold))
@@ -315,20 +327,22 @@ private struct LiveLaunchBar: View {
                     .buttonStyle(.bordered)
                     .disabled(!store.canReloadOrStartModel)
                 Spacer(minLength: 8)
-                Text("就绪后即可开始本机实时对话")
-                    .font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
+                if showsHint {
+                    Text("就绪后即可开始本机实时对话")
+                        .font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
+                }
             } else {
                 Button("选择本地模型目录…", action: onChooseModelDirectory)
                     .font(.callout.weight(.semibold))
                     .minicpmProminentPill()
                     .disabled(!store.canReloadOrStartModel)
                 Spacer(minLength: 8)
-                Text("载入本地模型后开始全双工实时语音")
-                    .font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
+                if showsHint {
+                    Text("载入本地模型后开始全双工实时语音")
+                        .font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
+                }
             }
         }
-        .padding(12)
-        .glassEffect(.regular, in: .rect(cornerRadius: 18))
     }
 }
 

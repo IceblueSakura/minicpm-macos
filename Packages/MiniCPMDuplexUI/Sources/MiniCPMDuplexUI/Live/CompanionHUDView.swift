@@ -36,6 +36,9 @@ public struct CompanionHUDView: View {
         for entry in store.transcript.reversed() {
             if case .model(let text, _) = entry.kind { return text }
         }
+        if !store.isModelLoaded && !store.isLiveNonEnded {
+            return "请先在主窗载入本地模型，就绪后即可通话。"
+        }
         return "随时可以开口，或展开主对话窗处理文档。"
     }
 
@@ -51,7 +54,9 @@ public struct CompanionHUDView: View {
         if store.hardwareCapture.micCapturing && store.lifecycle == .active { channels.append("听声音") }
         if store.l1VisionStatus?.isModelSeeingFrames == true { channels.append("看画面") }
         if channels.isEmpty {
-            return store.lifecycle == .paused ? "已暂停 · 没有在听" : "\(placePrefix) · 待命中"
+            if store.lifecycle == .paused { return "已暂停 · 没有在听" }
+            if !store.isModelLoaded && !store.isLiveNonEnded { return "\(placePrefix) · 模型未载入" }
+            return "\(placePrefix) · 待命中"
         }
         return "\(placePrefix) · \(channels.joined(separator: " · "))"
     }
@@ -139,6 +144,7 @@ public struct CompanionHUDView: View {
             }
 
             channelStatusHeader
+                .padding(.bottom, -2)
 
             LiveWaveformStrip(store: store, style: .regular)
 
@@ -176,7 +182,12 @@ public struct CompanionHUDView: View {
     private var subtitleSlot: some View {
         HStack(alignment: .top, spacing: 6) {
             Text("MiniCPM").font(.caption2.weight(.semibold)).foregroundStyle(theme.jade).padding(.top, 1)
-            Text(latestSubtitle).font(.callout).foregroundStyle(.primary).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+            Text(latestSubtitle)
+                .font(.callout)
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)

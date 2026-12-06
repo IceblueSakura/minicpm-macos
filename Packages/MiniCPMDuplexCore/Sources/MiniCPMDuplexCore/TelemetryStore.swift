@@ -23,6 +23,14 @@ public final class TelemetryStore {
         self.footprint.appBytes = ProcessFootprintSampler.currentProcessBytes()
     }
 
+    public func refreshAppFootprint() {
+        let next = RuntimeFootprint(
+            appBytes: ProcessFootprintSampler.currentProcessBytes(),
+            helperBytes: footprint.helperBytes
+        )
+        if footprint != next { footprint = next }
+    }
+
     public func updateFootprint(_ helperBytes: UInt64?, isLiveNonEnded: Bool) {
         let next = RuntimeFootprint(appBytes: ProcessFootprintSampler.currentProcessBytes(), helperBytes: helperBytes)
         if footprint != next { footprint = next }

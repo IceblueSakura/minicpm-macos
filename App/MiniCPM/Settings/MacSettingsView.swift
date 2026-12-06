@@ -43,17 +43,21 @@ struct MacSettingsView: View {
     let lifecycleMonitor: MacSystemLifecycleMonitor
 
     var body: some View {
-        NavigationSplitView {
+        HStack(spacing: 0) {
             List(Page.allCases, selection: $page) { item in
                 Label(item.rawValue, systemImage: item.symbolName)
                     .tag(item)
             }
-            .navigationSplitViewColumnWidth(min: 180, ideal: 196, max: 220)
-        } detail: {
+            .listStyle(.sidebar)
+            .frame(width: 192)
+
+            Divider()
+
             detailContent
-                .navigationTitle(page.rawValue)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(minWidth: 700, idealWidth: 760, minHeight: 500, idealHeight: 560)
+        .navigationTitle(page.rawValue)
+        .frame(minWidth: 720, idealWidth: 780, maxWidth: 920, minHeight: 620, idealHeight: 650)
         .alert("操作未完成", isPresented: Binding(
             get: { actionErrorMessage != nil },
             set: { if !$0 { actionErrorMessage = nil } }

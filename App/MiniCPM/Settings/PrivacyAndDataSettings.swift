@@ -76,11 +76,15 @@ struct PrivacyAndDataSettingsPage: View {
                 Button("清除全部本机对话与录音", role: .destructive) {
                     confirmsClearConversations = true
                 }
+                .foregroundStyle(isResetDataBlocked ? AnyShapeStyle(.secondary) : AnyShapeStyle(theme.cinnabar))
+                .tint(theme.cinnabar)
                 .disabled(isResetDataBlocked)
 
                 Button("恢复全部默认设置", role: .destructive) {
                     confirmsResetSettings = true
                 }
+                .foregroundStyle(theme.cinnabar)
+                .tint(theme.cinnabar)
             } header: {
                 Text("数据管理")
             } footer: {

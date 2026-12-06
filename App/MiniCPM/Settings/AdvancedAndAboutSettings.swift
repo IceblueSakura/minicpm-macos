@@ -93,25 +93,31 @@ struct AdvancedSettingsPage: View {
             }
 
             Section("下次会话生效参数") {
-                Stepper(value: Binding(
-                    get: { store.params.startupListenUnits },
-                    set: { next in store.updateTuningParams { $0.startupListenUnits = next } }
-                ), in: 0...10) {
-                    LabeledContent(tech ? "开局先听 (startup_listen_units)" : "开局先听") {
+                LabeledContent(tech ? "开局先听 (startup_listen_units)" : "开局先听") {
+                    HStack(spacing: 8) {
                         Text("\(store.params.startupListenUnits) \(unitLabel)")
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
+                        Stepper("", value: Binding(
+                            get: { store.params.startupListenUnits },
+                            set: { next in store.updateTuningParams { $0.startupListenUnits = next } }
+                        ), in: 0...10)
+                        .labelsHidden()
+                        .accessibilityLabel("开局先听")
                     }
                 }
 
-                Stepper(value: Binding(
-                    get: { store.params.maxSpeakTokensPerChunk },
-                    set: { next in store.updateTuningParams { $0.maxSpeakTokensPerChunk = next } }
-                ), in: 8...64, step: 2) {
-                    LabeledContent(tech ? "单段上限 (max_speak_tokens)" : "单次发言长度上限") {
+                LabeledContent(tech ? "单段上限 (max_speak_tokens)" : "单次发言长度上限") {
+                    HStack(spacing: 8) {
                         Text("\(store.params.maxSpeakTokensPerChunk) token")
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
+                        Stepper("", value: Binding(
+                            get: { store.params.maxSpeakTokensPerChunk },
+                            set: { next in store.updateTuningParams { $0.maxSpeakTokensPerChunk = next } }
+                        ), in: 8...64, step: 2)
+                        .labelsHidden()
+                        .accessibilityLabel("单次发言长度上限")
                     }
                 }
 
@@ -167,14 +173,17 @@ struct AdvancedSettingsPage: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Stepper(value: Binding(
-                    get: { store.params.nGpuLayers },
-                    set: { next in store.updateTuningParams { $0.nGpuLayers = next } }
-                ), in: 0...99) {
-                    LabeledContent(tech ? "GPU 加速层数 (n_gpu_layers)" : "GPU 加速层数") {
+                LabeledContent(tech ? "GPU 加速层数 (n_gpu_layers)" : "GPU 加速层数") {
+                    HStack(spacing: 8) {
                         Text("\(store.params.nGpuLayers)")
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
+                        Stepper("", value: Binding(
+                            get: { store.params.nGpuLayers },
+                            set: { next in store.updateTuningParams { $0.nGpuLayers = next } }
+                        ), in: 0...99)
+                        .labelsHidden()
+                        .accessibilityLabel("GPU 加速层数")
                     }
                 }
 
@@ -245,10 +254,10 @@ struct AboutSettingsPage: View {
             }
 
             Section {
-                Link("隐私政策", destination: AppLinks.privacyURL)
-                Link("使用条款", destination: AppLinks.termsURL)
-                Link("技术支持", destination: AppLinks.supportURL)
-                Link("无障碍说明", destination: AppLinks.accessibilityURL)
+                linkRow("隐私政策", destination: AppLinks.privacyURL)
+                linkRow("使用条款", destination: AppLinks.termsURL)
+                linkRow("技术支持", destination: AppLinks.supportURL)
+                linkRow("无障碍说明", destination: AppLinks.accessibilityURL)
                 LabeledContent("联系邮箱") {
                     Text(AppLinks.contactEmail)
                         .font(.caption.monospaced())
@@ -281,5 +290,17 @@ struct AboutSettingsPage: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func linkRow(_ title: String, destination: URL) -> some View {
+        HStack {
+            Link(title, destination: destination)
+            Spacer()
+            if AppLinks.isPlaceholder {
+                Text("开发期占位")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+        }
     }
 }

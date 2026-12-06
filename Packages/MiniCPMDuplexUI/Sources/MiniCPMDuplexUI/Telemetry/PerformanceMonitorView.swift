@@ -30,6 +30,7 @@ public struct PerformanceMonitorView: View {
         }
         .frame(minWidth: 560, minHeight: 400)
         .background(theme.surface).foregroundStyle(theme.ink)
+        .onAppear { store.refreshAppFootprint() }
     }
 
     private var topStrip: some View {
@@ -41,7 +42,10 @@ public struct PerformanceMonitorView: View {
                 Label("系统负载：\(pressure.instrumentLabel)", systemImage: "circle.fill")
                     .font(.caption.weight(.medium)).foregroundStyle(pressure.instrumentColor(theme))
                 Button(isUnloading ? "正在释放…" : "释放模型内存", action: unload)
-                    .buttonStyle(.bordered).disabled(!canUnload)
+                    .buttonStyle(.bordered)
+                    .foregroundStyle(canUnload ? theme.ink : theme.ink2)
+                    .tint(canUnload ? nil : .secondary)
+                    .disabled(!canUnload)
             }
             HStack(spacing: 12) {
                 Text("本机实际 \(InstrumentText.gib(ProcessInfo.processInfo.physicalMemory))")
@@ -119,9 +123,9 @@ private struct PerformanceMemoryMapSection: View {
         let total = (app ?? 0) + (helper ?? 0)
         HStack(spacing: 14) {
             Text(tech ? "实测 phys_footprint：" : "实测进程占用：").foregroundStyle(theme.ink2)
-            if let app { Text("\(tech ? "App" : "界面") \(InstrumentText.gib(app))") }
-            if let helper { Text("\(tech ? "Helper" : "引擎") \(InstrumentText.gib(helper))") }
-            if app != nil, helper != nil { Text("合计 \(InstrumentText.gib(total))") }
+            if let app { Text("\(tech ? "App" : "界面") \(InstrumentText.memory(app))") }
+            if let helper { Text("\(tech ? "Helper" : "引擎") \(InstrumentText.memory(helper))") }
+            if app != nil, helper != nil { Text("合计 \(InstrumentText.memory(total))") }
         }
         .font(.caption.monospaced()).monospacedDigit()
     }

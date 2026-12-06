@@ -12,6 +12,10 @@ public enum InstrumentText {
     public static func rate(_ value: Double) -> String { "\(number(value)) tok/s" }
     public static func rtf(_ value: Double) -> String { "\(number(value))×" }
     public static func gib(_ bytes: UInt64) -> String { "\(number(inGiB(bytes))) GiB" }
+    public static func memory(_ bytes: UInt64) -> String {
+        let mib = Double(bytes) / (1024 * 1024)
+        return mib >= 1024 ? gib(bytes) : "\(number(mib, digits: 1)) MiB"
+    }
     public static func inGiB(_ bytes: UInt64) -> Double { Double(bytes) / Double(UnifiedMemoryEstimator.bytesPerGiB) }
 }
 
@@ -28,7 +32,7 @@ struct InstrumentSection<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             InstrumentHairline()
             Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(theme.ink)
                 .accessibilityAddTraits(.isHeader)

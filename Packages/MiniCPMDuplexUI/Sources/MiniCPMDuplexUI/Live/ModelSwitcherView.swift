@@ -76,7 +76,9 @@ public struct ModelSwitcherSheet: View {
             HStack {
                 Text("切换本机模型").font(.title3.weight(.semibold))
                 Spacer()
-                Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("关闭") { dismiss() }
+                    .buttonStyle(.bordered)
+                    .keyboardShortcut(.cancelAction)
                     .disabled(switchingID != nil)
             }
             Text("切换模型会保留当前对话、草稿和附件。内存占用为估算值。")
@@ -96,7 +98,7 @@ public struct ModelSwitcherSheet: View {
                     }
                     if !unavailableModels.isEmpty {
                         sectionHeader("暂未接入当前引擎")
-                            .padding(.top, supportedModels.isEmpty ? 0 : 12)
+                            .padding(.top, supportedModels.isEmpty ? 0 : 14)
                         ForEach(unavailableModels) { profile in
                             InstrumentHairline()
                             modelRow(profile, available: false)
@@ -105,7 +107,7 @@ public struct ModelSwitcherSheet: View {
                     }
                 }
             }
-            .frame(maxHeight: 360)
+            .frame(maxHeight: 460)
             if let failure {
                 Label(failure, systemImage: "exclamationmark.triangle")
                     .font(.callout).foregroundStyle(theme.ink).accessibilityAddTraits(.updatesFrequently)

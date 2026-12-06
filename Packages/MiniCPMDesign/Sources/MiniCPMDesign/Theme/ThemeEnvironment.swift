@@ -123,14 +123,20 @@ private struct ProminentPillButtonStyle: ButtonStyle {
     let labelColor: Color?
 
     func makeBody(configuration: Configuration) -> some View {
-        let bg = fills ?? theme.jade
-        let fg = labelColor ?? theme.onJade
+        let bg = isEnabled ? (fills ?? theme.jade) : theme.raised
+        let fg = isEnabled ? (labelColor ?? theme.onJade) : theme.ink2
         configuration.label
             .foregroundStyle(fg)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .background(bg.opacity(configuration.isPressed ? 0.82 : 1.0), in: .capsule)
-            .opacity(isEnabled ? 1.0 : 0.45)
+            .overlay {
+                if !isEnabled {
+                    Capsule()
+                        .strokeBorder(theme.line, lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+            }
     }
 }
 

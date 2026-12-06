@@ -50,14 +50,17 @@ struct LiveSessionSettingsPage: View {
 
             Section {
                 let unitLabel = store.showsTechInfo ? "单元" : "秒"
-                Stepper(value: Binding(
-                    get: { store.params.startupListenUnits },
-                    set: { next in store.updateTuningParams { $0.startupListenUnits = next } }
-                ), in: 0...10) {
-                    LabeledContent("开局先听") {
+                LabeledContent("开局先听") {
+                    HStack(spacing: 8) {
                         Text("\(store.params.startupListenUnits) \(unitLabel)")
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
+                        Stepper("", value: Binding(
+                            get: { store.params.startupListenUnits },
+                            set: { next in store.updateTuningParams { $0.startupListenUnits = next } }
+                        ), in: 0...10)
+                        .labelsHidden()
+                        .accessibilityLabel("开局先听")
                     }
                 }
             } header: {

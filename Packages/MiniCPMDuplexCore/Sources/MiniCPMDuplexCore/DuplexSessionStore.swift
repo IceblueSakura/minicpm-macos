@@ -615,6 +615,10 @@ public final class DuplexSessionStore {
         lastRuntimeError = nil
     }
 
+    public func refreshAppFootprint() {
+        telemetry.refreshAppFootprint()
+    }
+
     public func updateListenProbScale(_ value: Double) async {
         modelSlot.params.listenProbScale = value
         if live.lifecycle == .active {

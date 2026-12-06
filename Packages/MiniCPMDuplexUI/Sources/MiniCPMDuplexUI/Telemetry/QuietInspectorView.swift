@@ -28,7 +28,7 @@ public struct DuplexInspectorView: View {
 
     public var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
                 InspectorOverviewSection(store: store, onOpenPerformanceMonitor: onOpenPerformanceMonitor)
                 InstrumentSection(title: "阶段耗时") { InspectorWaterfallSection(store: store) }
                 if let kv = store.latestKv {
@@ -48,9 +48,10 @@ public struct DuplexInspectorView: View {
                 }
                 InstrumentSection(title: "运行参数") { InspectorTuningControls(store: store, onReloadModel: onReloadModel) }
             }
-            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         }
         .foregroundStyle(theme.ink).minicpmPaperBackground()
+        .onAppear { store.refreshAppFootprint() }
     }
 }
 
@@ -90,7 +91,7 @@ private struct InspectorOverviewSection: View {
     private func footprint(_ process: String, bytes: UInt64) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(process).foregroundStyle(theme.ink2)
-            Text(InstrumentText.gib(bytes)).monospaced().monospacedDigit()
+            Text(InstrumentText.memory(bytes)).monospaced().monospacedDigit()
         }
         .font(.caption).accessibilityElement(children: .combine)
     }

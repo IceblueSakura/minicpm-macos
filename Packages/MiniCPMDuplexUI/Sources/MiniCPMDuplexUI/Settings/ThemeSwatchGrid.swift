@@ -11,7 +11,7 @@ public struct ThemeSwatchGrid: View {
 
     public var body: some View {
         let current = ThemeCatalog.resolve(selection).id
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 12)], spacing: 12) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
             ForEach(ThemeCatalog.all) { theme in
                 let palette = MiniCPMThemePalette(theme: theme)
                 let isSelected = theme.id == current
