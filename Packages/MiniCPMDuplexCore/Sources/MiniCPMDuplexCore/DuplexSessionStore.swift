@@ -156,6 +156,10 @@ public final class DuplexSessionStore {
         get { live.idleTimeoutSeconds }
         set { live.idleTimeoutSeconds = newValue }
     }
+    public var customSystemPrompt: String {
+        get { live.customSystemPrompt }
+        set { live.customSystemPrompt = newValue }
+    }
     public var idleCountdownSeconds: Int? { live.idleCountdownSeconds }
     public var nextCreditSeq: UInt64? { live.nextCreditSeq }
     public var hasInputCredit: Bool { live.hasInputCredit }
@@ -189,11 +193,24 @@ public final class DuplexSessionStore {
 
     // MARK: - Conversation Management
 
-    public func createNewConversation(isTemporary: Bool = false) throws {
+    public func createNewConversation(isTemporary: Bool = false, scene: SceneID? = nil) throws {
         guard !conversation.isGeneratingTurn else { throw StoreActionRejection.invalidState }
         if isTemporary && live.isLiveNonEnded { throw StoreActionRejection.liveSessionBlocksGlobalSwitch }
-        conversation.createNewConversation(isTemporary: isTemporary)
+        conversation.createNewConversation(isTemporary: isTemporary, scene: scene)
         modelSlot.capabilityGapPrompt = nil
+    }
+
+    public func clearAllConversations(makeTemporary: Bool = false, defaultScene: SceneID? = nil) throws {
+        guard !live.isLiveNonEnded else { throw StoreActionRejection.liveSessionBlocksGlobalSwitch }
+        guard !conversation.isGeneratingTurn else { throw StoreActionRejection.invalidState }
+        conversation.clearAllConversations(makeTemporary: makeTemporary, defaultScene: defaultScene) { [mediaHost] rec in
+            mediaHost.reclaimRecording(rec)
+        }
+        modelSlot.capabilityGapPrompt = nil
+    }
+
+    public func restoreSavedTuning(preset: RunPreset, params: DuplexTuningParams) {
+        modelSlot.restoreSavedTuning(preset: preset, params: params)
     }
 
     public func selectConversation(_ id: UUID) throws {
@@ -306,8 +323,12 @@ public final class DuplexSessionStore {
         live.visionState = nil
         live.resetPipeline(epoch: 0)
 
+        let trimmedPrompt = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedPrompt = trimmedPrompt.isEmpty
+            ? live.customSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            : trimmedPrompt
         let request = SessionStartRequest(sessionID: UUID().uuidString, scene: conversation.scene,
-                                          systemPrompt: systemPrompt, params: modelSlot.params)
+                                          systemPrompt: resolvedPrompt, params: modelSlot.params)
         live.liveSessionID = request.sessionID
         do {
             try await runtime.startLiveSession(request)

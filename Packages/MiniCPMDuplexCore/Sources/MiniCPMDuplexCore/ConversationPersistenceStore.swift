@@ -197,6 +197,16 @@ public final class ConversationPersistenceStore {
         try? manager.removeItem(at: documentURL(directory: directory, id: id))
     }
 
+    public func deleteAllDocuments() {
+        guard let directory,
+              let files = try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) else {
+            return
+        }
+        for url in files where url.pathExtension == "json" {
+            try? manager.removeItem(at: url)
+        }
+    }
+
     private func documentURL(directory: URL, id: UUID) -> URL {
         directory.appendingPathComponent("\(id.uuidString.lowercased()).json")
     }

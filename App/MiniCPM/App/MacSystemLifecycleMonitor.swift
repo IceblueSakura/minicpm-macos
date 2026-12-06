@@ -7,6 +7,10 @@ import MiniCPMDuplexCore
 final class MacSystemLifecycleMonitor {
     private weak var store: DuplexSessionStore?
     private var sleepAssertion: NSObjectProtocol?
+    private var lastIsActive = false
+    var preventDisplaySleep = true {
+        didSet { applySleepAssertion() }
+    }
     private var workspaceObservers: [NSObjectProtocol] = []
     private var distributedObserver: NSObjectProtocol?
 
@@ -36,7 +40,12 @@ final class MacSystemLifecycleMonitor {
     }
 
     func syncSleepAssertion(isActive: Bool) {
-        if isActive {
+        lastIsActive = isActive
+        applySleepAssertion()
+    }
+
+    private func applySleepAssertion() {
+        if lastIsActive && preventDisplaySleep {
             guard sleepAssertion == nil else { return }
             sleepAssertion = ProcessInfo.processInfo.beginActivity(
                 options: [.idleDisplaySleepDisabled, .userInitiatedAllowingIdleSystemSleep],

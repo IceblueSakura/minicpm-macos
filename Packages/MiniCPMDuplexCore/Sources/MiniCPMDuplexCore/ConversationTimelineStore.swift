@@ -122,15 +122,51 @@ public final class ConversationTimelineStore {
         }
     }
 
-    public func createNewConversation(isTemporary: Bool = false) {
+    public func createNewConversation(isTemporary: Bool = false, scene: SceneID? = nil) {
         commitCurrentBeforeSwitch()
-        let fresh = ConversationDocument(scene: scene)
+        let resolvedScene = scene ?? self.scene
+        self.scene = resolvedScene
+        let fresh = ConversationDocument(scene: resolvedScene)
         activeConversationID = fresh.id
         self.isTemporary = isTemporary
         apply(document: fresh)
         if !isTemporary {
             conversations.insert(fresh.summary, at: 0)
         }
+    }
+
+    public func clearAllConversations(
+        makeTemporary: Bool = false,
+        defaultScene: SceneID? = nil,
+        reclaimRecording: (DualTrackRecordingRef) -> Void
+    ) {
+        var reclaimed: [UUID: DualTrackRecordingRef] = [:]
+        for ref in [pendingDeletionConversation?.document.lastRecording, pendingDeletionRecording, lastRecording].compactMap({ $0 }) {
+            reclaimed[ref.id] = ref
+        }
+        for summary in conversations {
+            if let ref = summary.lastRecording { reclaimed[ref.id] = ref }
+        }
+        for doc in inMemoryDocuments.values {
+            if let ref = doc.lastRecording { reclaimed[ref.id] = ref }
+        }
+        for ref in reclaimed.values {
+            reclaimRecording(ref)
+        }
+
+        pendingDeletionConversation = nil
+        pendingDeletionRecording = nil
+        persistedIDs.removeAll()
+        inMemoryDocuments.removeAll()
+        persistence.deleteAllDocuments()
+
+        let resolvedScene = defaultScene ?? scene
+        scene = resolvedScene
+        let fresh = ConversationDocument(scene: resolvedScene)
+        activeConversationID = fresh.id
+        isTemporary = makeTemporary
+        apply(document: fresh)
+        conversations = makeTemporary ? [] : [fresh.summary]
     }
 
     public func selectConversation(_ id: UUID) {

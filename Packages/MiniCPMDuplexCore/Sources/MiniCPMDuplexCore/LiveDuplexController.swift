@@ -28,6 +28,7 @@ public final class LiveDuplexController {
     public internal(set) var outputRoute: AudioOutputRoute = .privateHeadphones
     public internal(set) var elapsedSeconds: Int = 0
     public var idleTimeoutSeconds: Int? = 600
+    public var customSystemPrompt: String = ""
     public internal(set) var idleCountdownSeconds: Int?
 
     @ObservationIgnored public internal(set) var nextCreditSeq: UInt64?

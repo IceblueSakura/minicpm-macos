@@ -114,6 +114,12 @@ public final class ModelSlotController {
         }
     }
 
+    public func restoreSavedTuning(preset: RunPreset, params: DuplexTuningParams) {
+        self.preset = preset
+        self.params = params
+        self.pendingReloadRequired = false
+    }
+
     public func updateContextLength(_ nCtx: Int) {
         guard params.nCtx != nCtx else { return }
         params.nCtx = nCtx

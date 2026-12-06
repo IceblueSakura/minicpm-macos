@@ -7,6 +7,7 @@ public final class SimulationRuntime: AssistantRuntime {
     public var simulatedMemoryCapGiB: Int?
     public var capabilities: Set<RuntimeCapability> { ModelCatalog.allCapabilities }
     public var onEvent: (@MainActor (RuntimeEvent) -> Void)?
+    public private(set) var lastStartedSessionRequest: SessionStartRequest?
     public init() {}
 
     private var bundleLoaded = false
@@ -85,6 +86,7 @@ public final class SimulationRuntime: AssistantRuntime {
         guard selectedModel.capabilities.contains(.liveVoice) else { throw StoreActionRejection.capabilityUnavailable(.liveVoice) }
         guard bundleLoaded, live == nil, turn == nil, pressure != .critical else { throw StoreActionRejection.invalidState }
         try checkFit(selectedModel, nCtx: request.params.nCtx)
+        lastStartedSessionRequest = request
         live = Live(params: request.params)
         onEvent?(.sessionReady(sessionID: request.sessionID, kv: live?.kv, helperFootprintBytes: footprint, epoch: 0))
         publishVision()

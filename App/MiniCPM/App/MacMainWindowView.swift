@@ -8,6 +8,7 @@ import SwiftUI
 
 struct MacMainWindowView: View {
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @SceneStorage("mac.showsInspector") private var showsInspector = false
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var actionErrorMessage: String?
@@ -30,6 +31,10 @@ struct MacMainWindowView: View {
             ConversationSidebarView(
                 store: store,
                 onOpenPerformanceMonitor: openPerformanceMonitor,
+                onOpenSettings: {
+                    openSettings()
+                    NSApp.activate()
+                },
                 onDeleteConversation: deleteConversation
             )
             .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 280)
@@ -96,7 +101,10 @@ struct MacMainWindowView: View {
         .toolbar {
             ToolbarItemGroup {
                 Button("新建对话", systemImage: "square.and.pencil") {
-                    try? store.createNewConversation()
+                    try? store.createNewConversation(
+                        isTemporary: prefs.defaultTemporary && !store.isLiveNonEnded,
+                        scene: prefs.defaultScene
+                    )
                 }
                 .disabled(store.isGeneratingTurn)
                 .help("新建对话 (⌘N)")

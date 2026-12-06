@@ -15,6 +15,9 @@ import SwiftUI
 final class MacCompanionPanelController {
     private(set) var isVisible = false
     var isExpanded = true
+    var autoShowInBackground = true {
+        didSet { syncAutoPresence() }
+    }
     private var pinnedByUser = false
     private var explicitlySummoned = false
     private var isAppActive = true
@@ -91,7 +94,7 @@ final class MacCompanionPanelController {
     func syncAutoPresence() {
         let isLive = store?.isLiveNonEnded ?? false
         let foregroundMain = isAppActive && isMainWindowVisible
-        if isLive && !foregroundMain {
+        if autoShowInBackground && isLive && !foregroundMain {
             if !isVisible {
                 show(expanded: false, summonedByUser: false)
             }

@@ -153,4 +153,64 @@ struct ConversationPersistenceTests {
         #expect(store.transcript.map(\.kind) == [.model(text: "后台实时内容", interrupted: false)])
         await store.endLiveSession()
     }
+
+    @Test("Clear all conversations wipes disk files, reclaims recordings, and respects L4 live guard")
+    func testClearAllConversationsAndGuard() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("minicpm-conv-clear-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let runtime = SimulationRuntime()
+        let media = FakeMediaHost()
+        let store = DuplexSessionStore(runtime: runtime, mediaHost: media, platformVerified: runtime.capabilities,
+                                       conversationsDirectory: dir)
+        try await store.switchModel(to: ModelCatalog.omni45)
+        try await store.startLiveSession()
+        runtime.onEvent?(.decision(kind: .speak, text: "第一段录音", kv: nil, metrics: nil, unitSeq: 1, epoch: 0))
+        await store.endLiveSession()
+        let firstRecording = try #require(store.lastRecording)
+
+        try store.createNewConversation()
+        try await store.startLiveSession()
+        #expect(throws: StoreActionRejection.liveSessionBlocksGlobalSwitch) {
+            try store.clearAllConversations()
+        }
+        await store.endLiveSession()
+        let secondRecording = try #require(store.lastRecording)
+
+        try store.clearAllConversations(makeTemporary: true, defaultScene: .life)
+        #expect(Set(media.reclaimedRecordings.map(\.id)) == Set([firstRecording.id, secondRecording.id]))
+        #expect(store.isTemporary)
+        #expect(store.scene == .life)
+        #expect(store.timeline.isEmpty && store.lastRecording == nil)
+
+        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        #expect(files.filter { $0.pathExtension == "json" }.isEmpty)
+
+        let reloaded = DuplexSessionStore(runtime: SimulationRuntime(), mediaHost: FakeMediaHost(), conversationsDirectory: dir)
+        #expect(reloaded.conversations.count == 1)
+        #expect(reloaded.timeline.isEmpty)
+    }
+
+    @Test("Custom system prompt & restored tuning parameters apply cleanly")
+    func testCustomSystemPromptAndRestoredTuning() async throws {
+        let runtime = SimulationRuntime()
+        let store = DuplexSessionStore(runtime: runtime, mediaHost: FakeMediaHost(), platformVerified: runtime.capabilities)
+        try await store.switchModel(to: ModelCatalog.omni45)
+
+        var saved = DuplexTuningParams.forPreset(.detailed)
+        saved.nCtx = 2048
+        store.restoreSavedTuning(preset: .detailed, params: saved)
+        #expect(store.preset == .detailed)
+        #expect(store.params.nCtx == 2048)
+        #expect(!store.pendingReloadRequired)
+
+        store.customSystemPrompt = "请保持简洁回答。"
+        try await store.startLiveSession()
+        #expect(runtime.lastStartedSessionRequest?.systemPrompt == "请保持简洁回答。")
+        await store.endLiveSession()
+
+        try await store.startLiveSession(systemPrompt: "临时覆盖提示词")
+        #expect(runtime.lastStartedSessionRequest?.systemPrompt == "临时覆盖提示词")
+        await store.endLiveSession()
+    }
 }

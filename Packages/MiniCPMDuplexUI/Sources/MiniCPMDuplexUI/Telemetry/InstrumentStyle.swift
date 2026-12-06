@@ -3,16 +3,16 @@ import MiniCPMDesign
 import MiniCPMDuplexCore
 import SwiftUI
 
-enum InstrumentText {
-    static func number(_ value: Double, digits: Int = 2) -> String {
+public enum InstrumentText {
+    public static func number(_ value: Double, digits: Int = 2) -> String {
         value.formatted(.number.precision(.fractionLength(0...digits)))
     }
 
-    static func ms(_ value: Double) -> String { "\(number(value)) ms" }
-    static func rate(_ value: Double) -> String { "\(number(value)) tok/s" }
-    static func rtf(_ value: Double) -> String { "\(number(value))×" }
-    static func gib(_ bytes: UInt64) -> String { "\(number(inGiB(bytes))) GiB" }
-    static func inGiB(_ bytes: UInt64) -> Double { Double(bytes) / Double(UnifiedMemoryEstimator.bytesPerGiB) }
+    public static func ms(_ value: Double) -> String { "\(number(value)) ms" }
+    public static func rate(_ value: Double) -> String { "\(number(value)) tok/s" }
+    public static func rtf(_ value: Double) -> String { "\(number(value))×" }
+    public static func gib(_ bytes: UInt64) -> String { "\(number(inGiB(bytes))) GiB" }
+    public static func inGiB(_ bytes: UInt64) -> Double { Double(bytes) / Double(UnifiedMemoryEstimator.bytesPerGiB) }
 }
 
 struct InstrumentHairline: View {
@@ -37,9 +37,13 @@ struct InstrumentSection<Content: View>: View {
     }
 }
 
-struct MemoryFitBadge: View {
+public struct MemoryFitBadge: View {
     @Environment(\.minicpmTheme) private var theme
     let fit: MemoryFitAssessment
+
+    public init(fit: MemoryFitAssessment) {
+        self.fit = fit
+    }
 
     private var color: Color {
         switch fit.level {
@@ -49,7 +53,7 @@ struct MemoryFitBadge: View {
         }
     }
 
-    var body: some View {
+    public var body: some View {
         Text(fit.badgeLabel).font(.caption.weight(.medium)).foregroundStyle(color)
             .padding(.horizontal, 7).padding(.vertical, 3)
             .background(theme.sunken, in: .capsule)
@@ -57,11 +61,16 @@ struct MemoryFitBadge: View {
     }
 }
 
-struct SimulationMemoryPicker: View {
+public struct SimulationMemoryPicker: View {
     @Bindable var store: DuplexSessionStore
     let actualLabel: String
 
-    var body: some View {
+    public init(store: DuplexSessionStore, actualLabel: String) {
+        self.store = store
+        self.actualLabel = actualLabel
+    }
+
+    public var body: some View {
         if store.runtime is SimulationRuntime {
             Picker("内存预算", selection: $store.simulatedMemoryCapGiB) {
                 Text(actualLabel).tag(nil as Int?)

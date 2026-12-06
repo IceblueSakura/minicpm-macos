@@ -7,15 +7,18 @@ public struct ConversationSidebarView: View {
     @Environment(\.minicpmTheme) private var theme
     @Bindable private var store: DuplexSessionStore
     private let onOpenPerformanceMonitor: (() -> Void)?
+    private let onOpenSettings: (() -> Void)?
     private let onDeleteConversation: (UUID) -> Void
 
     public init(
         store: DuplexSessionStore,
         onOpenPerformanceMonitor: (() -> Void)? = nil,
+        onOpenSettings: (() -> Void)? = nil,
         onDeleteConversation: @escaping (UUID) -> Void
     ) {
         self.store = store
         self.onOpenPerformanceMonitor = onOpenPerformanceMonitor
+        self.onOpenSettings = onOpenSettings
         self.onDeleteConversation = onDeleteConversation
     }
 
@@ -152,36 +155,51 @@ public struct ConversationSidebarView: View {
         case .contextTooLong, .modelTooLarge: theme.cinnabar
         }
 
-        return Button {
-            onOpenPerformanceMonitor?()
-        } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Image(systemName: resident ? "checkmark.circle.fill" : "circle")
-                        .font(.caption)
-                        .foregroundStyle(resident ? theme.jade : .secondary)
-                    Text(store.selectedModel.shortName)
-                        .font(.caption.weight(.medium))
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(InstrumentText.gib(measured))
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                GeometryReader { proxy in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(.quaternary)
-                        Capsule().fill(barColor).frame(width: max(4, proxy.size.width * ratio))
+        return HStack(spacing: 4) {
+            Button {
+                onOpenPerformanceMonitor?()
+            } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Image(systemName: resident ? "checkmark.circle.fill" : "circle")
+                            .font(.caption)
+                            .foregroundStyle(resident ? theme.jade : .secondary)
+                        Text(store.selectedModel.shortName)
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(InstrumentText.gib(measured))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
                     }
+                    GeometryReader { proxy in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(.quaternary)
+                            Capsule().fill(barColor).frame(width: max(4, proxy.size.width * ratio))
+                        }
+                    }
+                    .frame(height: 4)
                 }
-                .frame(height: 4)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .disabled(onOpenPerformanceMonitor == nil)
+            .help("打开性能监测窗 (⌥⌘P)")
+
+            if let onOpenSettings {
+                Button(action: onOpenSettings) {
+                    Image(systemName: "gearshape")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("设置 (⌘,)")
+                .accessibilityLabel("打开设置")
+            }
         }
-        .buttonStyle(.plain)
-        .disabled(onOpenPerformanceMonitor == nil)
-        .help("打开性能监测窗 (⌥⌘P)")
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
     }
 }
