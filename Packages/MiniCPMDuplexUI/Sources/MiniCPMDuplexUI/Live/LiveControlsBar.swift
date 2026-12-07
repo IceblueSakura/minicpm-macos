@@ -10,12 +10,37 @@ struct LiveControlsBar: View {
     let media: WorkspaceMediaAccess
     let onCaptureHDScreenFrame: (() async throws -> Data)?
     let onChooseHDImageFrame: (() async throws -> Data)?
+    let onOpenAnnotate: (() -> Void)?
     let onFailure: (String?) -> Void
     @FocusState private var editorFocused: Bool
     @State private var liveTextDraft = ""
     @State private var isSendingLiveText = false
     @State private var frameTask: Task<Void, Never>?
     @State private var pending: PendingFrame?
+    @State private var coListenSource: CoListenSource = .off
+    @State private var showsCoListenNotice = false
+
+    private enum CoListenSource: String {
+        case off = "关闭"
+        case singleApp = "指定应用音"
+        case systemOutput = "系统输出（排除自身）"
+    }
+
+    init(
+        store: DuplexSessionStore,
+        media: WorkspaceMediaAccess,
+        onCaptureHDScreenFrame: (() async throws -> Data)?,
+        onChooseHDImageFrame: (() async throws -> Data)?,
+        onOpenAnnotate: (() -> Void)? = nil,
+        onFailure: @escaping (String?) -> Void
+    ) {
+        self.store = store
+        self.media = media
+        self.onCaptureHDScreenFrame = onCaptureHDScreenFrame
+        self.onChooseHDImageFrame = onChooseHDImageFrame
+        self.onOpenAnnotate = onOpenAnnotate
+        self.onFailure = onFailure
+    }
 
     private struct PendingFrame {
         let bytes: Data
@@ -32,6 +57,16 @@ struct LiveControlsBar: View {
             }
             if store.lifecycle == .paused {
                 LivePauseBanner(store: store, compact: false) { onFailure($0) }
+            }
+            if showsCoListenNotice {
+                HStack(spacing: 8) {
+                    Image(systemName: "ear.badge.checkmark").foregroundStyle(theme.cinnabar)
+                    Text("已开启系统音频共听预览（\(coListenSource.rawValue)）：所有音频仅在这台设备处理；共听会议或通话内容时请注意遵守各方知情同意（Process Taps 待实测接入）。")
+                        .font(.caption2).foregroundStyle(theme.ink)
+                    Spacer()
+                    Button("知道了") { showsCoListenNotice = false }.font(.caption2).buttonStyle(.bordered)
+                }
+                .padding(8).background(theme.cinnabarSoft.opacity(0.6), in: .rect(cornerRadius: 8))
             }
             if let pending { pendingCard(pending) }
             if store.capabilities.allows(.duplexTextInject) {
@@ -114,16 +149,48 @@ struct LiveControlsBar: View {
     @ViewBuilder private var liveFrameControls: some View {
         let captureScreen = store.capabilities.allows(.screenSharing) ? onCaptureHDScreenFrame : nil
         if store.capabilities.allows(.visionStillFrame), captureScreen != nil || onChooseHDImageFrame != nil {
-            Menu("发图看图") {
+            Menu("画面 / 圈注 / 相机") {
                 if let captureScreen {
-                    Button("截取当前屏幕", systemImage: "macwindow") { acquireFrame("屏幕截图.jpg", using: captureScreen) }
+                    Button("截取当前屏幕（待发预览）", systemImage: "macwindow") { acquireFrame("屏幕截图.jpg", using: captureScreen) }
+                }
+                if let onOpenAnnotate {
+                    Button("定格并极简圈注…", systemImage: "pencil.tip.crop.circle", action: onOpenAnnotate)
                 }
                 if let onChooseHDImageFrame {
                     Button("选取本地图片", systemImage: "photo") { acquireFrame("高清图片.jpg", using: onChooseHDImageFrame) }
                 }
+                Divider()
+                Button("窗口/区域持续看屏（待接入）", systemImage: "rectangle.inset.filled.and.person.filled") {
+                    onFailure("持续看屏区域选择与敏感窗遮蔽正在适配 ScreenCaptureKit 实测链。")
+                }
+                Button("iPhone Continuity Camera（待实测）", systemImage: "iphone.rear.camera") {
+                    onFailure("Continuity Camera 一键切流将在目标 Apple Silicon 真机实测后启用。")
+                }
             }
-            .fixedSize().disabled(!canPrepareFrame).help("也可按 ⌘V 粘贴图片并先预览")
+            .fixedSize().disabled(!canPrepareFrame).help("也可按 ⌘V 粘贴图片并先预览或圈注")
         }
+
+        Menu {
+            Button("关闭系统音频共听") {
+                coListenSource = .off
+                showsCoListenNotice = false
+            }
+            Button("仅听指定应用（演示）") {
+                coListenSource = .singleApp
+                showsCoListenNotice = true
+            }
+            Button("系统全部输出（排除 Sideband）") {
+                coListenSource = .systemOutput
+                showsCoListenNotice = true
+            }
+        } label: {
+            Label(coListenSource == .off ? "共听系统音" : "共听：\(coListenSource.rawValue)",
+                  systemImage: coListenSource == .off ? "speaker.wave.2" : "speaker.wave.2.fill")
+                .foregroundStyle(coListenSource == .off ? theme.ink : theme.cinnabar)
+        }
+        .fixedSize()
+        .disabled(!store.isLiveNonEnded)
+        .help("用户主动发起的系统音频共听（仅本机实时处理，[待实测]）")
     }
 
     private var endLiveButton: some View {

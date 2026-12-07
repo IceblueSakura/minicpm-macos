@@ -186,6 +186,7 @@ public final class SimulationRuntime: AssistantRuntime {
         case .omniDuplex: 32
         case .textCode: 68
         case .visionDocs: model.id == ModelCatalog.vision35B.id ? 34 : 85
+        case .ocrDocs: 62
         }
     }
     public func sendTurnMessage(_ request: TurnMessageRequest) async throws {

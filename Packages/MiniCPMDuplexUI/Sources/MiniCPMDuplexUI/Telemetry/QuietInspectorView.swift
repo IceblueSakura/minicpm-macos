@@ -4,104 +4,8 @@ import MiniCPMDesign
 import MiniCPMDuplexCore
 import SwiftUI
 
-public struct DuplexInspectorView: View {
-    @Environment(\.minicpmTheme) private var theme
-    private let store: DuplexSessionStore
-    private let onOpenPerformanceMonitor: (() -> Void)?
-    private let onChooseVoiceFile: (() -> Void)?
-    private let onResetDefaultVoice: (() -> Void)?
-    private let onReloadModel: (() -> Void)?
-
-    public init(
-        store: DuplexSessionStore,
-        onOpenPerformanceMonitor: (() -> Void)? = nil,
-        onChooseVoiceFile: (() -> Void)? = nil,
-        onResetDefaultVoice: (() -> Void)? = nil,
-        onReloadModel: (() -> Void)? = nil
-    ) {
-        self.store = store
-        self.onOpenPerformanceMonitor = onOpenPerformanceMonitor
-        self.onChooseVoiceFile = onChooseVoiceFile
-        self.onResetDefaultVoice = onResetDefaultVoice
-        self.onReloadModel = onReloadModel
-    }
-
-    public var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                InspectorOverviewSection(store: store, onOpenPerformanceMonitor: onOpenPerformanceMonitor)
-                if store.isModelLoaded || InspectorSubsystemSection.hasVision(store.selectedModel.capabilities) {
-                    InstrumentSection(title: "端侧子模块") { InspectorSubsystemSection(store: store) }
-                }
-                InstrumentSection(title: "阶段耗时") { InspectorWaterfallSection(store: store) }
-                InstrumentSection(title: "会话节奏") { InspectorPaceSection(store: store) }
-                if store.l1VisionStatus != nil || store.visionState != nil || store.latestMetrics?.visionSlices != nil {
-                    InstrumentSection(title: "视觉与压力") { InspectorVisionSection(store: store) }
-                }
-                if store.capabilities.allows(.voiceCloning) {
-                    InstrumentSection(title: "参考音色") {
-                        InspectorVoiceSection(store: store, onChooseVoiceFile: onChooseVoiceFile,
-                                              onResetDefaultVoice: onResetDefaultVoice)
-                    }
-                }
-                InstrumentSection(title: "运行参数") { InspectorTuningControls(store: store, onReloadModel: onReloadModel) }
-            }
-            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .foregroundStyle(theme.ink).minicpmPaperBackground()
-        .onAppear { store.refreshAppFootprint() }
-    }
-}
-
-private struct InspectorOverviewSection: View {
-    @Environment(\.minicpmTheme) private var theme
-    let store: DuplexSessionStore
-    let onOpenPerformanceMonitor: (() -> Void)?
-
-    var body: some View {
-        let isSimulation = store.runtime is SimulationRuntime
-        VStack(alignment: .leading, spacing: 8) {
-            Text("运行详情").font(.headline).accessibilityAddTraits(.isHeader)
-            Text(store.hardwareProfile.compactDescription())
-                .font(.caption.monospacedDigit()).foregroundStyle(theme.ink2)
-            Label(store.selectedModel.displayName, systemImage: store.selectedModel.family.symbolName)
-                .font(.callout.weight(.medium))
-            Text(store.place == .local ? "这台设备" : (store.remoteURL.isEmpty ? "远程地址未设置" : "远程 · \(store.remoteURL)"))
-                .font(.caption).foregroundStyle(theme.ink2)
-            if isSimulation {
-                Text("模拟运行 · 非真实硬件测量").font(.caption).foregroundStyle(theme.ink2)
-            }
-            if store.footprint.appBytes != nil || store.footprint.helperBytes != nil {
-                Text(InstrumentText.processFootprintTitle(isSimulation: isSimulation, showsTechInfo: store.showsTechInfo))
-                    .font(.caption).foregroundStyle(theme.ink2)
-                HStack(alignment: .top, spacing: 16) {
-                    if let bytes = store.footprint.appBytes {
-                        let label = store.showsTechInfo ? "App" : "界面"
-                        footprint(isSimulation ? "\(label) 实测" : label, bytes: bytes)
-                    }
-                    if let bytes = store.footprint.helperBytes {
-                        let label = store.showsTechInfo ? "Helper" : "引擎"
-                        footprint(isSimulation ? "\(label) 模拟" : label, bytes: bytes)
-                    }
-                }
-            }
-            if let onOpenPerformanceMonitor {
-                Button("打开性能监测窗 (⌥⌘P)", action: onOpenPerformanceMonitor)
-                    .minicpmTextAction(theme.jade).font(.caption)
-            }
-        }
-    }
-
-    private func footprint(_ process: String, bytes: UInt64) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(process).foregroundStyle(theme.ink2)
-            Text(InstrumentText.memory(bytes)).monospaced().monospacedDigit()
-        }
-        .font(.caption).accessibilityElement(children: .combine)
-    }
-}
-
-private struct InspectorWaterfallSection: View {
+/// Sub-sections shared with `PerformanceMonitorView` for the independent Diagnostics & Performance window (`⌥⌘P`).
+struct InspectorWaterfallSection: View {
     @Environment(\.minicpmTheme) private var theme
     let store: DuplexSessionStore
 
@@ -156,7 +60,7 @@ private struct InspectorWaterfallSection: View {
     }
 }
 
-private struct InspectorSubsystemSection: View {
+struct InspectorSubsystemSection: View {
     @Environment(\.minicpmTheme) private var theme
     let store: DuplexSessionStore
 
@@ -225,19 +129,7 @@ private struct InspectorContextSection: View {
     }
 }
 
-private struct InspectorPaceSection: View {
-    let store: DuplexSessionStore
-
-    var body: some View {
-        let history = store.telemetryHistory
-        let recent = history.last { $0.rtf != nil || $0.tokensPerSec != nil }
-        let hasLivePace = history.contains { $0.rtf != nil }
-        let preferRTF = store.isLiveNonEnded ? (hasLivePace || recent == nil) : recent?.rtf != nil
-        TelemetryTimelineChart(history: history, metric: preferRTF ? .rtf : .throughput, showsTechInfo: store.showsTechInfo)
-    }
-}
-
-private struct InspectorVisionSection: View {
+struct InspectorVisionSection: View {
     @Environment(\.minicpmTheme) private var theme
     let store: DuplexSessionStore
 
@@ -252,37 +144,6 @@ private struct InspectorVisionSection: View {
         let pressure = store.visionState?.pressure ?? store.currentPressure
         inspectorReading("系统负载压力", pressure.instrumentLabel, numeric: false, theme: theme)
             .foregroundStyle(pressure.instrumentColor(theme))
-    }
-}
-
-private struct InspectorVoiceSection: View {
-    @Environment(\.minicpmTheme) private var theme
-    let store: DuplexSessionStore
-    let onChooseVoiceFile: (() -> Void)?
-    let onResetDefaultVoice: (() -> Void)?
-
-    var body: some View {
-        let currentName = store.voiceState?.displayName ?? "默认参考音色"
-        let hasCustomVoice = store.voiceState != nil && currentName != "默认参考音色"
-        inspectorReading("当前音色", currentName, numeric: false, theme: theme)
-        if let ms = store.voiceState?.lastTransitionMs {
-            inspectorReading("切换耗时", InstrumentText.ms(ms), theme: theme)
-        }
-        if onChooseVoiceFile != nil || (hasCustomVoice && onResetDefaultVoice != nil) {
-            HStack(spacing: 8) {
-                if let onChooseVoiceFile {
-                    Button("更换音色…", action: onChooseVoiceFile)
-                }
-                if hasCustomVoice, let onResetDefaultVoice {
-                    Button("恢复默认", action: onResetDefaultVoice)
-                }
-            }
-            .controlSize(.small)
-            .buttonStyle(.bordered)
-            .disabled(!store.canModifyLoadedModel)
-        }
-        Text("更换音色无需重新加载模型；实时通话期间不可更改")
-            .font(.caption).foregroundStyle(theme.ink2)
     }
 }
 

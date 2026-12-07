@@ -7,12 +7,12 @@ import SwiftUI
 struct MacSettingsView: View {
     enum Page: String, CaseIterable, Identifiable {
         case general = "通用"
-        case appearance = "外观与主题"
+        case appearance = "外观"
         case voicePersona = "声音与人设"
-        case liveSession = "实时会话"
-        case models = "模型"
-        case privacyData = "隐私与数据"
-        case advanced = "高级"
+        case liveReplay = "实时与回录"
+        case models = "模型与运行"
+        case privacySecurity = "隐私与安全"
+        case dataSync = "数据与同步"
         case about = "关于"
 
         var id: String { rawValue }
@@ -22,10 +22,10 @@ struct MacSettingsView: View {
             case .general: "gearshape"
             case .appearance: "paintpalette"
             case .voicePersona: "person.wave.2"
-            case .liveSession: "waveform"
+            case .liveReplay: "waveform"
             case .models: "cpu"
-            case .privacyData: "checkmark.shield"
-            case .advanced: "slider.horizontal.3"
+            case .privacySecurity: "checkmark.shield"
+            case .dataSync: "externaldrive.badge.icloud"
             case .about: "info.circle"
             }
         }
@@ -42,6 +42,7 @@ struct MacSettingsView: View {
     let companion: MacCompanionPanelController
     let lifecycleMonitor: MacSystemLifecycleMonitor
     let workspace: MacWorkspaceController
+    @Bindable var settingsRouter: SettingsNavigationRouter
 
     var body: some View {
         HStack(spacing: 0) {
@@ -58,7 +59,7 @@ struct MacSettingsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .navigationTitle(page.rawValue)
-        .frame(minWidth: 720, idealWidth: 780, maxWidth: 920, minHeight: 620, idealHeight: 650)
+        .frame(minWidth: 740, idealWidth: 800, maxWidth: 940, minHeight: 620, idealHeight: 660)
         .alert("操作未完成", isPresented: Binding(
             get: { actionErrorMessage != nil },
             set: { if !$0 { actionErrorMessage = nil } }
@@ -66,6 +67,10 @@ struct MacSettingsView: View {
             Button("好", role: .cancel) {}
         } message: { message in
             Text(message)
+        }
+        .onAppear { applyRequestedPageIfNeeded() }
+        .onChange(of: settingsRouter.requestedPage) { _, _ in
+            applyRequestedPageIfNeeded()
         }
         .onChange(of: store.showsTechInfo) { _, next in
             prefs.saveShowsTechInfo(next)
@@ -78,6 +83,15 @@ struct MacSettingsView: View {
         }
         .onChange(of: prefs.effectiveLiveSystemPrompt) { _, next in
             store.customSystemPrompt = next
+        }
+        .onChange(of: prefs.offlineMode) { _, next in
+            store.offlineMode = next
+        }
+        .onChange(of: prefs.iCloudSyncEnabled) { _, next in
+            store.backupOn = next
+        }
+        .onChange(of: prefs.rollingReplayEnabled) { _, _ in
+            companion.syncSpaceBehavior()
         }
         .onChange(of: store.idleTimeoutSeconds) { _, next in
             if prefs.idleTimeoutSeconds != next { prefs.idleTimeoutSeconds = next }
@@ -94,6 +108,13 @@ struct MacSettingsView: View {
         }
     }
 
+    private func applyRequestedPageIfNeeded() {
+        if let target = settingsRouter.requestedPage {
+            page = target
+            settingsRouter.requestedPage = nil
+        }
+    }
+
     @ViewBuilder
     private var detailContent: some View {
         switch page {
@@ -107,9 +128,10 @@ struct MacSettingsView: View {
                 store: store,
                 isPerformingVoiceAction: isPerformingVoiceAction,
                 onChooseVoiceFile: { runVoice { try await MacDesktopActions.pickVoiceFile(store: store) } },
-                onResetDefaultVoice: { runVoice { try await MacDesktopActions.resetDefaultVoice(store: store) } }
+                onResetDefaultVoice: { runVoice { try await MacDesktopActions.resetDefaultVoice(store: store) } },
+                onReportError: { actionErrorMessage = $0 }
             )
-        case .liveSession:
+        case .liveReplay:
             LiveSessionSettingsPage(
                 prefs: prefs,
                 store: store,
@@ -126,10 +148,16 @@ struct MacSettingsView: View {
                 onLoadSavedModel: loadSavedModel,
                 onReloadModel: reloadModel,
                 onUnloadModel: unloadModel,
+                onOpenPerformanceMonitor: openPerformanceMonitor,
                 onReportError: { actionErrorMessage = $0 }
             )
-        case .privacyData:
-            PrivacyAndDataSettingsPage(
+        case .privacySecurity:
+            PrivacyAndSecuritySettingsPage(
+                prefs: prefs,
+                store: store
+            )
+        case .dataSync:
+            DataAndSyncSettingsPage(
                 prefs: prefs,
                 store: store,
                 savedModels: savedModels,
@@ -137,12 +165,6 @@ struct MacSettingsView: View {
                 onDeleteConversation: { try workspace.deleteConversation($0, immediately: true) },
                 onClearAllConversations: clearAllConversations,
                 onResetAllSettings: resetAllSettings
-            )
-        case .advanced:
-            AdvancedSettingsPage(
-                store: store,
-                onReloadModel: reloadModel,
-                onOpenPerformanceMonitor: openPerformanceMonitor
             )
         case .about:
             AboutSettingsPage()
@@ -200,11 +222,13 @@ struct MacSettingsView: View {
     private func toggleCompanion() {
         companion.configure(
             store: store,
-            themeID: prefs.themeID,
-            appearance: prefs.appearance,
-            accentPreference: prefs.accentPreference,
+            prefs: prefs,
             onOpenMainWindow: {
                 openWindow(id: "main")
+                NSApp.activate()
+            },
+            onOpenLocalRedaction: {
+                openWindow(id: "local-redaction")
                 NSApp.activate()
             },
             onQuickScreenshot: {
@@ -237,6 +261,8 @@ struct MacSettingsView: View {
         store.showsTechInfo = prefs.savedShowsTechInfo()
         store.idleTimeoutSeconds = prefs.idleTimeoutSeconds
         store.customSystemPrompt = prefs.effectiveLiveSystemPrompt
+        store.offlineMode = prefs.offlineMode
+        store.backupOn = prefs.iCloudSyncEnabled
         if !(store.runtime is SimulationRuntime) {
             store.restoreSavedTuning(preset: prefs.preset, params: prefs.tuningParams)
         }

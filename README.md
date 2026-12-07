@@ -1,50 +1,45 @@
-# MiniCPM for macOS
+# Sideband (`minicpm-macos`)
 
-MiniCPM 原生 macOS 27 桌面个人助手（Swift 6 / SwiftUI + AppKit），面向 **16 GiB+ MacBook（以 32 GiB Apple M5 为测试基准）**：采用 **「非抢焦桌面伴侣浮条 (`NSPanel`) + 菜单栏常驻 (`MenuBarExtra`) + 主对话工作窗 (`Window`)」** 三层协同架构，主体保持安静极简，并按需展开两级精密仪器级 `Swift Charts` 性能面板（`⌘I` 检查器 + 规划中 `⌥⌘P` 性能监测窗）。
+**Sideband**（暂定应用名，由 **OpenBMB** 端侧模型生态驱动）的 macOS 27 原生桌面端实现（Swift 6 / SwiftUI + AppKit），面向 Apple Silicon **16 GiB+（以 32 GiB M5 为基准）** 设备。
 
-助手按“专项能力优先”支持 **多模型按需切换**（如纯文本写脚本与长文 `MiniCPM5`、视觉识图与文档 `MiniCPM-V`、全双工实时音视频 `MiniCPM-o`），严格按 **`模型支持 ∩ 引擎实现 ∩ 平台真机验证`** 交集开放入口、绝不静默切换模型或运行位置（`I2` / `L4`）。现阶段专注纯粹本机运行，**暂缓在线 API 接入实现**（仅在核心状态机保留未来备用锚点）。
+- **产品定位、交互规范与 DTCG 权威源**：[`../minicpm-design/README.md`](../minicpm-design/README.md)（全仓唯一产品事实源，不在本仓重复抄写产品规则与不变式条文）；
+- **全双工多模态引擎内核**：[`../omni-duplex/README.md`](../omni-duplex/README.md)（通过 `vendor/omni-duplex` Submodule 锁版接入）；
+- **工程实现现状、UI 悬空接线对照、Spike 路线与引擎反馈台账**：[集成路线、实现现状与反馈闭环](docs/integration-and-roadmap.md)。
 
-> 产品规格、交互原型与 DTCG Token 权威源位于 [`minicpm-design`](../minicpm-design/README.md)；底层全双工推理内核与沙盒 Helper 来自 [`omni-duplex`](../omni-duplex/README.md)（已停止脱离 App 的独立并行开发，当前通过 `vendor/omni-duplex` 单一 Git Submodule 锁版接入，后续演进由本仓体验反馈拉动）。接入里程碑与反馈台账见 [接入路线与反馈闭环](docs/integration-and-roadmap.md)。
+---
 
-## 仓内架构与并行开发边界
+## 仓内模块架构与单向依赖边界
 
-本仓采用 **1 个外部 Submodule + 4 个仓内 SwiftPM 本地包 + 薄 App 装配层**，日常可通过 `git worktree` 在不同包上并行开发而无 submodule 指针摩擦：
+本仓采用 **1 个 Submodule + 4 个本地 SwiftPM 包 + 薄 App 外壳**：
 
 | 路径 | 职责 | 依赖边界 | 验证方式 |
 |---|---|---|---|
-| `vendor/omni-duplex` | Git Submodule：钉死 `OmniSessionHost` Swift API、`Helper.entitlements` 与 `stage-macos-helper.cmake`（当前锁版 `2073c3b`，已含 `F0-2` / `F0-3` / `F1-1a` / `F1-1b` / `E1` / `E2` 与 `2073c3b` 事件唤醒精简） | 仅由 `App/MiniCPM/Adapter/OmniDuplexAdapter.swift` 引用 | 由本仓使用反馈拉动上游，按里程碑显式 bump SHA |
-| `Packages/MiniCPMDesign` | 纯视觉地基：6 套“纸与器”主题 `Colors.xcassets`、`ThemeEnvironment`（含 `minicpmProminentPill`）、`BrandMark`、`DualTrackWaveformView`、`FontRegistry` | 零业务逻辑与引擎依赖；通过 `scripts/sync-tokens.sh` 从 `minicpm-design` 单向同步 | `swift build --package-path Packages/MiniCPMDesign` |
-| `Packages/MiniCPMDuplexCore` | 纯 Swift 规则与状态机：`ModelProfile`（多模型分工与 16G/32G 预算）、`I1–I10` / `L1–L5` 不变式、能力交集门控、抽象 `AssistantRuntime` / `MediaHost` 协议与仿真模拟实现 | 零 SwiftUI、零硬件、零 `OmniSessionHost` | `swift test --package-path Packages/MiniCPMDuplexCore` |
-| `Packages/MiniCPMMacMedia` | 纯 macOS 硬件媒体宿主：`AVAudioEngine` / `VoiceProcessingIO` AEC、CoreAudio 路由监听（`L3`）、采集真相（`L1`）、普通双轨录播（`I9`）与临时对话物理旁路（`I5`） | 仅依赖 `MiniCPMDuplexCore` | `swift test --package-path Packages/MiniCPMMacMedia` 与 `swift run --package-path Packages/MiniCPMMacMedia mac-media-probe` |
-| `Packages/MiniCPMDuplexUI` | 纯 SwiftUI 视图：伴侣浮条 HUD、双轨波形、实时控制条、主窗多模型/文档/回放区、两级精密 `Swift Charts` 性能面板（`⌘I` 检查器 / `⌥⌘P` 性能监测窗）、主题网格、Markdown/代码块渲染 | 仅依赖 `MiniCPMDesign` + `MiniCPMDuplexCore` | `swift build --package-path Packages/MiniCPMDuplexUI` |
-| `App/MiniCPM.xcodeproj` | 薄桌面外壳装配：`Window` / 非抢焦 `NSPanel` / `MenuBarExtra` / `Settings`、`OmniDuplexAdapter` 与签名打包 | 顶层唯一集成者 | `xcodebuild -project App/MiniCPM.xcodeproj -scheme MiniCPM -destination 'platform=macOS' analyze` |
+| `vendor/omni-duplex` | Git Submodule：钉死 `OmniSessionHost` Swift API、`Helper.entitlements` 与 `stage-macos-helper.cmake` | 仅由 [OmniDuplexAdapter.swift](App/MiniCPM/Adapter/OmniDuplexAdapter.swift) 引用 | 由本仓使用反馈按里程碑显式 bump SHA |
+| `Packages/MiniCPMDesign` | 纯视觉地基：6 套“纸与器” `Colors.xcassets`、`ThemeEnvironment`、`BrandMark`、`DualTrackWaveformView`、`FontRegistry` | 零业务与引擎依赖；由 `scripts/sync-tokens.sh` 单向同步 | `swift build --package-path Packages/MiniCPMDesign` |
+| `Packages/MiniCPMDuplexCore` | 纯 Swift 规则与状态机：`ModelCatalog`、`I1–I12`/`L1–L5` 状态与预算估算、`AssistantRuntime` / `MediaHost` 协议与 `SimulationRuntime` | 零 SwiftUI、零硬件、零 `OmniSessionHost` | `swift test --package-path Packages/MiniCPMDuplexCore` |
+| `Packages/MiniCPMMacMedia` | 纯 macOS 硬件媒体宿主：`AVAudioEngine` / `VoiceProcessingIO` AEC、CoreAudio 路由（`L3`）、采集真相（`L1`）、双轨录播（`I9`/`I5` 旁路）、离线 `SpeechAnalyzer` | 仅依赖 `MiniCPMDuplexCore` | `swift test --package-path Packages/MiniCPMMacMedia` 与 `mac-media-probe` |
+| `Packages/MiniCPMDuplexUI` | 纯 SwiftUI 视图：双模式伴侣 HUD、本地隐私脱敏、极简圈注、极简双栏主窗流与控制条、统一 `⌥⌘P` 诊断与性能窗、`⌘K` 切槽、Markdown 渲染 | 仅依赖 `MiniCPMDesign` + `MiniCPMDuplexCore` | `swift build --package-path Packages/MiniCPMDuplexUI` |
+| `App/MiniCPM.xcodeproj` | 薄桌面外壳装配：主窗、`local-redaction` 独立轻浮窗、`performance-monitor`（`⌥⌘P`）、非抢焦 HUD `NSPanel`、`MenuBarExtra`、均衡 8 页 `Settings` 与打包 | 顶层唯一集成者 | `xcodebuild -project App/MiniCPM.xcodeproj -scheme MiniCPM -destination 'platform=macOS' analyze` |
 
-## 常用开发命令
+---
+
+## 常用开发与演示命令
 
 ```sh
-# 1. 运行纯 Swift 核心不变式测试（秒级，不依赖声卡或模型）
+# 1. 运行纯 Swift 核心不变式测试
 swift test --package-path Packages/MiniCPMDuplexCore
 
-# 2. 运行媒体层单元测试与本机音频路由硬件探针
+# 2. 运行媒体层单测与本机音频路由硬件探针
 swift test --package-path Packages/MiniCPMMacMedia
 swift run --package-path Packages/MiniCPMMacMedia mac-media-probe
 
-# 3. 从 minicpm-design 单向同步已校验的设计 Token
+# 3. 从 minicpm-design 单向同步已校验的设计 Token（需先过 780 组门禁）
 bash scripts/sync-tokens.sh ../minicpm-design
 
-# 4. 命令行编译与静态分析主 App
+# 4. 命令行构建与静态分析主 App
 xcodebuild -project App/MiniCPM.xcodeproj -scheme MiniCPM -destination 'platform=macOS' analyze
 
-# 5. 双模式签名打包（复用已编译的 omni-duplex-helper，或设置 LLAMA_CPP_OMNI_DIR 从 submodule 编译）
-OMNI_SIGN_IDENTITY="$OMNI_SIGN_IDENTITY" bash scripts/build-signed-app.sh \
-  --helper ../omni-duplex/build/native/omni-duplex-helper
+# 5. 免权重界面演示启动参数（构建后直接运行 Debug 包）
+#    -sim / -fake · -cap16 · -theme <id> · -appearance <system|light|dark> · -companion <collapsed|expanded> · -perf
+open ~/Library/Developer/Xcode/DerivedData/MiniCPM-*/Build/Products/Debug/MiniCPM.app --args -sim
 ```
-
-## 快捷键与启动参数
-
-- `⇧⌘L`：显示或隐藏非抢焦桌面伴侣浮条（`NSPanel`）
-- `⌘I`：展开或收起右侧运行详情微距检查器
-- `⌥⌘P`：打开或置前独立性能监测窗（16G/32G 统一内存地图、时序曲线、本机多模型对照）
-- `⌘K`：调起快速模型切换面板（`MiniCPM5` / `MiniCPM-V` / `MiniCPM-o` 显式切换与内存预估）
-- `⌘,`：打开设置窗口（`190pt` 固定侧栏）
-- 启动参数：`-theme <plain|celadon|xuan|indigo|wisteria|lab>`、`-appearance <system|light|dark>`、`-companion <collapsed|expanded>`、`-fake`（强制使用模拟引擎以便脱离真实权重调试界面）

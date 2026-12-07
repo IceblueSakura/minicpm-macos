@@ -8,8 +8,10 @@ public struct ConversationSidebarView: View {
     @Bindable private var store: DuplexSessionStore
     private let onOpenPerformanceMonitor: (() -> Void)?
     private let onOpenSettings: (() -> Void)?
+    private let onNewConversation: ((Bool) -> Void)?
     private let onDeleteConversation: (UUID) -> Void
     private let mediaBridge: WorkspaceMediaBridge
+    @State private var pinnedIDs: Set<UUID> = []
     @State private var renameTarget: ConversationSummary?
     @State private var showsRename = false
     @State private var proposedTitle = ""
@@ -19,12 +21,14 @@ public struct ConversationSidebarView: View {
         store: DuplexSessionStore,
         onOpenPerformanceMonitor: (() -> Void)? = nil,
         onOpenSettings: (() -> Void)? = nil,
+        onNewConversation: ((Bool) -> Void)? = nil,
         onDeleteConversation: @escaping (UUID) -> Void,
         mediaBridge: WorkspaceMediaBridge = .init()
     ) {
         self.store = store
         self.onOpenPerformanceMonitor = onOpenPerformanceMonitor
         self.onOpenSettings = onOpenSettings
+        self.onNewConversation = onNewConversation
         self.onDeleteConversation = onDeleteConversation
         self.mediaBridge = mediaBridge
     }
@@ -59,27 +63,46 @@ public struct ConversationSidebarView: View {
 
     private var searchField: some View {
         HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            TextField("搜索对话", text: $store.searchQuery)
-                .textFieldStyle(.plain)
-                .font(.callout)
-            if !store.searchQuery.isEmpty {
-                Button {
-                    store.searchQuery = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("搜索对话", text: $store.searchQuery)
+                    .textFieldStyle(.plain)
+                    .font(.callout)
+                if !store.searchQuery.isEmpty {
+                    Button {
+                        store.searchQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("清除搜索")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("清除搜索")
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 8))
+
+            if let onNewConversation {
+                Menu {
+                    Button("新建普通对话 (⌘N)", systemImage: "square.and.pencil") { onNewConversation(false) }
+                    Button("新建临时对话（零落盘）", systemImage: "eye.slash") { onNewConversation(true) }
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.callout.weight(.medium))
+                        .frame(width: 26, height: 26)
+                        .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 7))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .disabled(store.isGeneratingTurn)
+                .help("新建普通或临时对话")
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 8))
     }
 
     @ViewBuilder
@@ -115,6 +138,10 @@ public struct ConversationSidebarView: View {
                         conversationRow(summary)
                             .tag(summary.id)
                             .contextMenu {
+                                Button(pinnedIDs.contains(summary.id) ? "取消置顶" : "置顶对话") {
+                                    if pinnedIDs.contains(summary.id) { pinnedIDs.remove(summary.id) }
+                                    else { pinnedIDs.insert(summary.id) }
+                                }
                                 Button("重命名对话") {
                                     renameTarget = summary
                                     proposedTitle = summary.title
@@ -146,6 +173,11 @@ public struct ConversationSidebarView: View {
                     Circle()
                         .fill(store.isActivelyCapturing ? theme.cinnabar : theme.jade)
                         .frame(width: 6, height: 6)
+                }
+                if pinnedIDs.contains(summary.id) {
+                    Image(systemName: "pin.fill")
+                        .font(.caption2)
+                        .foregroundStyle(theme.jade)
                 }
                 Text(summary.title)
                     .font(.callout)
@@ -266,7 +298,7 @@ public struct ConversationSidebarView: View {
             lines.append("Helper \(store.runtime is SimulationRuntime ? "模拟" : "实测") \(InstrumentText.memory(helperBytes))")
         }
         if let appBytes = store.footprint.appBytes { lines.append("App 实测 \(InstrumentText.memory(appBytes))") }
-        if onOpenPerformanceMonitor != nil { lines.append("打开性能监测窗（⌥⌘P）") }
+        if onOpenPerformanceMonitor != nil { lines.append("打开诊断与性能窗（⌥⌘P）") }
         return lines.joined(separator: "\n")
     }
 }

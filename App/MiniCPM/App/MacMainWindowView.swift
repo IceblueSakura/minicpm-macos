@@ -8,16 +8,16 @@ import SwiftUI
 struct MacMainWindowView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
-    @SceneStorage("mac.showsInspector") private var showsInspector = false
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var actionErrorMessage: String?
     @State private var isPerformingVoiceAction = false
     let launch: LaunchArguments
-    let prefs: AppPreferences
+    @Bindable var prefs: AppPreferences
     let store: DuplexSessionStore
     let savedModels: SavedModelDirectoryStore
     let companion: MacCompanionPanelController
     @Bindable var workspace: MacWorkspaceController
+    let settingsRouter: SettingsNavigationRouter
 
     var body: some View {
         let isSim = workspace.isSimulation
@@ -27,8 +27,14 @@ struct MacMainWindowView: View {
                 store: store,
                 onOpenPerformanceMonitor: openPerformanceMonitor,
                 onOpenSettings: {
+                    settingsRouter.requestedPage = .general
                     openSettings()
                     NSApp.activate()
+                },
+                onNewConversation: { isTemporary in
+                    try? store.createNewConversation(
+                        isTemporary: (isTemporary || prefs.defaultTemporary) && !store.isLiveNonEnded
+                    )
                 },
                 onDeleteConversation: deleteConversation,
                 mediaBridge: workspace.mediaBridge
@@ -45,7 +51,10 @@ struct MacMainWindowView: View {
                     }
                 },
                 onToggleCompanionHUD: toggleCompanion,
+                onOpenModelLibrary: { openSettingsPage(.models) },
                 onOpenPerformanceMonitor: openPerformanceMonitor,
+                onOpenPrivacySettings: { openSettingsPage(.privacySecurity) },
+                onOpenLocalRedaction: openLocalRedactionWindow,
                 onCaptureHDScreenFrame: {
                     try await MacDesktopActions.captureHDScreenFrame(isSimulation: isSim)
                 },
@@ -53,6 +62,12 @@ struct MacMainWindowView: View {
                     try await MacDesktopActions.chooseHDImageFrame()
                 },
                 replyFont: prefs.replyFont,
+                customReplyFontFamily: prefs.customReplyFontName.isEmpty ? nil : prefs.customReplyFontName,
+                isDeepThinking: $prefs.defaultDeepThinking,
+                activePersonaTitle: prefs.activePersonaTitle,
+                availablePersonaTitles: prefs.personaPresets.map(\.title),
+                onSelectPersona: { title in prefs.applyPersonaByTitle(title) },
+                iCloudSyncEnabled: prefs.iCloudSyncEnabled,
                 savedModelFolderName: isSim ? nil : savedModels.savedInfo?.folderName,
                 onLoadSavedModel: {
                     Task {
@@ -78,22 +93,6 @@ struct MacMainWindowView: View {
         .background(MainWindowVisibilityObserver { visible in
             companion.setMainWindowVisible(visible)
         })
-        .inspector(isPresented: $showsInspector) {
-            DuplexInspectorView(
-                store: store,
-                onOpenPerformanceMonitor: openPerformanceMonitor,
-                onChooseVoiceFile: { runVoice { try await MacDesktopActions.pickVoiceFile(store: store) } },
-                onResetDefaultVoice: { runVoice { try await MacDesktopActions.resetDefaultVoice(store: store) } },
-                onReloadModel: {
-                    Task {
-                        if let message = await MacDesktopActions.reloadCurrentDirectory(store: store, savedStore: savedModels) {
-                            actionErrorMessage = message
-                        }
-                    }
-                }
-            )
-            .inspectorColumnWidth(min: 260, ideal: 296, max: 360)
-        }
         .toolbar {
             ToolbarItemGroup {
                 Button("新建对话", systemImage: "square.and.pencil") {
@@ -109,12 +108,13 @@ struct MacMainWindowView: View {
                 }
                 .symbolVariant(store.isTemporary ? .fill : .none)
                 .disabled(store.isLiveNonEnded)
+                .help("切换无痕临时对话（零落盘、隔离个人偏好）")
 
                 Button(companion.isVisible ? "隐藏伴侣" : "桌面伴侣", systemImage: "macwindow.on.rectangle", action: toggleCompanion)
                     .help("显示或隐藏非抢焦桌面伴侣浮条 (⇧⌘L)")
 
-                Button("运行详情", systemImage: "sidebar.right") { showsInspector.toggle() }
-                    .keyboardShortcut("i")
+                Button("本地脱敏", systemImage: "checkmark.shield", action: openLocalRedactionWindow)
+                    .help("打开本地隐私脱敏安检门")
             }
         }
         .alert("操作未完成", isPresented: Binding(
@@ -144,7 +144,6 @@ struct MacMainWindowView: View {
         .task {
             workspace.reconcileActiveTranscriptionState()
             configureCompanion()
-            if launch.contains("-inspector") { showsInspector = true }
             if launch.contains("-perf") { openPerformanceMonitor() }
             if let mode = launch.flagValue("-companion") {
                 if mode == "collapsed" { companion.show(expanded: false, summonedByUser: true) }
@@ -187,21 +186,31 @@ struct MacMainWindowView: View {
         })
     }
 
+    private func openSettingsPage(_ page: MacSettingsView.Page) {
+        settingsRouter.requestedPage = page
+        openSettings()
+        NSApp.activate()
+    }
+
     private func openPerformanceMonitor() {
         openWindow(id: "performance-monitor")
+        NSApp.activate()
+    }
+
+    private func openLocalRedactionWindow() {
+        openWindow(id: "local-redaction")
         NSApp.activate()
     }
 
     private func configureCompanion() {
         companion.configure(
             store: store,
-            themeID: prefs.themeID,
-            appearance: prefs.appearance,
-            accentPreference: prefs.accentPreference,
+            prefs: prefs,
             onOpenMainWindow: {
                 openWindow(id: "main")
                 NSApp.activate()
             },
+            onOpenLocalRedaction: openLocalRedactionWindow,
             onQuickScreenshot: {
                 Task {
                     do {
@@ -226,20 +235,6 @@ struct MacMainWindowView: View {
     private func toggleCompanion() {
         configureCompanion()
         companion.toggle()
-    }
-
-    private func runVoice(_ operation: @escaping @MainActor () async throws -> Void) {
-        guard !isPerformingVoiceAction else { return }
-        isPerformingVoiceAction = true
-        Task {
-            defer { isPerformingVoiceAction = false }
-            do {
-                try await operation()
-            } catch is CancellationError {
-            } catch {
-                actionErrorMessage = error.localizedDescription
-            }
-        }
     }
 }
 

@@ -26,7 +26,9 @@ final class MacCompanionPanelController {
     @ObservationIgnored private var panel: CompanionFloatingPanel?
     @ObservationIgnored private var hostingView: NSHostingView<CompanionPanelRootView>?
     @ObservationIgnored private weak var store: DuplexSessionStore?
+    @ObservationIgnored private weak var prefs: AppPreferences?
     @ObservationIgnored private var onOpenMainWindow: (@MainActor () -> Void)?
+    @ObservationIgnored private var onOpenLocalRedaction: (@MainActor () -> Void)?
     @ObservationIgnored private var onQuickScreenshot: (@MainActor () -> Void)?
     @ObservationIgnored private var appObservers: [NSObjectProtocol] = []
 
@@ -59,21 +61,22 @@ final class MacCompanionPanelController {
 
     func configure(
         store: DuplexSessionStore,
-        themeID: String,
-        appearance: AppAppearance,
-        accentPreference: AccentPreference,
+        prefs: AppPreferences? = nil,
         onOpenMainWindow: @escaping @MainActor () -> Void,
+        onOpenLocalRedaction: (@MainActor () -> Void)? = nil,
         onQuickScreenshot: (@MainActor () -> Void)? = nil
     ) {
-        let storeChanged = self.store !== store
+        let storeChanged = self.store !== store || self.prefs !== prefs
         self.store = store
-        self.themeID = themeID
-        self.appearance = appearance
-        self.accentPreference = accentPreference
-        self.onOpenMainWindow = onOpenMainWindow
-        if let onQuickScreenshot {
-            self.onQuickScreenshot = onQuickScreenshot
+        if let prefs {
+            self.prefs = prefs
+            self.themeID = prefs.themeID
+            self.appearance = prefs.appearance
+            self.accentPreference = prefs.accentPreference
         }
+        self.onOpenMainWindow = onOpenMainWindow
+        if let onOpenLocalRedaction { self.onOpenLocalRedaction = onOpenLocalRedaction }
+        if let onQuickScreenshot { self.onQuickScreenshot = onQuickScreenshot }
         refreshPanelContent(rebuildRoot: storeChanged)
         syncAutoPresence()
     }
@@ -129,9 +132,18 @@ final class MacCompanionPanelController {
         isVisible = false
     }
 
+    func pinExpandedForQuickChat() {
+        pinnedByUser = true
+        explicitlySummoned = true
+        isExpanded = true
+        syncSpaceBehavior()
+        refreshPanelFrame()
+    }
+
     func syncSpaceBehavior() {
         guard let panel else { return }
-        let capturing = store?.isActivelyCapturing ?? false
+        let standbyReplay = !(store?.isLiveNonEnded ?? false) && (prefs?.rollingReplayEnabled ?? false)
+        let capturing = (store?.isActivelyCapturing ?? false) || standbyReplay
         if capturing || explicitlySummoned {
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         } else {
@@ -170,7 +182,7 @@ final class MacCompanionPanelController {
         created.hasShadow = true
         created.isMovableByWindowBackground = true
         created.hidesOnDeactivate = false
-        created.title = "MiniCPM 桌面伴侣"
+        created.title = "Sideband 桌面伴侣"
         created.titleVisibility = .hidden
         created.titlebarAppearsTransparent = true
         created.appearance = appearance.nsAppearance
@@ -204,13 +216,15 @@ final class MacCompanionPanelController {
     }
 
     private func makeRootView() -> CompanionPanelRootView {
-        CompanionPanelRootView(controller: self, store: store)
+        CompanionPanelRootView(controller: self, store: store, prefs: prefs)
     }
 
     fileprivate var currentThemeID: String { themeID }
     fileprivate var currentAppearance: AppAppearance { appearance }
     fileprivate var currentAccentPreference: AccentPreference { accentPreference }
     fileprivate func openMainWindow() { onOpenMainWindow?() }
+    fileprivate func openLocalRedaction() { onOpenLocalRedaction?() }
+    fileprivate var hasLocalRedactionHandler: Bool { onOpenLocalRedaction != nil }
     fileprivate func invokeQuickScreenshot() { onQuickScreenshot?() }
     fileprivate var hasQuickScreenshotHandler: Bool { onQuickScreenshot != nil }
 }
@@ -218,6 +232,7 @@ final class MacCompanionPanelController {
 private struct CompanionPanelRootView: View {
     let controller: MacCompanionPanelController
     let store: DuplexSessionStore?
+    let prefs: AppPreferences?
 
     var body: some View {
         if let store {
@@ -233,7 +248,28 @@ private struct CompanionPanelRootView: View {
                 onOpenMainWindow: { controller.openMainWindow() },
                 onCloseHUD: { controller.hide() },
                 onQuickScreenshot: controller.hasQuickScreenshotHandler ? { controller.invokeQuickScreenshot() } : nil,
-                onIntrinsicSizeChanged: { controller.refreshPanelFrame() }
+                onIntrinsicSizeChanged: { controller.refreshPanelFrame() },
+                onOpenLocalRedaction: controller.hasLocalRedactionHandler ? { controller.openLocalRedaction() } : nil,
+                onExpandDraftToMain: { text, isTemp in
+                    if !store.isLiveNonEnded, !store.isGeneratingTurn {
+                        try? store.createNewConversation(isTemporary: isTemp)
+                        if !text.isEmpty { store.draftText = text }
+                    }
+                    controller.openMainWindow()
+                },
+                onAppendDraftToCurrent: { text in
+                    if !text.isEmpty {
+                        store.draftText = store.draftText.isEmpty ? text : "\(store.draftText)\n\(text)"
+                    }
+                    controller.openMainWindow()
+                },
+                rollingReplayEnabled: prefs?.rollingReplayEnabled ?? false,
+                rollingReplayWindowSec: prefs?.rollingReplayWindowSec ?? 30,
+                onEndLiveAndNewQuickChat: {
+                    controller.pinExpandedForQuickChat()
+                    Task { await store.endLiveSession() }
+                },
+                iCloudSyncEnabled: prefs?.iCloudSyncEnabled ?? false
             )
             .padding(14)
             .minicpmTheme(

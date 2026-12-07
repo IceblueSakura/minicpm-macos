@@ -6,7 +6,7 @@ import MiniCPMDuplexUI
 import MiniCPMMacMedia
 import SwiftUI
 
-struct PrivacyAndDataSettingsPage: View {
+struct DataAndSyncSettingsPage: View {
     @Environment(\.minicpmTheme) private var theme
     @Bindable var prefs: AppPreferences
     let store: DuplexSessionStore
@@ -24,6 +24,8 @@ struct PrivacyAndDataSettingsPage: View {
     @State private var actionError: String?
     @State private var refresh = 0
     @State private var confirmation: Confirmation?
+    @State private var newPreferenceText = ""
+    @State private var forgottenNotice: String?
 
     private struct ScanRequest: Equatable {
         let refresh: Int
@@ -40,17 +42,17 @@ struct PrivacyAndDataSettingsPage: View {
             case .model(let name): "移除模型「\(name)」？"
             case .conversation(let summary): "移除对话「\(summary.title)」？"
             case .unreferencedRecordings: "清理未关联历史录音？"
-            case .clearAll: "清除全部本机对话与媒体？"
+            case .clearAll: "一键清空全部隐私数据？"
             case .reset: "恢复全部默认设置？"
             }
         }
 
         var detail: String {
             switch self {
-            case .model: "只删除这个托管模型的本机文件夹，不会删除外部导入目录。此操作不可撤销。"
-            case .conversation: "立即删除该对话的工作区、录音及附件，不经过撤销窗口。"
+            case .model: "只删除这个受管模型的本机副本，不会删除你电脑上的原位置文件。此操作不可撤销。"
+            case .conversation: "立即删除该对话的工作区、录音及附件，同步取消待触发定时通知（不经过 7 秒撤销窗口）。"
             case .unreferencedRecordings: "将重新核对本机对话和待撤销对话，只删除确认未被引用的旧双轨 PCM 文件。此操作不可撤销。"
-            case .clearAll: "所有已保存的对话及相关录音、附件将从这台设备上删除，此操作不可撤销。"
+            case .clearAll: "将不可撤销地一次性清空全部本机对话、音频、媒体、自定义参考音色、全局偏好及本机访问记录。"
             case .reset: "外观、主题、人设、运行参数及已记住的模型目录书签都将重置，不删除模型文件。"
             }
         }
@@ -64,41 +66,16 @@ struct PrivacyAndDataSettingsPage: View {
 
     var body: some View {
         Form {
-            Section {
-                Label {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("只在这台设备上处理").font(.headline)
-                        Text("当前版本以纯本机离线沙盒运行，未申请出站网络权限。语音、画面、文件与对话仅留在这台 Mac 上；联网搜索、在线备用与云备份现阶段未接入。")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
-                } icon: {
-                    Image(systemName: "checkmark.shield.fill").foregroundStyle(theme.jade).font(.title2)
-                }
-                .padding(.vertical, 4)
-            } header: { Text("处理位置与离线边界") }
-
-            Section {
-                Toggle("新对话默认为临时对话", isOn: $prefs.defaultTemporary)
-                LabeledContent("当前本机对话", value: "\(store.conversations.count) 个")
-            } header: { Text("对话留存") } footer: {
-                Text("临时对话不会写入本机历史，实时通话会绕过双轨录音写入器，切换对话后清除内存中的内容。")
-            }
-
+            historyAndNotificationsSection
+            globalPreferencesSection
+            iCloudAndPortableSection
             storageOverview
             downloadedModels
             conversationWorkspaces
 
-            Section("系统权限") {
-                permissionRow(title: "麦克风", detail: "用于全双工实时语音采集。", anchor: "Privacy_Microphone")
-                permissionRow(title: "屏幕与系统音频录制", detail: "用于看屏幕与框选截屏识别。", anchor: "Privacy_ScreenCapture")
-                permissionRow(title: "相机", detail: "用于实时镜头输入。", anchor: "Privacy_Camera")
-                permissionRow(title: "语音识别", detail: "仅使用本机已安装的 Apple 离线语音资源，不上传云端。",
-                              anchor: "Privacy_SpeechRecognition")
-            }
-
             Section {
                 Button("在访达中显示本机数据目录", action: revealAppSupportDirectory).disabled(isSimulation)
-                Button("清除全部本机对话与媒体", role: .destructive) { confirmation = .clearAll }
+                Button("一键清空全部隐私数据", role: .destructive) { confirmation = .clearAll }
                     .foregroundStyle(isResetDataBlocked ? AnyShapeStyle(.secondary) : AnyShapeStyle(theme.cinnabar))
                     .tint(theme.cinnabar)
                     .disabled(isResetDataBlocked)
@@ -106,7 +83,7 @@ struct PrivacyAndDataSettingsPage: View {
                     .foregroundStyle(isResetDataBlocked ? AnyShapeStyle(.secondary) : AnyShapeStyle(theme.cinnabar))
                     .tint(theme.cinnabar)
                     .disabled(isResetDataBlocked)
-            } header: { Text("数据管理") } footer: {
+            } header: { Text("数据与彻底清理") } footer: {
                 if isResetDataBlocked {
                     Text("实时通话或生成回答期间不能清空对话或重置设置。")
                 }
@@ -125,6 +102,97 @@ struct PrivacyAndDataSettingsPage: View {
         } message: { Text(actionError ?? "") }
     }
 
+    private var historyAndNotificationsSection: some View {
+        Section {
+            Toggle("保存普通对话历史", isOn: $prefs.saveHistory)
+            Picker("自动清理历史周期", selection: $prefs.autoCleanDays) {
+                Text("从不自动清理").tag(0)
+                Text("7 天后清理").tag(7)
+                Text("30 天后清理").tag(30)
+                Text("90 天后清理").tag(90)
+            }
+            Toggle("将 Sideband 普通会话捐赠给系统 Spotlight", isOn: $prefs.spotlightIndexEnabled)
+            LabeledContent("待触发定时通知（I5 / I8 / I9）") {
+                Text("暂无待触发通知")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("历史留存、通知与系统索引")
+        } footer: {
+            Text("Spotlight 严格只捐赠 Sideband 自身普通会话（临时对话永不进入），删会话立即异步注销。")
+        }
+    }
+
+    private var globalPreferencesSection: some View {
+        Section {
+            Toggle("允许自动记住少量长期偏好（类 Gemini 网页版）", isOn: $prefs.autoRememberPreferences)
+
+            if let forgottenNotice {
+                Text(forgottenNotice)
+                    .font(.caption)
+                    .foregroundStyle(theme.jade)
+            }
+
+            ForEach(Array(prefs.globalPreferences.enumerated()), id: \.offset) { index, item in
+                HStack {
+                    Text(item)
+                    Spacer()
+                    Button("忘掉这条") {
+                        prefs.globalPreferences.remove(at: index)
+                        forgottenNotice = "已忘掉这条（本机不留原文）"
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(theme.cinnabar)
+                }
+            }
+
+            HStack(spacing: 8) {
+                TextField("手工新增一条个人偏好…", text: $newPreferenceText)
+                Button("添加") {
+                    let trimmed = newPreferenceText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else { return }
+                    prefs.globalPreferences.append(trimmed)
+                    newPreferenceText = ""
+                    forgottenNotice = nil
+                }
+                .disabled(newPreferenceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        } header: {
+            Text("少量全局用户偏好（临时对话彻底隔离，既不写也不自动注入）")
+        }
+    }
+
+    private var iCloudAndPortableSection: some View {
+        Section {
+            Toggle("开启 iCloud 私有选择性同步（CloudKit · [待实测]）", isOn: $prefs.iCloudSyncEnabled)
+                .disabled(prefs.offlineMode)
+
+            if prefs.iCloudSyncEnabled {
+                Picker("同步内容范围", selection: $prefs.iCloudSyncScope) {
+                    Text("轻量同步（推荐默认：普通对话正文 + 偏好 + 人设）").tag("lightweight")
+                    Text("含媒体与音频同步（追加归档图片与三路留存音频）").tag("withMedia")
+                }
+            }
+
+            HStack(spacing: 10) {
+                Button("导出便携数据包…") {
+                    actionError = "通用便携导出格式（含 AI 生成标记）将在下阶段接入归档打包器。"
+                }
+                .buttonStyle(.bordered)
+                Button("导入数据包…") {
+                    actionError = "便携数据包导入校验将在下阶段接入。"
+                }
+                .buttonStyle(.bordered)
+            }
+        } header: {
+            Text("iCloud 私有同步（I10）与数据可携带性")
+        } footer: {
+            Text(prefs.offlineMode
+                 ? "当前处于离线模式（I3），iCloud 同步已硬阻断；模型权重、自定义参考音色与脱敏还原映射表永久排除于同步外。"
+                 : "仅存入你自己的 iCloud 私有加密容器（默认关闭且排除整机备份），永久排除模型权重、自定义参考音色与脱敏映射表。")
+        }
+    }
+
     private var storageOverview: some View {
         Section("存储管理总览") {
             LabeledContent("本机总占用") {
@@ -135,7 +203,7 @@ struct PrivacyAndDataSettingsPage: View {
                         .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(scanning).help("刷新存储占用")
                 }
             }
-            LabeledContent("已下载模型") { size(snapshot?.managedModelsBytes) }
+            LabeledContent("托管模型目录") { size(snapshot?.managedModelsBytes) }
             LabeledContent("会话工作区") { size(snapshot?.conversationsBytes) }
             LabeledContent("其他本机缓存") { size(snapshot?.otherCacheBytes) }
             if let scanError { Text(scanError).font(.caption).foregroundStyle(.secondary) }
@@ -148,17 +216,17 @@ struct PrivacyAndDataSettingsPage: View {
                         Button("取消关联") { savedModels.clear() }
                     }
                 } label: {
-                    Text("外部导入模型目录（\(saved.folderName)）")
-                    Text("外部导入目录 · 仅取消关联，不删除磁盘原文件夹。体积不计入本机总占用。")
+                    Text("外部模型目录关联（\(saved.folderName)）")
+                    Text("仅取消关联，绝不删除磁盘原文件夹；若同 APFS 卷克隆至托管目录，删除副本亦不影响原件。")
                 }
             }
         }
     }
 
     private var downloadedModels: some View {
-        Section("已下载模型") {
+        Section("受管模型（删除仅删应用自有副本）") {
             if let snapshot, snapshot.managedModels.isEmpty {
-                Text("后续自动下载的本机模型会统一保存在这里，方便查看占用与释放空间。")
+                Text("通过托管下载或外部导入复制到自有目录的 OpenBMB 模型将集中列在此处。")
                     .font(.callout).foregroundStyle(.secondary)
             }
             ForEach(snapshot?.managedModels ?? []) { model in
@@ -169,7 +237,7 @@ struct PrivacyAndDataSettingsPage: View {
                         Button("移除", role: .destructive) { confirmation = .model(model.folderName) }
                             .foregroundStyle(canRemove ? AnyShapeStyle(theme.cinnabar) : AnyShapeStyle(.secondary))
                             .tint(theme.cinnabar).disabled(!canRemove)
-                            .help("请先卸载正在使用的模型；外部导入目录不可移除。")
+                            .help("请先卸载正在使用的模型；绝不删除用户原位置文件。")
                     }
                 }
             }
@@ -242,8 +310,6 @@ struct PrivacyAndDataSettingsPage: View {
     }
 
     private func canRemoveModel(_ name: String) -> Bool {
-        // The Helper accepts imported bundles (including linked components). Until it has unloaded,
-        // a folder name alone does not prove that a managed directory is unreferenced.
         guard !isSimulation, !isResetDataBlocked, case .unloaded = store.bundleState else { return false }
         guard let imported = try? savedModels.inventoryDirectoryURL() else { return true }
         let folder = MacDesktopActions.managedModelsDirectory().appendingPathComponent(name, isDirectory: true)
@@ -299,24 +365,12 @@ struct PrivacyAndDataSettingsPage: View {
             case .clearAll:
                 guard !isResetDataBlocked else { throw StoreActionRejection.invalidState }
                 try onClearAllConversations()
+                prefs.globalPreferences = []
             case .reset:
                 guard !isResetDataBlocked else { throw StoreActionRejection.invalidState }
                 onResetAllSettings()
             }
         } catch { actionError = error.localizedDescription }
-    }
-
-    private func permissionRow(title: String, detail: String, anchor: String) -> some View {
-        LabeledContent {
-            Button("打开系统设置") {
-                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") {
-                    NSWorkspace.shared.open(url)
-                }
-            }
-        } label: {
-            Text(title)
-            Text(detail)
-        }
     }
 
     private func revealAppSupportDirectory() {

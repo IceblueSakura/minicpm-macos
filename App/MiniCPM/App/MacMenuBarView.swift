@@ -4,6 +4,7 @@ import MiniCPMDuplexCore
 import SwiftUI
 
 struct MacMenuBarView: View {
+    @Environment(\.minicpmTheme) private var theme
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
     let store: DuplexSessionStore
@@ -12,6 +13,7 @@ struct MacMenuBarView: View {
 
     private var modelStatus: String {
         if store.isActivelyCapturing { return "对话采集中" }
+        if !store.isLiveNonEnded && prefs.rollingReplayEnabled { return "回录待命" }
         if store.isModelLoaded { return "已就绪" }
         return "未加载"
     }
@@ -26,9 +28,17 @@ struct MacMenuBarView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 BrandMark().frame(width: 20, height: 20)
-                Text(store.selectedModel.displayName).font(.headline)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Sideband").font(.headline)
+                    Text(store.selectedModel.displayName).font(.caption2).foregroundStyle(.secondary)
+                }
                 Spacer(minLength: 4)
-                Text(modelStatus).font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    if store.isActivelyCapturing || (!store.isLiveNonEnded && prefs.rollingReplayEnabled) {
+                        Circle().fill(theme.cinnabar).frame(width: 6, height: 6)
+                    }
+                    Text(modelStatus).font(.caption).foregroundStyle(.secondary)
+                }
             }
             .padding(.horizontal, 12)
 
@@ -49,26 +59,54 @@ struct MacMenuBarView: View {
                 .padding(.horizontal, 12)
             }
 
+            if store.isModelLoaded, prefs.idleAutoUnloadMinutes > 0 {
+                Text("闲置 \(prefs.idleAutoUnloadMinutes) 分钟后自动释放模型内存")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 12)
+            }
+
             Divider()
 
-            Button(companion.isVisible ? "隐藏桌面伴侣" : "显示桌面伴侣") {
+            Button(companion.isVisible ? "隐藏桌面伴侣" : "显示桌面伴侣 (⇧⌘L)") {
                 companion.configure(
                     store: store,
-                    themeID: prefs.themeID,
-                    appearance: prefs.appearance,
-                    accentPreference: prefs.accentPreference,
+                    prefs: prefs,
                     onOpenMainWindow: {
                         openWindow(id: "main")
+                        NSApp.activate()
+                    },
+                    onOpenLocalRedaction: {
+                        openWindow(id: "local-redaction")
                         NSApp.activate()
                     }
                 )
                 companion.toggle()
             }
             .padding(.horizontal, 12)
+
             Button("打开主对话窗") { openWindow(id: "main"); NSApp.activate() }
                 .padding(.horizontal, 12)
-            Button("性能监测器 (⌥⌘P)") { openWindow(id: "performance-monitor"); NSApp.activate() }
+            Button("新建对话 (⌘N)") {
+                try? store.createNewConversation(isTemporary: prefs.defaultTemporary && !store.isLiveNonEnded)
+                openWindow(id: "main"); NSApp.activate()
+            }
+            .disabled(store.isGeneratingTurn)
+            .padding(.horizontal, 12)
+
+            Button("新建临时对话（零落盘）") {
+                try? store.createNewConversation(isTemporary: true)
+                openWindow(id: "main"); NSApp.activate()
+            }
+            .disabled(store.isGeneratingTurn || store.isLiveNonEnded)
+            .padding(.horizontal, 12)
+
+            Button("本地隐私脱敏…") { openWindow(id: "local-redaction"); NSApp.activate() }
                 .padding(.horizontal, 12)
+
+            Button("诊断与性能 (⌥⌘P)") { openWindow(id: "performance-monitor"); NSApp.activate() }
+                .padding(.horizontal, 12)
+
             Button("释放模型内存") { Task { try? await store.unloadModel() } }
                 .disabled(!store.canModifyLoadedModel)
                 .padding(.horizontal, 12)
@@ -77,10 +115,10 @@ struct MacMenuBarView: View {
 
             Button("设置…") { openSettings(); NSApp.activate() }
                 .padding(.horizontal, 12)
-            Button("退出 MiniCPM") { NSApp.terminate(nil) }
+            Button("退出 Sideband") { NSApp.terminate(nil) }
                 .padding(.horizontal, 12)
         }
         .padding(.vertical, 10)
-        .frame(width: 260)
+        .frame(width: 276)
     }
 }

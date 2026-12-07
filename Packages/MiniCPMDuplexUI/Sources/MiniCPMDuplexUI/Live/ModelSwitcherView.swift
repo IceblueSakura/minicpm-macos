@@ -67,15 +67,18 @@ public struct ModelSwitcherSheet: View {
     private let store: DuplexSessionStore
     private let directoryAccess: ModelSwitcherDirectoryAccess
     private let onChooseModelDirectory: () -> Void
+    private let onOpenModelLibrary: (() -> Void)?
 
     private enum Operation: Equatable { case load(String), release }
     private enum Activation { case dismiss, chooseDirectory, loadFiles(ModelWeightFiles), switchProfile }
 
     public init(store: DuplexSessionStore, directoryAccess: ModelSwitcherDirectoryAccess = .init(),
-                onChooseModelDirectory: @escaping () -> Void) {
+                onChooseModelDirectory: @escaping () -> Void,
+                onOpenModelLibrary: (() -> Void)? = nil) {
         self.store = store
         self.directoryAccess = directoryAccess
         self.onChooseModelDirectory = onChooseModelDirectory
+        self.onOpenModelLibrary = onOpenModelLibrary
     }
 
     private var supportedModels: [ModelProfile] { store.availableModels.filter(isEngineSupported) }
@@ -100,10 +103,11 @@ public struct ModelSwitcherSheet: View {
     }
 
     private func isEngineSupported(_ profile: ModelProfile) -> Bool {
+        guard profile.availabilityNote == nil else { return false }
         let workload: RuntimeCapability = switch profile.family {
         case .omniDuplex: .liveVoice
         case .textCode: .turnBasedText
-        case .visionDocs: .turnBasedVisionDocs
+        case .visionDocs, .ocrDocs: .turnBasedVisionDocs
         }
         return store.capabilities.engine.contains(workload) && store.capabilities.platformVerified.contains(workload)
     }
@@ -235,6 +239,14 @@ public struct ModelSwitcherSheet: View {
                     .disabled(!canActivate || activation(for: profile) == nil)
             }
             Spacer(minLength: 0)
+            if let onOpenModelLibrary {
+                Button("管理完整模型库…") {
+                    dismiss()
+                    onOpenModelLibrary()
+                }
+                .minicpmTextAction(theme.jade)
+                .disabled(isBusy)
+            }
             if store.isModelLoaded || operation == .release {
                 Button(operation == .release ? "正在释放…" : "释放模型内存", action: releaseModel)
                     .minicpmTextAction(theme.ink2)
@@ -252,7 +264,7 @@ public struct ModelSwitcherSheet: View {
         switch localFiles[profile.id] {
         case .remembered(let folder, _): return "本机已备妥 · \(folder)"
         case .downloaded: return "已下载"
-        case nil: return available ? "未选择目录" : "暂未接入"
+        case nil: return profile.availabilityNote ?? (available ? "未选择目录" : "暂未接入")
         }
     }
 
@@ -308,7 +320,7 @@ public struct ModelSwitcherSheet: View {
                     .accessibilityAddTraits(highlighted ? .isSelected : [])
             } else {
                 rowContent.opacity(0.66).accessibilityElement(children: .combine)
-                    .accessibilityHint("当前引擎暂未接入此模型；可通过 -sim 启动参数预览")
+                    .accessibilityHint(profile.availabilityNote ?? "当前引擎暂未接入此模型；可通过 -sim 启动参数预览")
             }
         }
         .onHover { hovering in

@@ -11,6 +11,10 @@ struct LiveConversationTimeline: View {
     let onToggleCompanionHUD: () -> Void
     let onOpenModelSwitcher: () -> Void
     var replyFont: ReplyFont = .system
+    var customReplyFontFamily: String? = nil
+    var activePersonaTitle: String = "日常伴侣"
+    var availablePersonaTitles: [String] = ["日常伴侣", "口语陪练", "文档导读", "看屏讨论搭档", "简洁直答"]
+    var onSelectPersona: ((String) -> Void)? = nil
     var savedModelFolderName: String? = nil
     var onLoadSavedModel: (() -> Void)? = nil
     let replay: WorkspaceReplayPresentation
@@ -44,7 +48,6 @@ struct LiveConversationTimeline: View {
             ForEach(store.recordings.filter { !cardIDs.contains($0.id) }) { recording in
                 replayCard(recording).id(recording.id)
             }
-            LiveReadoutBar(store: store)
         }
     }
 
@@ -75,7 +78,33 @@ struct LiveConversationTimeline: View {
                 if !waiting { modelLoadButtons }
             case .loaded:
                 Text(store.isTemporary ? "这段对话不会留下记录" : "想一起做点什么？").font(.title2.weight(.semibold))
-                Text("\(store.selectedModel.displayName) 已就绪").font(.footnote).foregroundStyle(theme.ink2)
+                Text("\(store.selectedModel.displayName) 已就绪 · 100% 本机处理").font(.footnote).foregroundStyle(theme.ink2)
+                if let onSelectPersona {
+                    VStack(spacing: 6) {
+                        HStack(spacing: 6) {
+                            ForEach(availablePersonaTitles, id: \.self) { title in
+                                let selected = activePersonaTitle == title
+                                Button(title) {
+                                    onSelectPersona(title)
+                                }
+                                .font(.caption)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(selected ? theme.jadeSoft : theme.raised, in: .capsule)
+                                .overlay {
+                                    Capsule().strokeBorder(selected ? theme.jade.opacity(0.4) : theme.line, lineWidth: 1)
+                                }
+                                .foregroundStyle(selected ? theme.jade : theme.ink2)
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        if store.isTemporary {
+                            Text("临时对话可手动选用通用人设，但彻底隔离全局偏好且绝不留痕")
+                                .font(.caption2).foregroundStyle(theme.ink3)
+                        }
+                    }
+                    .padding(.top, 2)
+                }
                 if store.capabilities.allows(.liveVoice) {
                     Button("打开桌面伴侣", systemImage: "macwindow.on.rectangle", action: onToggleCompanionHUD)
                         .buttonStyle(.bordered)
@@ -156,14 +185,49 @@ struct LiveConversationTimeline: View {
                 }
                 if let thinking = message.thinkingText, !thinking.isEmpty {
                     DisclosureGroup("思考过程") {
-                        MarkdownView(text: thinking, replyFont: replyFont, isStreaming: message.isStreaming).padding(.top, 4)
+                        MarkdownView(text: thinking, replyFont: replyFont, customReplyFontFamily: customReplyFontFamily, isStreaming: message.isStreaming).padding(.top, 4)
                     }
                     .font(.caption).foregroundStyle(theme.ink2)
                 }
-                MarkdownView(text: message.text, replyFont: replyFont, isStreaming: message.isStreaming)
+                MarkdownView(text: message.text, replyFont: replyFont, customReplyFontFamily: customReplyFontFamily, isStreaming: message.isStreaming)
                 HStack(spacing: 10) {
                     if !message.isStreaming, !message.text.isEmpty {
                         CopyReplyButton(text: message.text)
+                        Button {
+                            let modeHint = (store.selectedModel.family == .omniDuplex && store.isModelLoaded)
+                                ? "将复用当前已驻留 MiniCPM-o 参考音色离线朗读（真实播放链路待接入）。"
+                                : "当前驻留为非语音专才，单工朗读将直接调用系统离线 AVSpeechSynthesizer（不隐式冷启语音大模型）。"
+                            onFailure(modeHint)
+                        } label: {
+                            Label("朗读", systemImage: "speaker.wave.2")
+                                .font(.caption2)
+                                .foregroundStyle(theme.ink3)
+                        }
+                        .buttonStyle(.plain)
+                        .help("离线朗读这条回答")
+
+                        Button {
+                            onOpenModelSwitcher()
+                        } label: {
+                            Label("换模型重答", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.caption2)
+                                .foregroundStyle(theme.ink3)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(store.isLiveNonEnded)
+
+                        Button {
+                            let panel = NSSavePanel()
+                            panel.nameFieldStringValue = "sideband-reply.md"
+                            if panel.runModal() == .OK, let url = panel.url {
+                                try? message.text.write(to: url, atomically: true, encoding: .utf8)
+                            }
+                        } label: {
+                            Label("保存", systemImage: "square.and.arrow.down")
+                                .font(.caption2)
+                                .foregroundStyle(theme.ink3)
+                        }
+                        .buttonStyle(.plain)
                     }
                     if store.showsTechInfo, let metrics = message.metrics {
                         let values = [metrics.ttftMs.map { "首字 \(InstrumentText.ms($0))" },
@@ -190,13 +254,13 @@ struct LiveConversationTimeline: View {
         case .model(let text, let interrupted):
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text("MiniCPM · 实时").font(.caption.weight(.semibold)).foregroundStyle(theme.jade)
+                    Text("Sideband · 实时").font(.caption.weight(.semibold)).foregroundStyle(theme.jade)
                     if interrupted { Text("被你打断").font(.caption2).foregroundStyle(theme.amber) }
                     timestamp(entry, recording: recording)
                     Spacer(minLength: 0)
                     if !text.isEmpty { CopyReplyButton(text: text) }
                 }
-                MarkdownView(text: text, replyFont: replyFont)
+                MarkdownView(text: text, replyFont: replyFont, customReplyFontFamily: customReplyFontFamily)
             }
             .padding(5).frame(maxWidth: .infinity, alignment: .leading)
             .background {
@@ -322,23 +386,5 @@ private struct CopyReplyButton: View {
         .onHover { isHovered = $0 }
         .accessibilityLabel("复制这条消息")
         .help("复制这条消息")
-    }
-}
-
-private struct LiveReadoutBar: View {
-    @Environment(\.minicpmTheme) private var theme
-    let store: DuplexSessionStore
-
-    var body: some View {
-        if store.showsTechInfo, store.isLiveNonEnded || store.latestMetrics != nil || store.lastSummary != nil {
-            let readout = [
-                store.lastSummary?.firstAudioMs.map { "首音 \(InstrumentText.ms($0))" },
-                store.latestMetrics?.rtf.map { "实时率 \(InstrumentText.rtf($0))" },
-                (store.isLiveNonEnded ? store.footprint.helperBytes : nil).map { "Helper \(InstrumentText.gib($0))" }
-            ].compactMap { $0 }.joined(separator: " · ")
-            if !readout.isEmpty {
-                Text(readout).font(.caption.monospaced()).monospacedDigit().foregroundStyle(theme.ink2)
-            }
-        }
     }
 }

@@ -3,11 +3,15 @@ import MiniCPMDesign
 import MiniCPMDuplexCore
 import SwiftUI
 
-/// The main conversation surface; window and Inspector ownership remain with the app shell.
+/// The main minimalist two-column conversation workspace (no right-side inspector; deep metrics live in `⌥⌘P`).
 public struct LiveWorkspaceView: View {
     @Environment(\.minicpmTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsModelSwitcher = false
+    @State private var showsPrivacyPopover = false
+    @State private var showsLocalRedaction = false
+    @State private var annotateTitle: String?
+    @State private var videoTimestampTitle: String?
     @State private var failure: String?
     @State private var displayMode: DisplayMode = .conversation
     @State private var scrollTarget: UUID?
@@ -17,10 +21,19 @@ public struct LiveWorkspaceView: View {
     private let onChooseModelDirectory: () -> Void
     private let onToggleCompanionHUD: () -> Void
     private let onOpenModelSwitcher: (() -> Void)?
+    private let onOpenModelLibrary: (() -> Void)?
     private let onOpenPerformanceMonitor: (() -> Void)?
+    private let onOpenPrivacySettings: (() -> Void)?
+    private let onOpenLocalRedaction: (() -> Void)?
     private let onCaptureHDScreenFrame: (() async throws -> Data)?
     private let onChooseHDImageFrame: (() async throws -> Data)?
     private let replyFont: ReplyFont
+    private let customReplyFontFamily: String?
+    private let isDeepThinking: Binding<Bool>?
+    private let activePersonaTitle: String
+    private let availablePersonaTitles: [String]
+    private let onSelectPersona: ((String) -> Void)?
+    private let iCloudSyncEnabled: Bool
     private let savedModelFolderName: String?
     private let onLoadSavedModel: (() -> Void)?
     private let onReloadModel: (() -> Void)?
@@ -35,10 +48,19 @@ public struct LiveWorkspaceView: View {
         onChooseModelDirectory: @escaping () -> Void,
         onToggleCompanionHUD: @escaping () -> Void,
         onOpenModelSwitcher: (() -> Void)? = nil,
+        onOpenModelLibrary: (() -> Void)? = nil,
         onOpenPerformanceMonitor: (() -> Void)? = nil,
+        onOpenPrivacySettings: (() -> Void)? = nil,
+        onOpenLocalRedaction: (() -> Void)? = nil,
         onCaptureHDScreenFrame: (() async throws -> Data)? = nil,
         onChooseHDImageFrame: (() async throws -> Data)? = nil,
         replyFont: ReplyFont = .system,
+        customReplyFontFamily: String? = nil,
+        isDeepThinking: Binding<Bool>? = nil,
+        activePersonaTitle: String = "日常伴侣",
+        availablePersonaTitles: [String] = ["日常伴侣", "口语陪练", "文档导读", "看屏讨论搭档", "简洁直答"],
+        onSelectPersona: ((String) -> Void)? = nil,
+        iCloudSyncEnabled: Bool = false,
         savedModelFolderName: String? = nil,
         onLoadSavedModel: (() -> Void)? = nil,
         onReloadModel: (() -> Void)? = nil,
@@ -53,10 +75,19 @@ public struct LiveWorkspaceView: View {
         self.onChooseModelDirectory = onChooseModelDirectory
         self.onToggleCompanionHUD = onToggleCompanionHUD
         self.onOpenModelSwitcher = onOpenModelSwitcher
+        self.onOpenModelLibrary = onOpenModelLibrary
         self.onOpenPerformanceMonitor = onOpenPerformanceMonitor
+        self.onOpenPrivacySettings = onOpenPrivacySettings
+        self.onOpenLocalRedaction = onOpenLocalRedaction
         self.onCaptureHDScreenFrame = onCaptureHDScreenFrame
         self.onChooseHDImageFrame = onChooseHDImageFrame
         self.replyFont = replyFont
+        self.customReplyFontFamily = customReplyFontFamily
+        self.isDeepThinking = isDeepThinking
+        self.activePersonaTitle = activePersonaTitle
+        self.availablePersonaTitles = availablePersonaTitles
+        self.onSelectPersona = onSelectPersona
+        self.iCloudSyncEnabled = iCloudSyncEnabled
         self.savedModelFolderName = savedModelFolderName
         self.onLoadSavedModel = onLoadSavedModel
         self.onReloadModel = onReloadModel
@@ -96,10 +127,23 @@ public struct LiveWorkspaceView: View {
                         media: media,
                         onCaptureHDScreenFrame: onCaptureHDScreenFrame,
                         onChooseHDImageFrame: onChooseHDImageFrame,
+                        onOpenAnnotate: { annotateTitle = "实时画面 · 极简圈注" },
                         onFailure: { failure = $0 }
                     )
                 } else if store.capabilities.allows(.turnBasedText) {
-                    TurnComposerView(store: store, media: media, showImage: { openLightbox($0, in: media) }) { failure = $0 }
+                    TurnComposerView(
+                        store: store,
+                        media: media,
+                        showImage: { openLightbox($0, in: media) },
+                        onOpenAnnotate: { attachment in annotateTitle = "圈注：\(attachment.filename)" },
+                        onOpenLocalRedaction: {
+                            if let onOpenLocalRedaction { onOpenLocalRedaction() }
+                            else { showsLocalRedaction = true }
+                        },
+                        onOpenVideoPreview: { videoName in videoTimestampTitle = videoName },
+                        isDeepThinking: isDeepThinking,
+                        onFailure: { failure = $0 }
+                    )
                 } else {
                     LiveLaunchBar(
                         store: store,
@@ -117,7 +161,25 @@ public struct LiveWorkspaceView: View {
         }
         .minicpmPaperBackground()
         .sheet(isPresented: $showsModelSwitcher) {
-            ModelSwitcherSheet(store: store, directoryAccess: modelSwitcherDirectories, onChooseModelDirectory: onChooseModelDirectory)
+            ModelSwitcherSheet(
+                store: store,
+                directoryAccess: modelSwitcherDirectories,
+                onChooseModelDirectory: onChooseModelDirectory,
+                onOpenModelLibrary: onOpenModelLibrary
+            )
+        }
+        .sheet(isPresented: $showsLocalRedaction) {
+            LocalRedactionView(isStandaloneWindow: false, isTemporaryContext: store.isTemporary)
+        }
+        .sheet(isPresented: Binding(get: { annotateTitle != nil }, set: { if !$0 { annotateTitle = nil } })) {
+            AnnotateSheetView(title: annotateTitle ?? "极简圈注指代") { count in
+                if count > 0 {
+                    failure = "已在预览图上标出 \(count) 处圈注重点（仅驻留当前内存）。"
+                }
+            }
+        }
+        .sheet(isPresented: Binding(get: { videoTimestampTitle != nil }, set: { if !$0 { videoTimestampTitle = nil } })) {
+            videoTimestampPreviewSheet(title: videoTimestampTitle ?? "本地视频时间戳精看")
         }
         .sheet(item: $lightbox) { selection in
             MediaLightboxView(selection: selection, media: .init(bridge: mediaBridge, store: store, scope: selection.scope))
@@ -147,7 +209,11 @@ public struct LiveWorkspaceView: View {
                     } else {
                         LiveConversationTimeline(store: store, onChooseModelDirectory: onChooseModelDirectory,
                                                  onToggleCompanionHUD: onToggleCompanionHUD, onOpenModelSwitcher: openModelSwitcher,
-                                                 replyFont: replyFont, savedModelFolderName: savedModelFolderName,
+                                                 replyFont: replyFont, customReplyFontFamily: customReplyFontFamily,
+                                                 activePersonaTitle: activePersonaTitle,
+                                                 availablePersonaTitles: availablePersonaTitles,
+                                                 onSelectPersona: onSelectPersona,
+                                                 savedModelFolderName: savedModelFolderName,
                                                  onLoadSavedModel: onLoadSavedModel, replay: replay, media: media,
                                                  showImage: { openLightbox($0, in: media) }, onFailure: { failure = $0 })
                     }
@@ -195,26 +261,115 @@ public struct LiveWorkspaceView: View {
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
             }
             Spacer(minLength: 8)
-            Label(privacyLabel, systemImage: "shield")
-                .font(.caption).foregroundStyle(theme.ink2).lineLimit(1).help(privacyLabel)
+            Button {
+                showsPrivacyPopover.toggle()
+            } label: {
+                Label(privacyLabel, systemImage: store.offlineMode ? "wifi.slash" : "shield")
+                    .font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
+            }
+            .buttonStyle(.plain)
+            .help(privacyLabel)
+            .popover(isPresented: $showsPrivacyPopover) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label(privacyLabel, systemImage: "checkmark.shield.fill")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(theme.jade)
+                    Text("全部模型推理、语音、画面与内存上下文永远只在这台 Mac 本机执行，不存在任何远端推理回退。")
+                        .font(.caption)
+                        .foregroundStyle(theme.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Button("本地脱敏安检门…") {
+                            showsPrivacyPopover = false
+                            if let onOpenLocalRedaction { onOpenLocalRedaction() }
+                            else { showsLocalRedaction = true }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        if let onOpenPrivacySettings {
+                            Button("隐私与安全审计…") {
+                                showsPrivacyPopover = false
+                                onOpenPrivacySettings()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                }
+                .padding(14)
+                .frame(width: 310)
+            }
             if let openPerf = onOpenPerformanceMonitor {
                 Button(action: openPerf) {
-                    Label("打开性能监测窗", systemImage: "chart.xyaxis.line").labelStyle(.iconOnly)
+                    Label("打开诊断与性能窗", systemImage: "chart.xyaxis.line").labelStyle(.iconOnly)
                 }
                 .buttonStyle(.plain).foregroundStyle(theme.ink2)
-                .help("打开性能监测窗 (⌥⌘P)")
+                .help("打开诊断与性能窗 (⌥⌘P)")
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 8)
     }
 
     private var privacyLabel: String {
-        switch store.privacyStatement {
-        case .onDevice: "本机处理 · 不离开设备"
-        case .onDeviceBackedUp: "本机处理 · 已开启备份"
-        case .remoteNotSet: "远程地址未设置"
-        case .offlineBlocksRemote: "离线模式 · 已阻止远程处理"
-        case .sendingTo(let host): "远程处理 · \(host)"
+        if store.offlineMode { return "离线模式 · 仅本机运行" }
+        if iCloudSyncEnabled { return "本机处理 · 同步到你的 iCloud" }
+        return "只在这台设备上处理"
+    }
+
+    private func videoTimestampPreviewSheet(title: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label(title, systemImage: "film")
+                    .font(.headline)
+                Spacer()
+                Button("关闭") { videoTimestampTitle = nil }
+                    .buttonStyle(.bordered)
+                    .keyboardShortcut(.cancelAction)
+            }
+            Text("本机视频时间戳精看演示：普通对话仅归档关键帧缩略图、时间戳摘要与原文件引用，不整文件拷贝大视频（临时对话帧仅驻内存）。")
+                .font(.caption)
+                .foregroundStyle(theme.ink2)
+            VStack(alignment: .leading, spacing: 8) {
+                timestampRow("00:08", "画面出现应用启动日志与错误弹窗（点击可开无损原帧灯箱与 OCR）")
+                timestampRow("00:24", "用户在终端切换配置并复现失败状态")
+                timestampRow("00:41", "恢复操作完成，状态栏恢复正常")
+            }
+            .padding(12)
+            .background(theme.raised, in: .rect(cornerRadius: 10))
+            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(theme.line, lineWidth: 1) }
+
+            HStack {
+                Spacer()
+                Button("去本地脱敏") {
+                    videoTimestampTitle = nil
+                    if let onOpenLocalRedaction { onOpenLocalRedaction() }
+                    else { showsLocalRedaction = true }
+                }
+                .buttonStyle(.bordered)
+                Button("高清原帧圈注") {
+                    videoTimestampTitle = nil
+                    annotateTitle = "视频原帧圈注：\(title)"
+                }
+                .minicpmProminentPill()
+            }
+        }
+        .padding(18)
+        .frame(width: 520)
+        .background(theme.surface)
+        .foregroundStyle(theme.ink)
+    }
+
+    private func timestampRow(_ time: String, _ desc: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(time)
+                .font(.caption.monospacedDigit().weight(.semibold))
+                .foregroundStyle(theme.jade)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(theme.jadeSoft, in: .capsule)
+            Text(desc)
+                .font(.caption)
+                .foregroundStyle(theme.ink)
         }
     }
 

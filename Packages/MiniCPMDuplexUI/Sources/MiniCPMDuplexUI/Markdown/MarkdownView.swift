@@ -9,6 +9,7 @@ public struct MarkdownView: View {
     @Environment(\.minicpmMetrics) private var metrics
     private let text: String
     private let replyFont: ReplyFont
+    private let customReplyFontFamily: String?
     private let scale: Double
     private let isStreaming: Bool
     private let onCopyCode: ((String) -> Void)?
@@ -16,12 +17,14 @@ public struct MarkdownView: View {
     public init(
         text: String,
         replyFont: ReplyFont = .system,
+        customReplyFontFamily: String? = nil,
         scale: Double = 1,
         isStreaming: Bool = false,
         onCopyCode: ((String) -> Void)? = nil
     ) {
         self.text = text
         self.replyFont = replyFont
+        self.customReplyFontFamily = customReplyFontFamily
         self.scale = scale
         self.isStreaming = isStreaming
         self.onCopyCode = onCopyCode
@@ -34,7 +37,7 @@ public struct MarkdownView: View {
                 view(for: block)
             }
         }
-        .font(FontRegistry.replyFont(replyFont, size: 14 * scale))
+        .font(FontRegistry.replyFont(replyFont, customFamily: customReplyFontFamily, size: 14 * scale))
         .foregroundStyle(theme.ink)
         .textSelection(.enabled)
     }

@@ -1,20 +1,22 @@
 import Foundation
 
 public enum ModelFamily: String, CaseIterable, Identifiable, Codable, Sendable {
-    case textCode, visionDocs, omniDuplex
+    case textCode, visionDocs, ocrDocs, omniDuplex
 
     public var id: String { rawValue }
     public var roleTitle: String {
         switch self {
-        case .textCode: "文字与代码"
-        case .visionDocs: "视觉与文档"
-        case .omniDuplex: "实时全双工"
+        case .textCode: "文字与文档"
+        case .visionDocs: "高清视觉与相册"
+        case .ocrDocs: "文档解析"
+        case .omniDuplex: "全双工语音与看屏"
         }
     }
     public var symbolName: String {
         switch self {
         case .textCode: "chevron.left.forwardslash.chevron.right"
-        case .visionDocs: "doc.viewfinder"
+        case .visionDocs: "photo.on.rectangle.angled"
+        case .ocrDocs: "doc.text.viewfinder"
         case .omniDuplex: "waveform"
         }
     }
@@ -32,11 +34,13 @@ public struct ModelProfile: Identifiable, Codable, Sendable, Equatable {
     public let estimatedVisionEncoderBytes: UInt64
     public let contextLengthMax: Int
     public let capabilities: Set<RuntimeCapability>
+    public let availabilityNote: String?
 
     public init(
         id: String, displayName: String, shortName: String, family: ModelFamily, summary: String,
         parameterLabel: String, quantizationLabel: String, estimatedWeightBytes: UInt64,
-        estimatedVisionEncoderBytes: UInt64, contextLengthMax: Int, capabilities: Set<RuntimeCapability>
+        estimatedVisionEncoderBytes: UInt64, contextLengthMax: Int, capabilities: Set<RuntimeCapability>,
+        availabilityNote: String? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -49,6 +53,7 @@ public struct ModelProfile: Identifiable, Codable, Sendable, Equatable {
         self.estimatedVisionEncoderBytes = estimatedVisionEncoderBytes
         self.contextLengthMax = contextLengthMax
         self.capabilities = capabilities
+        self.availabilityNote = availabilityNote
     }
 }
 
@@ -78,7 +83,22 @@ public enum ModelCatalog {
         estimatedWeightBytes: 22_600_000_000, estimatedVisionEncoderBytes: 1_200_000_000, contextLengthMax: 32768,
         capabilities: [.turnBasedText, .turnBasedVisionDocs, .localDirectoryImport]
     )
-    public static let all = [omni45, text15B, vision1B, vision35B]
+    public static let ocr10 = ModelProfile(
+        id: "minicpm-ocr-1.0", displayName: "MiniCPM-OCR 1.0", shortName: "OCR 1.0", family: .ocrDocs,
+        summary: "扫描 PDF、歪斜票据/体检报告、复杂表格与公式转干净 Markdown，支持低把握数值核验。",
+        parameterLabel: "1.3B 精准 OCR", quantizationLabel: "Q4_K_M",
+        estimatedWeightBytes: 950_000_000, estimatedVisionEncoderBytes: 350_000_000, contextLengthMax: 16384,
+        capabilities: [.turnBasedText, .turnBasedVisionDocs, .localDirectoryImport]
+    )
+    public static let sala9B = ModelProfile(
+        id: "minicpm-sala-9b", displayName: "MiniCPM-SALA 9B", shortName: "SALA 9B", family: .textCode,
+        summary: "稀疏+线性混合注意力超长上下文低 KV 精读（面向百页隐私 PDF 与超长会话）。",
+        parameterLabel: "9B 混合注意力", quantizationLabel: "Q4_K_M",
+        estimatedWeightBytes: 5_800_000_000, estimatedVisionEncoderBytes: 0, contextLengthMax: 262144,
+        capabilities: [.turnBasedText, .localDirectoryImport],
+        availabilityNote: "待引擎支持后开放"
+    )
+    public static let all = [omni45, text15B, ocr10, sala9B, vision1B, vision35B]
     public static let allCapabilities: Set<RuntimeCapability> = Set(all.flatMap(\.capabilities))
 }
 
@@ -184,10 +204,12 @@ public enum UnifiedMemoryEstimator {
     }
 
     private static func kvBytesPerToken(_ profile: ModelProfile) -> UInt64 {
+        if profile.id == ModelCatalog.sala9B.id { return 8 * 1024 }
         switch profile.family {
-        case .textCode: 64 * 1024
-        case .visionDocs: 24 * 1024
-        case .omniDuplex: 96 * 1024
+        case .textCode: return 64 * 1024
+        case .visionDocs: return 24 * 1024
+        case .ocrDocs: return 20 * 1024
+        case .omniDuplex: return 96 * 1024
         }
     }
 
