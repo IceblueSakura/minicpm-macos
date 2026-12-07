@@ -86,14 +86,14 @@ struct TurnComposerView: View {
             }
             HStack(spacing: 8) {
                 Menu {
-                    Button("选择图片或 PDF…", systemImage: "photo.on.rectangle") { showsAttachmentPicker = true }
-                    Button("选择本地短视频 / 录屏…", systemImage: "film") { showsVideoPicker = true }
-                    Button(hasContextChips ? "移除当前现场预览" : "附当前桌面现场（预览芯片）", systemImage: "macwindow.badge.plus") {
+                    Button("图片或 PDF", systemImage: "photo.on.rectangle") { showsAttachmentPicker = true }
+                    Button("本地视频", systemImage: "film") { showsVideoPicker = true }
+                    Button(hasContextChips ? "移除桌面预览" : "附桌面预览", systemImage: "macwindow.badge.plus") {
                         hasContextChips.toggle()
                     }
                     if let onOpenLocalRedaction {
                         Divider()
-                        Button("本机隐私脱敏安检门…", systemImage: "checkmark.shield", action: onOpenLocalRedaction)
+                        Button("隐私脱敏", systemImage: "checkmark.shield", action: onOpenLocalRedaction)
                     }
                     if store.runtime is SimulationRuntime {
                         Divider()
@@ -113,7 +113,7 @@ struct TurnComposerView: View {
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .disabled(attachmentTask != nil || store.isGeneratingTurn)
 
-                TextField("输入问题、文档需求，或拖入图片 / PDF / 视频…", text: $store.draftText)
+                TextField("输入问题，或拖入图片 / PDF / 视频…", text: $store.draftText)
                     .textFieldStyle(.plain).focused($editorFocused).onSubmit(send)
 
                 if attachmentTask != nil { ProgressView().controlSize(.small).accessibilityLabel("正在添加附件") }

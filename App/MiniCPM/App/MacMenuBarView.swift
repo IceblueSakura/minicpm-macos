@@ -60,7 +60,7 @@ struct MacMenuBarView: View {
             }
 
             if store.isModelLoaded, prefs.idleAutoUnloadMinutes > 0 {
-                Text("闲置 \(prefs.idleAutoUnloadMinutes) 分钟后自动释放模型内存")
+                Text("闲置 \(prefs.idleAutoUnloadMinutes) 分钟自动释放内存")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                     .padding(.horizontal, 12)
@@ -94,20 +94,20 @@ struct MacMenuBarView: View {
             .disabled(store.isGeneratingTurn)
             .padding(.horizontal, 12)
 
-            Button("新建临时对话（零落盘）") {
+            Button("新建临时对话") {
                 try? store.createNewConversation(isTemporary: true)
                 openWindow(id: "main"); NSApp.activate()
             }
             .disabled(store.isGeneratingTurn || store.isLiveNonEnded)
             .padding(.horizontal, 12)
 
-            Button("本地隐私脱敏…") { openWindow(id: "local-redaction"); NSApp.activate() }
+            Button("隐私脱敏") { openWindow(id: "local-redaction"); NSApp.activate() }
                 .padding(.horizontal, 12)
 
             Button("诊断与性能 (⌥⌘P)") { openWindow(id: "performance-monitor"); NSApp.activate() }
                 .padding(.horizontal, 12)
 
-            Button("释放模型内存") { Task { try? await store.unloadModel() } }
+            Button("释放内存") { Task { try? await store.unloadModel() } }
                 .disabled(!store.canModifyLoadedModel)
                 .padding(.horizontal, 12)
 

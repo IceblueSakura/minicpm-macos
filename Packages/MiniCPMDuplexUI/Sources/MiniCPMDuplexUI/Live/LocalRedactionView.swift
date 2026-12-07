@@ -32,6 +32,11 @@ public struct LocalRedactionView: View {
     private let isTemporaryContext: Bool
     private let onClose: (() -> Void)?
 
+    private static let defaultSampleMasks: [MaskRect] = [
+        MaskRect(normalizedRect: CGRect(x: 0.24, y: 0.205, width: 0.34, height: 0.085)),
+        MaskRect(normalizedRect: CGRect(x: 0.36, y: 0.315, width: 0.27, height: 0.085))
+    ]
+
     @State private var mode: Mode
     @State private var sourceText: String
     @State private var redactedText = ""
@@ -40,10 +45,7 @@ public struct LocalRedactionView: View {
     @State private var restoredPreview: String?
     @State private var stripEXIF = true
     @State private var selectedImage: NSImage?
-    @State private var masks: [MaskRect] = [
-        MaskRect(normalizedRect: CGRect(x: 0.14, y: 0.24, width: 0.34, height: 0.08)),
-        MaskRect(normalizedRect: CGRect(x: 0.56, y: 0.44, width: 0.28, height: 0.07))
-    ]
+    @State private var masks: [MaskRect] = LocalRedactionView.defaultSampleMasks
     @State private var dragStart: CGPoint?
     @State private var dragCurrent: CGPoint?
     @State private var showsImagePicker = false
@@ -99,6 +101,9 @@ public struct LocalRedactionView: View {
         .frame(minWidth: 640, minHeight: 500)
         .background(theme.surface)
         .foregroundStyle(theme.ink)
+        .onChange(of: mode) { _, _ in
+            statusBanner = nil
+        }
         .onAppear {
             if !sourceText.isEmpty && redactedText.isEmpty {
                 applyLocalTextRedaction()
@@ -128,17 +133,17 @@ public struct LocalRedactionView: View {
                 .font(.title3)
                 .foregroundStyle(theme.jade)
             VStack(alignment: .leading, spacing: 2) {
-                Text("本地隐私脱敏安检门")
+                Text("隐私脱敏")
                     .font(.headline)
                 Text(isStandaloneWindow
-                     ? "独立轻浮窗 · 复制或另存脱敏副本后即可关闭，不拉起主对话"
-                     : "纯本机处理 · 仅在当前对话内原位核对，不自动覆盖原件")
+                     ? "独立浮窗 · 复制或另存后即可关闭"
+                     : "仅原位核对，不覆盖原文件")
                     .font(.caption)
                     .foregroundStyle(theme.ink2)
             }
             Spacer()
             if isTemporaryContext {
-                Text("临时对话模式 · 仅允许导出已脱敏副本")
+                Text("临时模式 · 仅导出脱敏副本")
                     .font(.caption2)
                     .foregroundStyle(theme.amber)
                     .padding(.horizontal, 8)
@@ -152,7 +157,7 @@ public struct LocalRedactionView: View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(theme.amber)
-            Text("自动识别可能有遗漏，请核对后再分享。Sideband 绝不代发外部请求。")
+            Text("自动识别可能有遗漏，分享前请人工核对。Sideband 不会代发内容。")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(theme.ink)
             Spacer()
@@ -165,18 +170,18 @@ public struct LocalRedactionView: View {
     private var textRedactionBody: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text("规则引擎（手机号 / 邮箱 / 证件号 / IP / 路径用户名 / 密钥）+ 本地语义占位（待接入）")
+                Text("识别手机号、邮箱、证件号、IP、路径用户名与密钥")
                     .font(.caption)
                     .foregroundStyle(theme.ink2)
                 Spacer()
-                Button("填入示例文本") {
+                Button("填入示例") {
                     sourceText = "联系人：张某 13812345678，邮箱 zhang@example.com，证件 110101199001011234，主机 192.168.10.24，路径 /Users/sakura/Documents/合同.pdf，密钥 sk-demo1234567890abcdef。"
                     applyLocalTextRedaction()
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
 
-                Button("执行本机脱敏") {
+                Button("执行脱敏") {
                     applyLocalTextRedaction()
                 }
                 .minicpmProminentPill()
@@ -185,7 +190,7 @@ public struct LocalRedactionView: View {
 
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("原始文本（绝不出本机）")
+                    Text("原始文本")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(theme.ink2)
                     TextEditor(text: $sourceText)
@@ -200,7 +205,7 @@ public struct LocalRedactionView: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("脱敏结果（可安心复制/导出）")
+                        Text("脱敏结果")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(theme.ink2)
                         Spacer()
@@ -221,43 +226,45 @@ public struct LocalRedactionView: View {
                 }
             }
 
-            DisclosureGroup("内存态还原对照表（仅驻留当前内存 · 绝不落盘，离开或锁屏即清）", isExpanded: $showMappingTable) {
+            DisclosureGroup("还原对照表（仅内存，离开即清）", isExpanded: $showMappingTable) {
                 VStack(alignment: .leading, spacing: 6) {
                     if mappings.isEmpty {
-                        Text("暂无已生成的对照条目。")
+                        Text("暂无对照条目。")
                             .font(.caption)
                             .foregroundStyle(theme.ink3)
                     } else {
-                        ScrollView(.horizontal) {
-                            HStack(spacing: 8) {
-                                ForEach(mappings) { entry in
-                                    HStack(spacing: 4) {
-                                        Text(entry.placeholder).fontWeight(.medium).foregroundStyle(theme.jade)
-                                        Text("↔").foregroundStyle(theme.ink3)
-                                        Text(entry.original).foregroundStyle(theme.ink)
-                                    }
-                                    .font(.caption.monospaced())
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(theme.raised, in: .rect(cornerRadius: 6))
+                        LazyVGrid(
+                            columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)],
+                            alignment: .leading,
+                            spacing: 6
+                        ) {
+                            ForEach(mappings) { entry in
+                                HStack(spacing: 4) {
+                                    Text(entry.placeholder).fontWeight(.medium).foregroundStyle(theme.jade)
+                                    Text("↔").foregroundStyle(theme.ink3)
+                                    Text(entry.original).foregroundStyle(theme.ink).lineLimit(1).truncationMode(.middle)
+                                    Spacer(minLength: 0)
                                 }
+                                .font(.caption.monospaced())
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(theme.raised, in: .rect(cornerRadius: 6))
                             }
                         }
-                        .scrollIndicators(.hidden)
                     }
 
                     HStack(spacing: 8) {
-                        Button("粘贴并还原（本地内存演示）") {
+                        Button("还原演示") {
                             restoredPreview = restoreText(redactedText)
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                         .disabled(mappings.isEmpty || redactedText.isEmpty)
 
-                        Button("清空内存对照") {
+                        Button("清空对照") {
                             mappings.removeAll()
                             restoredPreview = nil
-                            statusBanner = "已从当前内存清除还原对照表。"
+                            statusBanner = "已清空还原对照表。"
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
@@ -281,26 +288,23 @@ public struct LocalRedactionView: View {
     private var imageRedactionBody: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Button("选取本地图片…") { showsImagePicker = true }
+                Button("选取图片") { showsImagePicker = true }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                Button("自动生成模拟遮罩") {
-                    masks = [
-                        MaskRect(normalizedRect: CGRect(x: 0.14, y: 0.24, width: 0.34, height: 0.08)),
-                        MaskRect(normalizedRect: CGRect(x: 0.56, y: 0.44, width: 0.28, height: 0.07))
-                    ]
-                    statusBanner = "已按 Apple Vision 文字框/人脸快路径模拟生成 \(masks.count) 处实心遮罩。"
+                Button("模拟遮罩") {
+                    masks = Self.defaultSampleMasks
+                    statusBanner = "已生成 \(masks.count) 处模拟遮罩。"
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                Button("撤销最后一处") {
+                Button("撤销") {
                     if !masks.isEmpty { masks.removeLast() }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(masks.isEmpty)
                 Spacer()
-                Toggle("导出剥离 EXIF / GPS", isOn: $stripEXIF)
+                Toggle("剥离 EXIF / GPS", isOn: $stripEXIF)
                     .font(.caption)
             }
 
@@ -378,7 +382,7 @@ public struct LocalRedactionView: View {
                 )
             }
 
-            Text("提示：在画布中直接拖拽矩形即可手动新增不可逆实心遮罩；Apple Vision 自动定位与 ImageIO 元数据剥离待实机原生接入。")
+            Text("拖拽矩形可手动遮罩；自动识别与 EXIF 剥离待实机接入。")
                 .font(.caption2)
                 .foregroundStyle(theme.ink3)
         }
@@ -414,11 +418,11 @@ public struct LocalRedactionView: View {
                 .buttonStyle(.bordered)
                 .keyboardShortcut(.cancelAction)
 
-            Button("复制脱敏内容") { copyRedacted() }
+            Button("复制结果") { copyRedacted() }
                 .buttonStyle(.bordered)
                 .disabled(mode == .text && redactedText.isEmpty)
 
-            Button("另存脱敏副本…") { saveRedactedCopy() }
+            Button("另存副本") { saveRedactedCopy() }
                 .minicpmProminentPill()
                 .disabled(mode == .text && redactedText.isEmpty)
         }

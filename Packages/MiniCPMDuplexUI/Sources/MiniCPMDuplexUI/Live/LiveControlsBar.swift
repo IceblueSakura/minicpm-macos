@@ -61,7 +61,7 @@ struct LiveControlsBar: View {
             if showsCoListenNotice {
                 HStack(spacing: 8) {
                     Image(systemName: "ear.badge.checkmark").foregroundStyle(theme.cinnabar)
-                    Text("已开启系统音频共听预览（\(coListenSource.rawValue)）：所有音频仅在这台设备处理；共听会议或通话内容时请注意遵守各方知情同意（Process Taps 待实测接入）。")
+                    Text("系统音频共听预览（\(coListenSource.rawValue)）：请确认各方知情同意（待实测接入）。")
                         .font(.caption2).foregroundStyle(theme.ink)
                     Spacer()
                     Button("知道了") { showsCoListenNotice = false }.font(.caption2).buttonStyle(.bordered)

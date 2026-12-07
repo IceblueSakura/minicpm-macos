@@ -108,11 +108,11 @@ struct ModelSettingsPage: View {
             }
             HStack(spacing: 10) {
                 if store.capabilities.allows(.localDirectoryImport) {
-                    Button("选择本地模型目录…", action: onChooseModelDirectory)
+                    Button("选择模型目录", action: onChooseModelDirectory)
                         .disabled(store.isLiveNonEnded || store.isGeneratingTurn || !store.canReloadOrStartModel)
                 }
                 if !isSimulation, savedModels.savedInfo != nil, !store.isModelLoaded {
-                    Button("一键载入上次目录", action: onLoadSavedModel)
+                    Button("载入上次模型", action: onLoadSavedModel)
                         .disabled(store.isLiveNonEnded || store.isGeneratingTurn || !store.canReloadOrStartModel)
                 }
                 if store.isModelLoaded || store.pendingReloadRequired {
@@ -120,35 +120,35 @@ struct ModelSettingsPage: View {
                         .disabled(store.isLiveNonEnded || store.isGeneratingTurn || !store.canReloadOrStartModel)
                 }
                 if store.isModelLoaded {
-                    Button("释放模型内存", action: onUnloadModel)
+                    Button("释放内存", action: onUnloadModel)
                         .disabled(!store.canModifyLoadedModel)
                 }
             }
         } header: {
-            Text("当前运行槽位")
+            Text("当前模型")
         } footer: {
             Text(store.isLiveNonEnded
-                 ? "实时通话进行中，模型槽位已锁定；结束后可切换、重载或释放内存。"
-                 : "外部模型导入默认优先复制至 Sideband 托管目录（同 APFS 卷走写时复制克隆，跨卷先校验可用空间），保障 LES 闪存流式直读稳定且不修改原文件。")
+                 ? "实时通话中槽位已锁定，结束后可切换或释放。"
+                 : "外部模型默认复制到托管目录（同卷 APFS 克隆，跨卷校验空间），不修改原文件。")
         }
     }
 
     private var memoryAndPowerSection: some View {
         Section {
-            Picker("闲置自动释放统一内存", selection: $prefs.idleAutoUnloadMinutes) {
+            Picker("闲置自动释放内存", selection: $prefs.idleAutoUnloadMinutes) {
                 Text("15 分钟").tag(15)
                 Text("30 分钟（默认）").tag(30)
                 Text("60 分钟").tag(60)
-                Text("从不自动释放").tag(0)
+                Text("从不释放").tag(0)
             }
-            Toggle("未接电源时自动切至省电档（默认关闭）", isOn: $prefs.batteryPowerSaveOnUnplugged)
+            Toggle("未接电源时切至省电档", isOn: $prefs.batteryPowerSaveOnUnplugged)
             if !isSimulation {
-                Toggle("打开应用时自动载入上次模型（默认关闭）", isOn: $prefs.autoLoadLastModelOnLaunch)
+                Toggle("启动时自动载入上次模型", isOn: $prefs.autoLoadLastModelOnLaunch)
             }
         } header: {
-            Text("统一内存释放与供电策略")
+            Text("内存释放与供电")
         } footer: {
-            Text("闲置超过设定时间无活跃会话时，自动卸载驻留权重释放 Apple Silicon 统一内存；离电省电联动默认关闭由你按需开启，低电量仍受保护阶梯兜底。")
+            Text("超过设定时间无活跃会话时自动释放内存；离电省电默认关闭。")
         }
     }
 
@@ -212,9 +212,9 @@ struct ModelSettingsPage: View {
                 catalogRow(profile, available: false)
             }
         } header: {
-            Text("完整四角色 OpenBMB 模型库与 UMA 拟合")
+            Text("模型库")
         } footer: {
-            Text("按当前 Mac 统一内存与安全预算当场评估拟合结论；标记「待引擎支持后开放」或「待接入」的专才将在底层能力落地后开放。")
+            Text("按设备内存评估可运行性；标记「待引擎支持后开放」的模型将在底层就绪后开放。")
         }
     }
 
@@ -299,12 +299,12 @@ struct ModelSettingsPage: View {
     private var routingAndPresetSection: some View {
         let modified = store.params.modifiedCount(comparedTo: store.preset)
         return Section {
-            Picker("意图调度模式（[待定 / 随 LES 演进]）", selection: $prefs.routingMode) {
-                Text("自动按任务路由（透明标明服务模型）").tag("auto")
-                Text("锁定当前手动选定模型").tag("locked")
+            Picker("调度模式", selection: $prefs.routingMode) {
+                Text("自动按任务路由").tag("auto")
+                Text("锁定当前模型").tag("locked")
             }
 
-            Toggle("文字回答默认启用「深思」模式（MiniCPM5 <think>）", isOn: $prefs.defaultDeepThinking)
+            Toggle("文字回答默认启用深思", isOn: $prefs.defaultDeepThinking)
 
             Picker("运行方式", selection: Binding(
                 get: { store.preset },
@@ -336,7 +336,7 @@ struct ModelSettingsPage: View {
                 }
             }
         } header: {
-            Text("调度偏好与运行方式")
+            Text("调度与运行")
         } footer: {
             Text(presetFooterText)
         }
@@ -347,8 +347,8 @@ struct ModelSettingsPage: View {
         let unitLabel = tech ? "单元" : "秒"
         let fit = store.memoryFit(for: store.selectedModel)
 
-        return Section("高级运行参数与引擎状态") {
-            DisclosureGroup("展开高级运行参数（区分实时 / 下次会话 / 需重载三类生效边界）", isExpanded: $showAdvancedParams) {
+        return Section("高级参数") {
+            DisclosureGroup("展开高级参数（含实时 / 下次会话 / 需重载项）", isExpanded: $showAdvancedParams) {
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
@@ -481,7 +481,7 @@ struct ModelSettingsPage: View {
                 .padding(.top, 8)
             }
 
-            Button("打开独立诊断与性能窗 (⌥⌘P)", action: onOpenPerformanceMonitor)
+            Button("打开诊断与性能 (⌥⌘P)", action: onOpenPerformanceMonitor)
         }
     }
 

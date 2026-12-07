@@ -90,24 +90,24 @@ public struct CompanionHUDView: View {
 
     private var channelStatusLine: String {
         let placePrefix: String = if store.offlineMode {
-            "离线模式 · 本机可用"
+            "离线模式"
         } else if iCloudSyncEnabled {
-            "本机处理 · 同步到 iCloud"
+            "本机处理 · iCloud"
         } else {
-            "本机处理 · 不离开设备"
+            "本机处理"
         }
         if !store.isLiveNonEnded {
             if rollingReplayEnabled {
-                return "\(placePrefix) · 回录待命中（最近 \(rollingReplayWindowSec)s）"
+                return "\(placePrefix) · 回录待命 \(rollingReplayWindowSec)s"
             }
-            return "\(placePrefix) · 干净新速问（零自动抓取）"
+            return "\(placePrefix) · 干净新速问"
         }
         var channels: [String] = []
         if store.hardwareCapture.micCapturing && store.lifecycle == .active { channels.append("听声音") }
         if store.l1VisionStatus?.isModelSeeingFrames == true { channels.append("看画面") }
         if channels.isEmpty {
             if store.lifecycle == .paused { return "已暂停 · 没有在听" }
-            return "\(placePrefix) · 实时待命中"
+            return "\(placePrefix) · 实时待命"
         }
         return "\(placePrefix) · \(channels.joined(separator: " · "))"
     }
@@ -338,7 +338,7 @@ public struct CompanionHUDView: View {
     private var rollingReplayStandbyBar: some View {
         HStack(spacing: 8) {
             Circle().fill(theme.cinnabar).frame(width: 6, height: 6)
-            Text("音频回录待命中 · 最近 \(rollingReplayWindowSec) 秒（纯内存）")
+            Text("音频回录待命 · 最近 \(rollingReplayWindowSec) 秒（仅内存）")
                 .font(.caption2)
                 .foregroundStyle(theme.ink)
                 .lineLimit(1)
@@ -376,6 +376,7 @@ public struct CompanionHUDView: View {
 
                         Button {
                             quickChips.removeAll { $0.id == chip.id }
+                            if quickChips.isEmpty { hudNotice = nil }
                         } label: {
                             Image(systemName: "xmark").font(.caption2)
                         }
@@ -462,7 +463,7 @@ public struct CompanionHUDView: View {
 
     private var freshQuickChatInputRow: some View {
         HStack(spacing: 6) {
-            TextField("直接问这台设备上的模型…", text: $quickText)
+            TextField("输入问题…", text: $quickText)
                 .textFieldStyle(.plain)
                 .font(.callout)
                 .onSubmit(submitFreshQuickQuestion)
@@ -488,9 +489,10 @@ public struct CompanionHUDView: View {
                 if !quickChips.contains(where: { $0.isScreenSnapshot }) {
                     quickChips.append(HUDChip(symbolName: "rectangle.dashed.badge.record", title: "屏幕预览（点此圈注）", isScreenSnapshot: true))
                     quickChips.append(HUDChip(symbolName: "doc.on.clipboard", title: "剪贴板文本", isScreenSnapshot: false))
-                    hudNotice = "已附内存预览芯片，点 × 可剔除，发送前不会送模或写盘。"
+                    hudNotice = "已附预览芯片，点 × 可移除，发送前不写盘。"
                 } else {
                     quickChips.removeAll()
+                    hudNotice = nil
                 }
             }
 
@@ -505,7 +507,7 @@ public struct CompanionHUDView: View {
             }
 
             hudPill("OCR", systemName: "doc.text.viewfinder", highlighted: false) {
-                hudNotice = "OCR 提取 Markdown 已触发（悬空占位：需连接 MiniCPM-OCR / Vision 管线）。"
+                hudNotice = "OCR 提取待接入。"
             }
 
             Spacer(minLength: 2)
@@ -597,17 +599,18 @@ public struct CompanionHUDView: View {
             hudNotice = "已追加到主窗当前对话。"
             return
         }
-        let chipSummary = quickChips.isEmpty ? "" : "（已附 \(quickChips.count) 项本地预览芯片）"
+        let chipSummary = quickChips.isEmpty ? "" : "（已附 \(quickChips.count) 项预览）"
         if !store.isModelLoaded {
-            quickReplyPreview = "当前未载入本地推理权重；问题已暂存：\(trimmed)\(chipSummary)。载入后或点右上角「展开进主窗」即可立即作答。"
+            quickReplyPreview = "未载入本地模型；问题已暂存：\(trimmed)\(chipSummary)。载入后或展开主窗即可回答。"
         } else if store.runtime is SimulationRuntime {
-            quickReplyPreview = "模拟速答（\(store.selectedModel.shortName)）：已收到「\(trimmed)」\(chipSummary)。所有处理仅留在这台设备上。"
+            quickReplyPreview = "模拟速答（\(store.selectedModel.shortName)）：已收到「\(trimmed)」\(chipSummary)。"
         } else {
-            quickReplyPreview = "当前版本 HUD 单工直连链路正在接入，可点击「展开进主窗」由 \(store.selectedModel.displayName) 在主窗继续为您处理。"
+            quickReplyPreview = "当前版本 HUD 单工直连正在接入，请点「展开进主窗」由 \(store.selectedModel.displayName) 处理。"
         }
         quickText = ""
         lastQuickPrompt = trimmed
         quickChips = []
+        hudNotice = nil
     }
 
     private func submitQuickText() {

@@ -29,7 +29,7 @@ public struct AnnotateSheetView: View {
     @State private var activePoints: [CGPoint] = []
 
     public init(
-        title: String = "极简圈注指代",
+        title: String = "圈注",
         previewImage: NSImage? = nil,
         onApply: ((Int) -> Void)? = nil
     ) {
@@ -131,7 +131,7 @@ public struct AnnotateSheetView: View {
             )
 
             HStack {
-                Text("帮端侧视觉模型精准聚焦局部细节（仅驻留当前内存芯片，未发送前可随时取消）。")
+                Text("圈出局部细节供模型聚焦，未发送前可随时取消。")
                     .font(.caption)
                     .foregroundStyle(theme.ink2)
                 Spacer()
@@ -152,10 +152,10 @@ public struct AnnotateSheetView: View {
 
     private var placeholderBackdrop: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("当前画面 / 预览芯片圈注画布")
+            Text("画面圈注")
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(theme.ink2)
-            Text("直接在上方框选文字表格、报错行或局部细节（悬空接入实时帧截图）。")
+            Text("拖拽框选或涂画重点区域。")
                 .font(.caption)
                 .foregroundStyle(theme.ink3)
         }

@@ -24,7 +24,7 @@ public struct PerformanceMonitorView: View {
                 topStrip
                 InstrumentSection(title: "设备内存估算") { PerformanceMemoryMapSection(store: store) }
                 if store.isModelLoaded || InspectorSubsystemSection.hasVision(store.selectedModel.capabilities) {
-                    InstrumentSection(title: "端侧子模块与上下文记忆") { InspectorSubsystemSection(store: store) }
+                    InstrumentSection(title: "子模块与上下文") { InspectorSubsystemSection(store: store) }
                 }
                 InstrumentSection(title: "分阶段耗时瀑布") { InspectorWaterfallSection(store: store) }
                 if store.l1VisionStatus != nil || store.visionState != nil || store.latestMetrics?.visionSlices != nil {
@@ -53,12 +53,12 @@ public struct PerformanceMonitorView: View {
                 let pressure = store.currentPressure
                 Label("系统负载：\(pressure.instrumentLabel)", systemImage: "circle.fill")
                     .font(.caption.weight(.medium)).foregroundStyle(pressure.instrumentColor(theme))
-                Button("导出脱敏诊断包…") {
+                Button("导出诊断包") {
                     diagnosticExportStatus = nil
                     showsDiagnosticExport = true
                 }
                 .buttonStyle(.bordered)
-                Button(isUnloading ? "正在释放…" : "释放模型内存", action: unload)
+                Button(isUnloading ? "释放中…" : "释放内存", action: unload)
                     .buttonStyle(.bordered)
                     .foregroundStyle(canUnload ? theme.ink : theme.ink2)
                     .tint(canUnload ? nil : .secondary)
@@ -79,21 +79,21 @@ public struct PerformanceMonitorView: View {
     private var diagnosticExportSheet: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label("导出脱敏引擎诊断包", systemImage: "shippingbox")
+                Label("导出诊断包", systemImage: "shippingbox")
                     .font(.headline)
                 Spacer()
                 Button("关闭") { showsDiagnosticExport = false }
                     .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
             }
-            Text("用于向 OpenBMB 社区或开发者排查耗时、内存水位与硬件适配问题。导出前可核对全部清单，绝不包含任何对话正文、语音原声、图片附件或文件路径。")
+            Text("仅含硬件规格、耗时与脱敏计数，不含对话、语音、图片与本地路径。")
                 .font(.caption)
                 .foregroundStyle(theme.ink2)
 
             VStack(alignment: .leading, spacing: 6) {
-                diagnosticFileRow("hardware-signature.json", "Apple Silicon 型号、统一内存上限与供电状态")
-                diagnosticFileRow("runtime-timings.json", "各阶段实测耗时、KV 峰谷值与热/电降载事件（无正文）")
-                diagnosticFileRow("engine-counters-sanitized.log", "已剥离用户名与本地绝对路径的推理健康摘要")
+                diagnosticFileRow("hardware-signature.json", "Apple Silicon 型号、内存上限与供电状态")
+                diagnosticFileRow("runtime-timings.json", "各阶段耗时、KV 峰值与热降载记录")
+                diagnosticFileRow("engine-counters-sanitized.log", "已剥离用户名与本地路径的运行摘要")
             }
             .padding(12)
             .background(theme.raised, in: .rect(cornerRadius: 10))
@@ -107,7 +107,7 @@ public struct PerformanceMonitorView: View {
 
             HStack {
                 Spacer()
-                Button("导出脱敏档案…") {
+                Button("保存诊断包") {
                     let panel = NSSavePanel()
                     panel.nameFieldStringValue = "sideband-sanitized-diagnostics.txt"
                     panel.title = "导出脱敏引擎诊断摘要"

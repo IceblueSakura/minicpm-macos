@@ -26,7 +26,7 @@ struct AboutSettingsPage: View {
                         Text("版本 \(versionString)")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
-                        Text("由 OpenBMB 端侧模型生态驱动的纯本地 Apple 桌面伴侣。")
+                        Text("由 OpenBMB 模型驱动的本地 Apple 桌面伴侣。")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -35,7 +35,7 @@ struct AboutSettingsPage: View {
             }
 
             Section("AI 使用告知") {
-                Text("你在本应用内正在与本地人工智能模型对话，其生成内容可能包含错误或遗漏，请结合实际情况核对；对于医疗、法律、财务等专业事务，模型回答仅供参考，不能替代专业人士意见。")
+                Text("内容由本地 AI 模型生成，可能存在错误或遗漏；重要医疗、法律与财务决策请结合专业意见核对。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -59,7 +59,7 @@ struct AboutSettingsPage: View {
             }
 
             Section("开源与字体许可") {
-                LabeledContent("端侧模型生态") {
+                LabeledContent("模型生态") {
                     Text("OpenBMB / MiniCPM Model License")
                         .font(.caption)
                         .foregroundStyle(.secondary)

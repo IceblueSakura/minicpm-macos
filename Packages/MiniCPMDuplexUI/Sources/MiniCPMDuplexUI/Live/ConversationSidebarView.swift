@@ -35,7 +35,7 @@ public struct ConversationSidebarView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            searchField
+            sidebarHeader
                 .padding(.horizontal, 12)
                 .padding(.top, 10)
                 .padding(.bottom, 8)
@@ -61,8 +61,48 @@ public struct ConversationSidebarView: View {
         } message: { Text(revealError ?? "") }
     }
 
-    private var searchField: some View {
-        HStack(spacing: 6) {
+    private var sidebarHeader: some View {
+        VStack(spacing: 8) {
+            if let onNewConversation {
+                HStack(spacing: 6) {
+                    Button {
+                        onNewConversation(false)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "square.and.pencil")
+                            Text("新建对话")
+                            Spacer()
+                            Text("⌘N")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .font(.callout.weight(.medium))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity)
+                        .background(theme.jadeSoft.opacity(0.65), in: .rect(cornerRadius: 8))
+                        .foregroundStyle(theme.jade)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.isGeneratingTurn)
+                    .help("新建对话 (⌘N)")
+
+                    Button {
+                        onNewConversation(true)
+                    } label: {
+                        Image(systemName: "eye.slash")
+                            .font(.callout)
+                            .frame(width: 28, height: 28)
+                            .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 8))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.isGeneratingTurn || store.isLiveNonEnded)
+                    .help("新建临时对话")
+                    .accessibilityLabel("新建临时对话")
+                }
+            }
+
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .font(.caption)
@@ -85,23 +125,6 @@ public struct ConversationSidebarView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
             .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 8))
-
-            if let onNewConversation {
-                Menu {
-                    Button("新建普通对话 (⌘N)", systemImage: "square.and.pencil") { onNewConversation(false) }
-                    Button("新建临时对话（零落盘）", systemImage: "eye.slash") { onNewConversation(true) }
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.callout.weight(.medium))
-                        .frame(width: 26, height: 26)
-                        .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 7))
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .disabled(store.isGeneratingTurn)
-                .help("新建普通或临时对话")
-            }
         }
     }
 

@@ -19,17 +19,17 @@ struct LiveSessionSettingsPage: View {
 
     var body: some View {
         Form {
-            Section("音频与摄像头设备") {
+            Section("音频与摄像头") {
                 LabeledContent("音频输入（麦克风）") {
                     Text("跟随系统默认（VoiceProcessingIO AEC）")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 LabeledContent("音频输出") {
-                    Text("跟随系统默认（耳机切外放自动暂停 L3）")
+                    Text("跟随系统默认（耳机拔出自动暂停）")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                LabeledContent("视频画面来源") {
-                    Text("Mac 内置摄像头 · iPhone Continuity Camera [待实测]")
+                LabeledContent("视频来源") {
+                    Text("内置摄像头 · Continuity Camera [待实测]")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -55,11 +55,11 @@ struct LiveSessionSettingsPage: View {
                     }
                 }
             } header: {
-                Text("打断策略与开局节奏")
+                Text("打断与节奏")
             }
 
             Section {
-                Picker("长时间没说话自动暂停", selection: Binding(
+                Picker("无语音自动暂停", selection: Binding(
                     get: { store.idleTimeoutSeconds ?? 0 },
                     set: { raw in
                         let resolved: Int? = raw > 0 ? raw : nil
@@ -72,44 +72,44 @@ struct LiveSessionSettingsPage: View {
                     }
                 }
 
-                Toggle("实时通话期间保持屏幕常亮", isOn: $prefs.preventDisplaySleepDuringLive)
-                Toggle("主窗不在前台时自动浮出伴侣胶囊", isOn: $prefs.autoShowCompanionInBackground)
-                Button(companion.isVisible ? "隐藏桌面伴侣浮条" : "显示桌面伴侣浮条 (⇧⌘L)", action: onToggleCompanion)
+                Toggle("实时通话保持屏幕常亮", isOn: $prefs.preventDisplaySleepDuringLive)
+                Toggle("主窗后台时自动显示桌面伴侣", isOn: $prefs.autoShowCompanionInBackground)
+                Button(companion.isVisible ? "隐藏桌面伴侣" : "显示桌面伴侣 (⇧⌘L)", action: onToggleCompanion)
             } header: {
-                Text("暂停、能耗与伴侣浮条跟随")
+                Text("暂停与伴侣浮条")
             } footer: {
-                Text("长闲置到时前 30 秒会提示，进入正式暂停后需手动点继续恢复（L2）。")
+                Text("闲置到时前 30 秒提示，暂停后需手动恢复。")
             }
 
             Section {
                 Picker("默认共听来源", selection: $prefs.systemAudioCoListenMode) {
-                    Text("优先指定应用音频").tag("app")
-                    Text("系统全部输出（自动排除 Sideband 自身防回环）").tag("systemExcludingSelf")
+                    Text("指定应用音频").tag("app")
+                    Text("系统输出（排除自身）").tag("systemExcludingSelf")
                 }
             } header: {
-                Text("用户主动发起的系统音频共听（[待实测]）")
+                Text("系统音频共听（待实测）")
             } footer: {
-                Text("系统音频共听仅在实时会话中由你主动点击开启后生效，绝不后台静默监听。")
+                Text("仅在实时会话中主动点击后开启，不会后台监听。")
             }
 
             Section {
-                Toggle("开启短时纯内存音频回录（类 Instant Replay · [待实测]）", isOn: $prefs.rollingReplayEnabled)
+                Toggle("开启短时纯内存音频回录（待实测）", isOn: $prefs.rollingReplayEnabled)
 
                 if prefs.rollingReplayEnabled {
-                    Text("开启后会在内存中循环暂存最近 \(prefs.rollingReplayWindowSec) 秒声音，不写硬盘；待命期间系统状态栏与伴侣浮条会持续亮起朱砂隐私提示灯，且进入任何未结束实时通话时会自动挂起移交采集权。")
+                    Text("仅在内存中循环暂存最近 \(prefs.rollingReplayWindowSec) 秒声音，不写盘；待命时常亮提示灯，进入实时通话自动移交采集权。")
                         .font(.caption)
                         .foregroundStyle(theme.amber)
 
-                    Toggle("录制指定应用 / 系统播放声音（默认）", isOn: $prefs.rollingReplaySystemAudio)
+                    Toggle("录制应用 / 系统播放声音（默认）", isOn: $prefs.rollingReplaySystemAudio)
                         .onChange(of: prefs.rollingReplaySystemAudio) { _, next in
                             if !next && !prefs.rollingReplayMic { prefs.rollingReplayEnabled = false }
                         }
-                    Toggle("同时包含我的麦克风（需单独开启）", isOn: $prefs.rollingReplayMic)
+                    Toggle("同时包含麦克风（需单独开启）", isOn: $prefs.rollingReplayMic)
                         .onChange(of: prefs.rollingReplayMic) { _, next in
                             if !next && !prefs.rollingReplaySystemAudio { prefs.rollingReplayEnabled = false }
                         }
 
-                    Picker("环形缓冲窗口", selection: $prefs.rollingReplayWindowSec) {
+                    Picker("缓冲窗口", selection: $prefs.rollingReplayWindowSec) {
                         Text("15 秒").tag(15)
                         Text("30 秒（默认）").tag(30)
                         Text("60 秒").tag(60)
@@ -117,27 +117,27 @@ struct LiveSessionSettingsPage: View {
                     .pickerStyle(.segmented)
                 }
             } header: {
-                Text("短时纯内存音频回录（默认彻底关闭）")
+                Text("短时音频回录（默认关闭）")
             } footer: {
-                Text("未经主动触发提问绝不写盘、绝不送模；锁屏、来电、进入应用锁或退出立即清空。")
+                Text("未经主动提问不写盘、不送模；锁屏、来电或退出即清空。")
             }
 
             Section {
-                Picker("主动提醒冷却预算", selection: $prefs.proactiveCooldownSeconds) {
+                Picker("主动提醒冷却", selection: $prefs.proactiveCooldownSeconds) {
                     Text("克制 · 45 秒（默认）").tag(45)
                     Text("积极 · 12 秒").tag(12)
-                    Text("关闭主动提醒").tag(0)
+                    Text("关闭").tag(0)
                 }
             } header: {
-                Text("主动提醒（严格尊重 macOS 专注模式）")
+                Text("主动提醒（遵循系统专注模式）")
             }
 
-            Section("不可绕过的硬件安全护栏") {
+            Section("硬件护栏") {
                 LabeledContent("耳机拔出或切至外放") {
-                    Text("先暂停采集再等待“外放继续”确认（L3）").foregroundStyle(.secondary)
+                    Text("先暂停，确认后继续外放").foregroundStyle(.secondary)
                 }
-                LabeledContent("锁屏、来电、息屏或临界过热") {
-                    Text("立即停采暂停，恢复必须人工点击（L2）").foregroundStyle(.secondary)
+                LabeledContent("锁屏、来电、息屏或过热") {
+                    Text("立即停采并暂停，需手动恢复").foregroundStyle(.secondary)
                 }
             }
         }

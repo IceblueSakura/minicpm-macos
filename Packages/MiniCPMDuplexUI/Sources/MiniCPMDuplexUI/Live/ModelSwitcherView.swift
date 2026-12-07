@@ -130,12 +130,12 @@ public struct ModelSwitcherSheet: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("切换本机模型").font(.title3.weight(.semibold))
+                Text("切换模型").font(.title3.weight(.semibold))
                 Spacer()
                 Button("关闭") { dismiss() }
                     .buttonStyle(.bordered).keyboardShortcut(.cancelAction).disabled(operation != nil)
             }
-            Text("切换模型会保留当前对话、草稿和附件。方向键选择，回车确认。")
+            Text("切换时保留当前对话与草稿。方向键选择，回车确认。")
                 .font(.callout).foregroundStyle(theme.ink2)
             if isSimulation {
                 SimulationMemoryPicker(store: store, actualLabel: "实际内存")
@@ -229,7 +229,7 @@ public struct ModelSwitcherSheet: View {
     @ViewBuilder private var actions: some View {
         HStack(spacing: 12) {
             if canChooseDirectory {
-                Button("选择本地模型目录…", systemImage: "folder", action: chooseDirectory)
+                Button("选择模型目录", systemImage: "folder", action: chooseDirectory)
                     .disabled(!canActivate)
             }
             if let profile = supportedModels.first(where: { $0.id == ModelCatalog.omni45.id }),
@@ -240,7 +240,7 @@ public struct ModelSwitcherSheet: View {
             }
             Spacer(minLength: 0)
             if let onOpenModelLibrary {
-                Button("管理完整模型库…") {
+                Button("模型库管理") {
                     dismiss()
                     onOpenModelLibrary()
                 }
@@ -248,7 +248,7 @@ public struct ModelSwitcherSheet: View {
                 .disabled(isBusy)
             }
             if store.isModelLoaded || operation == .release {
-                Button(operation == .release ? "正在释放…" : "释放模型内存", action: releaseModel)
+                Button(operation == .release ? "释放中…" : "释放内存", action: releaseModel)
                     .minicpmTextAction(theme.ink2)
                     .disabled(isBusy || !store.canModifyLoadedModel)
             }

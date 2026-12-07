@@ -35,7 +35,7 @@ struct VoiceAndPersonaSettingsPage: View {
         if store.isTemporary && !(store.runtime is SimulationRuntime) {
             return "临时对话禁止写入本地音色缓存，请先关闭临时对话模式。"
         }
-        return "参考音色只保存在这台设备上，不同步到云端，在实时会话（或语音模型已加载时）生效。请确认你已获得这段声音本人的使用授权。（任意原始录音端侧即时特征提取克隆 [待引擎特征提取就绪 / 待实测]）"
+        return "仅保存在本机，不同步云端；请确认已获声音本人授权。原始录音即时特征提取待引擎支持。"
     }
 
     var body: some View {
@@ -47,9 +47,9 @@ struct VoiceAndPersonaSettingsPage: View {
                     }
                 }
             } header: {
-                Text("预置音色库")
+                Text("预置音色")
             } footer: {
-                Text("单工文字朗读仅在 MiniCPM-o 已驻留内存时复用上述参考音色；其余非语音专才驻留时直接走 macOS 系统离线 AVSpeechSynthesizer。")
+                Text("MiniCPM-o 驻留时复用上述音色，否则使用系统离线朗读。")
             }
 
             if store.capabilities.allows(.voiceCloning) {
@@ -66,17 +66,17 @@ struct VoiceAndPersonaSettingsPage: View {
                         }
                     }
                     HStack(spacing: 12) {
-                        Button("导入参考音色 WAV / 音色包…", action: onChooseVoiceFile)
+                        Button("导入参考音色", action: onChooseVoiceFile)
                             .foregroundStyle(voiceDisabled ? AnyShapeStyle(.secondary) : AnyShapeStyle(theme.ink))
                             .tint(voiceDisabled ? .secondary : nil)
                             .disabled(voiceDisabled)
-                        Button("恢复默认并擦除", action: onResetDefaultVoice)
+                        Button("恢复默认", action: onResetDefaultVoice)
                             .foregroundStyle((!store.canModifyLoadedModel || isPerformingVoiceAction) ? AnyShapeStyle(.secondary) : AnyShapeStyle(theme.ink))
                             .tint((!store.canModifyLoadedModel || isPerformingVoiceAction) ? .secondary : nil)
                             .disabled(!store.canModifyLoadedModel || isPerformingVoiceAction)
                     }
                 } header: {
-                    Text("本地自定义参考音色（永不同步至 iCloud）")
+                    Text("自定义参考音色")
                 } footer: {
                     Text(voiceFooterText)
                 }
@@ -103,7 +103,7 @@ struct VoiceAndPersonaSettingsPage: View {
                 }
                 .padding(.vertical, 4)
             } header: {
-                Text("称呼、回答语言与当前人设")
+                Text("称呼与当前人设")
             }
 
             Section {
@@ -130,7 +130,7 @@ struct VoiceAndPersonaSettingsPage: View {
                         .controlSize(.small)
                         .disabled(isSelected)
 
-                        Button("导出…") { exportPersonaPreset(item) }
+                        Button("导出") { exportPersonaPreset(item) }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
 
@@ -151,7 +151,7 @@ struct VoiceAndPersonaSettingsPage: View {
                 HStack(spacing: 8) {
                     TextField("新建人设名", text: $newPresetTitle)
                     TextField("指令摘要", text: $newPresetPrompt)
-                    Button("保存当前为预设") {
+                    Button("保存为预设") {
                         let title = newPresetTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                         let prompt = newPresetPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !title.isEmpty else { return }
@@ -173,13 +173,13 @@ struct VoiceAndPersonaSettingsPage: View {
                     .buttonStyle(.bordered)
                     .disabled(newPresetTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                    Button("导入人设文件…") { showsImportPreset = true }
+                    Button("导入人设") { showsImportPreset = true }
                         .buttonStyle(.bordered)
                 }
             } header: {
-                Text("轻量场景人设预设与单文件分享")
+                Text("人设预设")
             } footer: {
-                Text("导出的人设文件只包含指令与偏好设置，不含个人对话、已记住的偏好与自定义参考音色。")
+                Text("导出内容仅含指令与偏好设置，不含对话、全局偏好与自定义音色。")
             }
         }
         .formStyle(.grouped)

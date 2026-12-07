@@ -78,7 +78,7 @@ struct LiveConversationTimeline: View {
                 if !waiting { modelLoadButtons }
             case .loaded:
                 Text(store.isTemporary ? "这段对话不会留下记录" : "想一起做点什么？").font(.title2.weight(.semibold))
-                Text("\(store.selectedModel.displayName) 已就绪 · 100% 本机处理").font(.footnote).foregroundStyle(theme.ink2)
+                Text("\(store.selectedModel.displayName) · 已就绪").font(.footnote).foregroundStyle(theme.ink2)
                 if let onSelectPersona {
                     VStack(spacing: 6) {
                         HStack(spacing: 6) {
@@ -99,7 +99,7 @@ struct LiveConversationTimeline: View {
                             }
                         }
                         if store.isTemporary {
-                            Text("临时对话可手动选用通用人设，但彻底隔离全局偏好且绝不留痕")
+                            Text("不保存记录，不读取个人偏好")
                                 .font(.caption2).foregroundStyle(theme.ink3)
                         }
                     }
@@ -123,12 +123,12 @@ struct LiveConversationTimeline: View {
                 Button("载入上次模型（\(folder)）", action: loadSaved)
                     .font(.callout.weight(.semibold)).minicpmProminentPill()
                     .disabled(!store.canReloadOrStartModel || store.isGeneratingTurn)
-                Button("更换目录…", action: onChooseModelDirectory)
+                Button("更换目录", action: onChooseModelDirectory)
                     .buttonStyle(.bordered)
                     .disabled(!store.canReloadOrStartModel || store.isGeneratingTurn)
             }
         } else {
-            Button(importsOmni ? "选择本地模型目录…" : "选择模型…",
+            Button(importsOmni ? "选择模型目录" : "选择模型",
                    action: importsOmni ? onChooseModelDirectory : onOpenModelSwitcher)
                 .font(.callout.weight(.semibold)).minicpmProminentPill()
                 .disabled(!store.canReloadOrStartModel || store.isGeneratingTurn)

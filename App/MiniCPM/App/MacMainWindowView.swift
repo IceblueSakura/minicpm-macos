@@ -108,13 +108,13 @@ struct MacMainWindowView: View {
                 }
                 .symbolVariant(store.isTemporary ? .fill : .none)
                 .disabled(store.isLiveNonEnded)
-                .help("切换无痕临时对话（零落盘、隔离个人偏好）")
+                .help("临时对话（不留记录，不读偏好）")
 
                 Button(companion.isVisible ? "隐藏伴侣" : "桌面伴侣", systemImage: "macwindow.on.rectangle", action: toggleCompanion)
-                    .help("显示或隐藏非抢焦桌面伴侣浮条 (⇧⌘L)")
+                    .help("桌面伴侣 (⇧⌘L)")
 
-                Button("本地脱敏", systemImage: "checkmark.shield", action: openLocalRedactionWindow)
-                    .help("打开本地隐私脱敏安检门")
+                Button("隐私脱敏", systemImage: "checkmark.shield", action: openLocalRedactionWindow)
+                    .help("隐私脱敏")
             }
         }
         .alert("操作未完成", isPresented: Binding(

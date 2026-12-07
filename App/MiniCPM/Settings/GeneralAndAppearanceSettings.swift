@@ -8,12 +8,12 @@ struct GeneralSettingsPage: View {
     @Bindable var store: DuplexSessionStore
 
     private static let shortcuts: [(scope: String, key: String, label: String)] = [
-        ("全局（唯一默认绑定）", "⇧⌘L", "干净唤起桌面伴侣浮条（零自动抓屏/读剪贴板）"),
-        ("全局（默认未绑定）", "未绑定", "附现场唤起伴侣浮条 / 触发短时音频回录提问"),
-        ("窗内", "⌘N", "新建空白普通对话"),
-        ("窗内 / 浮条", "⌘K", "快速模型切换面板"),
-        ("应用内", "⌥⌘P", "打开或置前独立诊断与性能窗"),
-        ("输入区", "⌘V", "粘贴图片 / PDF / 本地视频"),
+        ("全局（默认）", "⇧⌘L", "唤起桌面伴侣"),
+        ("全局（未绑定）", "未绑定", "附现场 / 回录提问"),
+        ("窗内", "⌘N", "新建对话"),
+        ("窗内 / 浮条", "⌘K", "切换模型"),
+        ("应用内", "⌥⌘P", "诊断与性能"),
+        ("输入区", "⌘V", "粘贴图片 / 文档 / 视频"),
         ("应用内", "⌘,", "打开设置")
     ]
 
@@ -61,17 +61,17 @@ struct GeneralSettingsPage: View {
             } header: {
                 Text("防冲突快捷键体系")
             } footer: {
-                Text("为避让常用 Mac 效率软件，全局仅「干净唤起伴侣浮条」默认分配 ⇧⌘L，其余全局触发均保持未绑定。")
+                Text("仅「唤起桌面伴侣」默认全局绑定 ⇧⌘L，避免与其他软件冲突。")
             }
 
-            Section("系统右键快捷服务（NSServices / 访达 Quick Actions · 待实测）") {
-                LabeledContent("选区 / 访达本机解释与 OCR 提字") {
-                    Text("待打包注册")
+            Section("系统快捷服务（待实测）") {
+                LabeledContent("选区 / 访达解释与 OCR 提字") {
+                    Text("待打包")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                LabeledContent("独立轻浮窗本地隐私脱敏") {
-                    Text("待打包注册")
+                LabeledContent("独立浮窗隐私脱敏") {
+                    Text("待打包")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

@@ -127,7 +127,7 @@ public struct LiveWorkspaceView: View {
                         media: media,
                         onCaptureHDScreenFrame: onCaptureHDScreenFrame,
                         onChooseHDImageFrame: onChooseHDImageFrame,
-                        onOpenAnnotate: { annotateTitle = "实时画面 · 极简圈注" },
+                        onOpenAnnotate: { annotateTitle = "实时画面 · 圈注" },
                         onFailure: { failure = $0 }
                     )
                 } else if store.capabilities.allows(.turnBasedText) {
@@ -269,17 +269,17 @@ public struct LiveWorkspaceView: View {
             }
             .buttonStyle(.plain)
             .help(privacyLabel)
-            .popover(isPresented: $showsPrivacyPopover) {
+            .popover(isPresented: $showsPrivacyPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 10) {
                     Label(privacyLabel, systemImage: "checkmark.shield.fill")
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(theme.jade)
-                    Text("全部模型推理、语音、画面与内存上下文永远只在这台 Mac 本机执行，不存在任何远端推理回退。")
+                    Text("推理、语音与画面均在这台 Mac 本机完成，内容不离开设备。")
                         .font(.caption)
                         .foregroundStyle(theme.ink2)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack {
-                        Button("本地脱敏安检门…") {
+                        Button("隐私脱敏") {
                             showsPrivacyPopover = false
                             if let onOpenLocalRedaction { onOpenLocalRedaction() }
                             else { showsLocalRedaction = true }
@@ -287,7 +287,7 @@ public struct LiveWorkspaceView: View {
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                         if let onOpenPrivacySettings {
-                            Button("隐私与安全审计…") {
+                            Button("隐私设置") {
                                 showsPrivacyPopover = false
                                 onOpenPrivacySettings()
                             }
@@ -297,7 +297,7 @@ public struct LiveWorkspaceView: View {
                     }
                 }
                 .padding(14)
-                .frame(width: 310)
+                .frame(width: 280)
             }
             if let openPerf = onOpenPerformanceMonitor {
                 Button(action: openPerf) {
@@ -311,8 +311,8 @@ public struct LiveWorkspaceView: View {
     }
 
     private var privacyLabel: String {
-        if store.offlineMode { return "离线模式 · 仅本机运行" }
-        if iCloudSyncEnabled { return "本机处理 · 同步到你的 iCloud" }
+        if store.offlineMode { return "离线模式" }
+        if iCloudSyncEnabled { return "本机处理 · iCloud" }
         return "只在这台设备上处理"
     }
 
@@ -326,13 +326,13 @@ public struct LiveWorkspaceView: View {
                     .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
             }
-            Text("本机视频时间戳精看演示：普通对话仅归档关键帧缩略图、时间戳摘要与原文件引用，不整文件拷贝大视频（临时对话帧仅驻内存）。")
+            Text("仅归档关键帧与时间戳摘要，不拷贝原视频；临时对话仅存内存。")
                 .font(.caption)
                 .foregroundStyle(theme.ink2)
             VStack(alignment: .leading, spacing: 8) {
-                timestampRow("00:08", "画面出现应用启动日志与错误弹窗（点击可开无损原帧灯箱与 OCR）")
-                timestampRow("00:24", "用户在终端切换配置并复现失败状态")
-                timestampRow("00:41", "恢复操作完成，状态栏恢复正常")
+                timestampRow("00:08", "出现启动日志与错误弹窗（点击可查看原帧或 OCR）")
+                timestampRow("00:24", "在终端切换配置并复现错误")
+                timestampRow("00:41", "恢复完成，状态栏恢复正常")
             }
             .padding(12)
             .background(theme.raised, in: .rect(cornerRadius: 10))
@@ -340,13 +340,13 @@ public struct LiveWorkspaceView: View {
 
             HStack {
                 Spacer()
-                Button("去本地脱敏") {
+                Button("隐私脱敏") {
                     videoTimestampTitle = nil
                     if let onOpenLocalRedaction { onOpenLocalRedaction() }
                     else { showsLocalRedaction = true }
                 }
                 .buttonStyle(.bordered)
-                Button("高清原帧圈注") {
+                Button("圈注原帧") {
                     videoTimestampTitle = nil
                     annotateTitle = "视频原帧圈注：\(title)"
                 }
@@ -535,30 +535,30 @@ private struct LiveLaunchBar: View {
                     .buttonStyle(.bordered)
                 Spacer(minLength: 8)
                 if showsHint {
-                    Text("全双工语音模式 · 通话中支持文字补充与高清看图")
+                    Text("语音对话中支持文字补充与看图")
                         .font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
                 }
             } else if let folder = savedModelFolderName, let loadSaved = onLoadSavedModel {
-                Button("载入上次模型（\(folder)）", action: loadSaved)
+                Button("载入模型（\(folder)）", action: loadSaved)
                     .font(.callout.weight(.semibold))
                     .minicpmProminentPill()
                     .disabled(!store.canReloadOrStartModel)
-                Button("更换目录…", action: onChooseModelDirectory)
+                Button("更换目录", action: onChooseModelDirectory)
                     .buttonStyle(.bordered)
                     .disabled(!store.canReloadOrStartModel)
                 Spacer(minLength: 8)
                 if showsHint {
-                    Text("就绪后即可开始本机实时对话")
+                    Text("就绪后即可开始实时对话")
                         .font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
                 }
             } else {
-                Button("选择本地模型目录…", action: onChooseModelDirectory)
+                Button("选择模型目录", action: onChooseModelDirectory)
                     .font(.callout.weight(.semibold))
                     .minicpmProminentPill()
                     .disabled(!store.canReloadOrStartModel)
                 Spacer(minLength: 8)
                 if showsHint {
-                    Text("载入本地模型后开始全双工实时语音")
+                    Text("载入模型后即可开始实时对话")
                         .font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
                 }
             }

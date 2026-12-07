@@ -83,7 +83,7 @@ struct DataAndSyncSettingsPage: View {
                     .foregroundStyle(isResetDataBlocked ? AnyShapeStyle(.secondary) : AnyShapeStyle(theme.cinnabar))
                     .tint(theme.cinnabar)
                     .disabled(isResetDataBlocked)
-            } header: { Text("数据与彻底清理") } footer: {
+            } header: { Text("数据清理") } footer: {
                 if isResetDataBlocked {
                     Text("实时通话或生成回答期间不能清空对话或重置设置。")
                 }
@@ -111,21 +111,21 @@ struct DataAndSyncSettingsPage: View {
                 Text("30 天后清理").tag(30)
                 Text("90 天后清理").tag(90)
             }
-            Toggle("将 Sideband 普通会话捐赠给系统 Spotlight", isOn: $prefs.spotlightIndexEnabled)
-            LabeledContent("待触发定时通知（I5 / I8 / I9）") {
-                Text("暂无待触发通知")
+            Toggle("将普通会话索引到系统 Spotlight", isOn: $prefs.spotlightIndexEnabled)
+            LabeledContent("待触发通知") {
+                Text("暂无")
                     .font(.caption).foregroundStyle(.secondary)
             }
         } header: {
-            Text("历史留存、通知与系统索引")
+            Text("历史与索引")
         } footer: {
-            Text("Spotlight 严格只捐赠 Sideband 自身普通会话（临时对话永不进入），删会话立即异步注销。")
+            Text("临时对话不会进入系统搜索，删除会话后立即从索引移除。")
         }
     }
 
     private var globalPreferencesSection: some View {
         Section {
-            Toggle("允许自动记住少量长期偏好（类 Gemini 网页版）", isOn: $prefs.autoRememberPreferences)
+            Toggle("自动记住少量个人偏好", isOn: $prefs.autoRememberPreferences)
 
             if let forgottenNotice {
                 Text(forgottenNotice)
@@ -158,43 +158,43 @@ struct DataAndSyncSettingsPage: View {
                 .disabled(newPreferenceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         } header: {
-            Text("少量全局用户偏好（临时对话彻底隔离，既不写也不自动注入）")
+            Text("个人偏好（临时对话不读取也不写入）")
         }
     }
 
     private var iCloudAndPortableSection: some View {
         Section {
-            Toggle("开启 iCloud 私有选择性同步（CloudKit · [待实测]）", isOn: $prefs.iCloudSyncEnabled)
+            Toggle("开启 iCloud 私有同步（CloudKit · 待实测）", isOn: $prefs.iCloudSyncEnabled)
                 .disabled(prefs.offlineMode)
 
             if prefs.iCloudSyncEnabled {
-                Picker("同步内容范围", selection: $prefs.iCloudSyncScope) {
-                    Text("轻量同步（推荐默认：普通对话正文 + 偏好 + 人设）").tag("lightweight")
-                    Text("含媒体与音频同步（追加归档图片与三路留存音频）").tag("withMedia")
+                Picker("同步范围", selection: $prefs.iCloudSyncScope) {
+                    Text("仅对话正文、偏好与人设（推荐）").tag("lightweight")
+                    Text("含图片与留存音频").tag("withMedia")
                 }
             }
 
             HStack(spacing: 10) {
-                Button("导出便携数据包…") {
-                    actionError = "通用便携导出格式（含 AI 生成标记）将在下阶段接入归档打包器。"
+                Button("导出数据") {
+                    actionError = "通用便携导出格式将在下阶段接入。"
                 }
                 .buttonStyle(.bordered)
-                Button("导入数据包…") {
-                    actionError = "便携数据包导入校验将在下阶段接入。"
+                Button("导入数据") {
+                    actionError = "数据包导入校验将在下阶段接入。"
                 }
                 .buttonStyle(.bordered)
             }
         } header: {
-            Text("iCloud 私有同步（I10）与数据可携带性")
+            Text("iCloud 同步与导入导出")
         } footer: {
             Text(prefs.offlineMode
-                 ? "当前处于离线模式（I3），iCloud 同步已硬阻断；模型权重、自定义参考音色与脱敏还原映射表永久排除于同步外。"
-                 : "仅存入你自己的 iCloud 私有加密容器（默认关闭且排除整机备份），永久排除模型权重、自定义参考音色与脱敏映射表。")
+                 ? "离线模式下已阻断 iCloud 同步；模型权重、自定义音色与脱敏对照表均不同步。"
+                 : "仅存入你的 iCloud 私有容器，默认关闭；模型权重、自定义音色与脱敏对照表均不同步。")
         }
     }
 
     private var storageOverview: some View {
-        Section("存储管理总览") {
+        Section("存储总览") {
             LabeledContent("本机总占用") {
                 HStack(spacing: 8) {
                     if scanning { ProgressView().controlSize(.small).accessibilityLabel("正在统计") }
@@ -224,9 +224,9 @@ struct DataAndSyncSettingsPage: View {
     }
 
     private var downloadedModels: some View {
-        Section("受管模型（删除仅删应用自有副本）") {
+        Section("托管模型（删除仅移除应用内副本）") {
             if let snapshot, snapshot.managedModels.isEmpty {
-                Text("通过托管下载或外部导入复制到自有目录的 OpenBMB 模型将集中列在此处。")
+                Text("通过应用管理或导入复制到托管目录的模型会显示在此处。")
                     .font(.callout).foregroundStyle(.secondary)
             }
             ForEach(snapshot?.managedModels ?? []) { model in

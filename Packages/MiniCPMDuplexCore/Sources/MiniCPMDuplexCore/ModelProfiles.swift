@@ -85,14 +85,14 @@ public enum ModelCatalog {
     )
     public static let ocr10 = ModelProfile(
         id: "minicpm-ocr-1.0", displayName: "MiniCPM-OCR 1.0", shortName: "OCR 1.0", family: .ocrDocs,
-        summary: "扫描 PDF、歪斜票据/体检报告、复杂表格与公式转干净 Markdown，支持低把握数值核验。",
+        summary: "扫描 PDF、票据、表格与公式转 Markdown。",
         parameterLabel: "1.3B 精准 OCR", quantizationLabel: "Q4_K_M",
         estimatedWeightBytes: 950_000_000, estimatedVisionEncoderBytes: 350_000_000, contextLengthMax: 16384,
         capabilities: [.turnBasedText, .turnBasedVisionDocs, .localDirectoryImport]
     )
     public static let sala9B = ModelProfile(
         id: "minicpm-sala-9b", displayName: "MiniCPM-SALA 9B", shortName: "SALA 9B", family: .textCode,
-        summary: "稀疏+线性混合注意力超长上下文低 KV 精读（面向百页隐私 PDF 与超长会话）。",
+        summary: "百页长文档与超长对话低内存精读。",
         parameterLabel: "9B 混合注意力", quantizationLabel: "Q4_K_M",
         estimatedWeightBytes: 5_800_000_000, estimatedVisionEncoderBytes: 0, contextLengthMax: 262144,
         capabilities: [.turnBasedText, .localDirectoryImport],

@@ -31,7 +31,7 @@ struct WorkspaceReplayCard: View {
                 Spacer(minLength: 6)
                 transcriptionControl
             }
-            Text("上轨 你 · 下轨 MiniCPM").font(.caption).foregroundStyle(theme.ink2)
+            Text("上轨 你 · 下轨 Sideband").font(.caption).foregroundStyle(theme.ink2)
             if case .unavailable(let reason) = recording.transcriptionState {
                 Text(reason).font(.caption).foregroundStyle(theme.ink2).fixedSize(horizontal: false, vertical: true)
             }
