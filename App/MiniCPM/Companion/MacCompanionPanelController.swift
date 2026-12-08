@@ -6,10 +6,6 @@ import Observation
 import SwiftUI
 
 /// Non-activating floating NSPanel hosting the Desktop Companion HUD.
-/// Full-Screen Space policy: `.moveToActiveSpace` when idle; upgrades to `.canJoinAllSpaces` + `.fullScreenAuxiliary`
-/// while actively capturing (L1) or explicitly summoned by the user.
-/// Auto-presence policy (A1): never duplicate-pop while the main window is active in foreground;
-/// auto-surface collapsed capsule when a live session runs while main window is unfocused/minimized/closed.
 @MainActor
 @Observable
 final class MacCompanionPanelController {
@@ -29,10 +25,13 @@ final class MacCompanionPanelController {
     @ObservationIgnored private weak var prefs: AppPreferences?
     @ObservationIgnored private var onOpenMainWindow: (@MainActor () -> Void)?
     @ObservationIgnored private var onOpenLocalRedaction: (@MainActor () -> Void)?
+    @ObservationIgnored private var onOpenModelLibrary: (@MainActor () -> Void)?
+    @ObservationIgnored private var onChooseModelDirectory: (@MainActor () -> Void)?
     @ObservationIgnored private var onQuickScreenshot: (@MainActor () -> Void)?
     @ObservationIgnored private var appObservers: [NSObjectProtocol] = []
 
-    private var themeID = ThemeCatalog.defaultID
+    private var surfaceID = SurfaceCatalog.defaultID
+    private var accentID = ModelAccentCatalog.defaultID
     private var appearance: AppAppearance = .system
     private var accentPreference: AccentPreference = .system
 
@@ -64,25 +63,31 @@ final class MacCompanionPanelController {
         prefs: AppPreferences? = nil,
         onOpenMainWindow: @escaping @MainActor () -> Void,
         onOpenLocalRedaction: (@MainActor () -> Void)? = nil,
+        onOpenModelLibrary: (@MainActor () -> Void)? = nil,
+        onChooseModelDirectory: (@MainActor () -> Void)? = nil,
         onQuickScreenshot: (@MainActor () -> Void)? = nil
     ) {
         let storeChanged = self.store !== store || self.prefs !== prefs
         self.store = store
         if let prefs {
             self.prefs = prefs
-            self.themeID = prefs.themeID
+            self.surfaceID = prefs.surfaceID
+            self.accentID = prefs.accentID
             self.appearance = prefs.appearance
             self.accentPreference = prefs.accentPreference
         }
         self.onOpenMainWindow = onOpenMainWindow
         if let onOpenLocalRedaction { self.onOpenLocalRedaction = onOpenLocalRedaction }
+        if let onOpenModelLibrary { self.onOpenModelLibrary = onOpenModelLibrary }
+        if let onChooseModelDirectory { self.onChooseModelDirectory = onChooseModelDirectory }
         if let onQuickScreenshot { self.onQuickScreenshot = onQuickScreenshot }
         refreshPanelContent(rebuildRoot: storeChanged)
         syncAutoPresence()
     }
 
-    func updateTheme(themeID: String, appearance: AppAppearance, accentPreference: AccentPreference) {
-        self.themeID = themeID
+    func updateTheme(surfaceID: String, accentID: String, appearance: AppAppearance, accentPreference: AccentPreference) {
+        self.surfaceID = surfaceID
+        self.accentID = accentID
         self.appearance = appearance
         self.accentPreference = accentPreference
         panel?.appearance = appearance.nsAppearance
@@ -142,8 +147,7 @@ final class MacCompanionPanelController {
 
     func syncSpaceBehavior() {
         guard let panel else { return }
-        let standbyReplay = !(store?.isLiveNonEnded ?? false) && (prefs?.rollingReplayEnabled ?? false)
-        let capturing = (store?.isActivelyCapturing ?? false) || standbyReplay
+        let capturing = store?.isActivelyCapturing ?? false
         if capturing || explicitlySummoned {
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         } else {
@@ -154,11 +158,8 @@ final class MacCompanionPanelController {
     func refreshPanelFrame() {
         guard let panel else { return }
         let previous = panel.frame
-        Task { @MainActor [weak self, weak panel] in
-            guard let self, let panel else { return }
-            panel.layoutIfNeeded()
-            let fitting = self.hostingView?.fittingSize ?? previous.size
-            guard fitting.width > 10, fitting.height > 10 else { return }
+        panel.layoutIfNeeded()
+        if let fitting = hostingView?.fittingSize, fitting.width > 10, fitting.height > 10 {
             panel.setFrame(
                 NSRect(x: previous.maxX - fitting.width, y: previous.maxY - fitting.height, width: fitting.width, height: fitting.height),
                 display: true,
@@ -170,7 +171,7 @@ final class MacCompanionPanelController {
     private func ensurePanel() -> CompanionFloatingPanel {
         if let panel { return panel }
         let created = CompanionFloatingPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 420, height: 240),
+            contentRect: NSRect(x: 0, y: 0, width: 436, height: 210),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -200,7 +201,7 @@ final class MacCompanionPanelController {
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let visible = screen.visibleFrame
         panel.layoutIfNeeded()
-        let fitting = panel.contentView?.fittingSize ?? NSSize(width: 420, height: 240)
+        let fitting = panel.contentView?.fittingSize ?? NSSize(width: 436, height: 210)
         panel.setFrame(
             NSRect(x: visible.maxX - fitting.width - 28, y: visible.maxY - fitting.height - 22, width: fitting.width, height: fitting.height),
             display: true
@@ -219,11 +220,14 @@ final class MacCompanionPanelController {
         CompanionPanelRootView(controller: self, store: store, prefs: prefs)
     }
 
-    fileprivate var currentThemeID: String { themeID }
+    fileprivate var currentSurfaceID: String { surfaceID }
+    fileprivate var currentAccentID: String { accentID }
     fileprivate var currentAppearance: AppAppearance { appearance }
     fileprivate var currentAccentPreference: AccentPreference { accentPreference }
     fileprivate func openMainWindow() { onOpenMainWindow?() }
     fileprivate func openLocalRedaction() { onOpenLocalRedaction?() }
+    fileprivate func openModelLibrary() { onOpenModelLibrary?() }
+    fileprivate func chooseModelDirectory() { onChooseModelDirectory?() }
     fileprivate var hasLocalRedactionHandler: Bool { onOpenLocalRedaction != nil }
     fileprivate func invokeQuickScreenshot() { onQuickScreenshot?() }
     fileprivate var hasQuickScreenshotHandler: Bool { onQuickScreenshot != nil }
@@ -263,17 +267,18 @@ private struct CompanionPanelRootView: View {
                     }
                     controller.openMainWindow()
                 },
-                rollingReplayEnabled: prefs?.rollingReplayEnabled ?? false,
-                rollingReplayWindowSec: prefs?.rollingReplayWindowSec ?? 30,
                 onEndLiveAndNewQuickChat: {
                     controller.pinExpandedForQuickChat()
                     Task { await store.endLiveSession() }
                 },
+                onChooseModelDirectory: { controller.chooseModelDirectory() },
+                onOpenModelLibrary: { controller.openModelLibrary() },
                 iCloudSyncEnabled: prefs?.iCloudSyncEnabled ?? false
             )
-            .padding(14)
+            .padding(12)
             .minicpmTheme(
-                themeID: controller.currentThemeID,
+                surfaceID: controller.currentSurfaceID,
+                accentID: controller.currentAccentID,
                 appearance: controller.currentAppearance,
                 accentPreference: controller.currentAccentPreference
             )

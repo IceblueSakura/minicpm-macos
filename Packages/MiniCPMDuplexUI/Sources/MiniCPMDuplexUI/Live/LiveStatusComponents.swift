@@ -6,6 +6,7 @@ import SwiftUI
 struct LiveTurnBadge: View {
     @Environment(\.minicpmTheme) private var theme
     let store: DuplexSessionStore
+    var showsCaptureDot: Bool = true
 
     private var statusWord: String {
         if !store.isLiveNonEnded { return "未在通话" }
@@ -25,10 +26,11 @@ struct LiveTurnBadge: View {
     }
 
     private var turnLightColor: Color {
+        guard store.isLiveNonEnded else { return theme.ink3 }
         switch store.turnState {
-        case .preparing, .paused, .restarting: theme.amber
-        case .userSpeaking, .overlap: theme.ink
-        case .listening, .responding, .forceListen: theme.jade
+        case .preparing, .paused, .restarting: return theme.amber
+        case .userSpeaking, .overlap: return theme.ink
+        case .listening, .responding, .forceListen: return theme.jade
         }
     }
 
@@ -38,7 +40,7 @@ struct LiveTurnBadge: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            if store.isActivelyCapturing {
+            if showsCaptureDot && store.isActivelyCapturing {
                 Circle().fill(theme.cinnabar).frame(width: 7, height: 7)
             }
             Circle().fill(turnLightColor).frame(width: 7, height: 7)
@@ -115,11 +117,11 @@ struct LivePauseBanner: View {
                     }
                 }
             }
-            .font(.caption.weight(.semibold))
             .minicpmProminentPill()
+            .controlSize(.small)
             .disabled(isResuming || store.currentPressure == .critical)
         }
         .padding(compact ? 8 : 10)
-        .background(theme.amberSoft, in: .rect(cornerRadius: 10))
+        .sidebandCard(cornerRadius: 10, fill: theme.amberSoft, borderColor: theme.amber.opacity(0.4))
     }
 }

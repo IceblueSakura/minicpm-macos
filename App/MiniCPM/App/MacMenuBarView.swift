@@ -10,10 +10,10 @@ struct MacMenuBarView: View {
     let store: DuplexSessionStore
     let companion: MacCompanionPanelController
     let prefs: AppPreferences
+    let settingsRouter: SettingsNavigationRouter
 
     private var modelStatus: String {
         if store.isActivelyCapturing { return "对话采集中" }
-        if !store.isLiveNonEnded && prefs.rollingReplayEnabled { return "回录待命" }
         if store.isModelLoaded { return "已就绪" }
         return "未加载"
     }
@@ -34,7 +34,7 @@ struct MacMenuBarView: View {
                 }
                 Spacer(minLength: 4)
                 HStack(spacing: 4) {
-                    if store.isActivelyCapturing || (!store.isLiveNonEnded && prefs.rollingReplayEnabled) {
+                    if store.isActivelyCapturing {
                         Circle().fill(theme.cinnabar).frame(width: 6, height: 6)
                     }
                     Text(modelStatus).font(.caption).foregroundStyle(.secondary)
@@ -78,6 +78,11 @@ struct MacMenuBarView: View {
                     },
                     onOpenLocalRedaction: {
                         openWindow(id: "local-redaction")
+                        NSApp.activate()
+                    },
+                    onOpenModelLibrary: {
+                        settingsRouter.requestedPage = .models
+                        openSettings()
                         NSApp.activate()
                     }
                 )

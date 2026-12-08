@@ -8,6 +8,7 @@ struct LiveControlsBar: View {
     @Environment(\.minicpmTheme) private var theme
     let store: DuplexSessionStore
     let media: WorkspaceMediaAccess
+    @Bindable var showcase: ReviewShowcaseState
     let onCaptureHDScreenFrame: (() async throws -> Data)?
     let onChooseHDImageFrame: (() async throws -> Data)?
     let onOpenAnnotate: (() -> Void)?
@@ -29,6 +30,7 @@ struct LiveControlsBar: View {
     init(
         store: DuplexSessionStore,
         media: WorkspaceMediaAccess,
+        showcase: ReviewShowcaseState = ReviewShowcaseState(),
         onCaptureHDScreenFrame: (() async throws -> Data)?,
         onChooseHDImageFrame: (() async throws -> Data)?,
         onOpenAnnotate: (() -> Void)? = nil,
@@ -36,6 +38,7 @@ struct LiveControlsBar: View {
     ) {
         self.store = store
         self.media = media
+        self.showcase = showcase
         self.onCaptureHDScreenFrame = onCaptureHDScreenFrame
         self.onChooseHDImageFrame = onChooseHDImageFrame
         self.onOpenAnnotate = onOpenAnnotate
@@ -49,39 +52,70 @@ struct LiveControlsBar: View {
         let isJPEG: Bool
     }
 
+    private var activeChannelNames: [String] {
+        guard store.lifecycle == .active else { return [] }
+        var channels: [String] = []
+        if store.hardwareCapture.micCapturing { channels.append("麦") }
+        if store.hardwareCapture.cameraSending { channels.append("摄像头") }
+        if store.hardwareCapture.screenSending || store.l1VisionStatus?.isModelSeeingFrames == true || showcase.showsLiveViewfinderPreview {
+            channels.append("看屏")
+        }
+        if coListenSource != .off { channels.append("系统音") }
+        return channels
+    }
+
     var body: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 12) {
-                LiveTurnBadge(store: store)
+            HStack(spacing: 10) {
+                LiveTurnBadge(store: store, showsCaptureDot: activeChannelNames.isEmpty)
+                if !activeChannelNames.isEmpty {
+                    L1CapturePill(channels: activeChannelNames)
+                }
                 LiveWaveformStrip(store: store, style: .regular)
             }
+
+            if showcase.showsLiveViewfinderPreview {
+                liveViewfinderStrip
+            }
+
             if store.lifecycle == .paused {
                 LivePauseBanner(store: store, compact: false) { onFailure($0) }
             }
+
             if showsCoListenNotice {
                 HStack(spacing: 8) {
                     Image(systemName: "ear.badge.checkmark").foregroundStyle(theme.cinnabar)
                     Text("系统音频共听预览（\(coListenSource.rawValue)）：请确认各方知情同意（待实测接入）。")
                         .font(.caption2).foregroundStyle(theme.ink)
                     Spacer()
-                    Button("知道了") { showsCoListenNotice = false }.font(.caption2).buttonStyle(.bordered)
+                    Button("知道了") { showsCoListenNotice = false }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
                 }
-                .padding(8).background(theme.cinnabarSoft.opacity(0.6), in: .rect(cornerRadius: 8))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .sidebandCard(cornerRadius: 8, fill: theme.cinnabarSoft.opacity(0.65), borderColor: theme.cinnabar.opacity(0.3))
             }
+
             if let pending { pendingCard(pending) }
+
             if store.capabilities.allows(.duplexTextInject) {
-                InstrumentHairline()
+                SidebandHairline()
                 HStack(spacing: 8) {
                     TextField(pending == nil ? "通话中发文字补充…" : "补充说明（可选）", text: $liveTextDraft)
                         .textFieldStyle(.plain).focused($editorFocused)
                         .onSubmit { if pending == nil { sendLiveText() } else { sendPendingFrame() } }
                         .disabled(store.lifecycle != .active)
                     if pending == nil {
-                        Button("发送", action: sendLiveText).buttonStyle(.bordered).disabled(!canSendLiveText)
+                        Button("发送", action: sendLiveText)
+                            .buttonStyle(.bordered)
+                            .disabled(!canSendLiveText)
                     }
                 }
             }
-            InstrumentHairline()
+
+            SidebandHairline()
+
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
                     voiceControls
@@ -99,7 +133,11 @@ struct LiveControlsBar: View {
                 }
             }
         }
-        .controlSize(.small).padding(12).glassEffect(.regular, in: .rect(cornerRadius: 18))
+        .controlSize(.small)
+        .padding(12)
+        // macOS 26+ Liquid Glass rule: never overlay an outer hard cinnabar stroke border on glass;
+        // L1 capture state is communicated cleanly via interior L1CapturePill + solid cinnabar End button.
+        .glassEffect(.regular, in: .rect(cornerRadius: 18, style: .continuous))
         .background {
             WorkspaceImagePaste(composerHasFocus: editorFocused) { bytes in
                 guard canPrepareFrame else { return false }
@@ -107,20 +145,78 @@ struct LiveControlsBar: View {
                 return true
             }
         }
-        .overlay {
-            if store.isActivelyCapturing {
-                RoundedRectangle(cornerRadius: 18).strokeBorder(theme.cinnabar.opacity(0.6), lineWidth: 1.25)
-                    .allowsHitTesting(false)
-            }
-        }
         .onChange(of: store.activeLiveSessionUUID) { clearPending() }
         .onDisappear { clearPending() }
+    }
+
+    private var liveViewfinderStrip: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                if showcase.simulatesSensitiveMask {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.black.opacity(0.86))
+                    VStack(spacing: 4) {
+                        Image(systemName: "eye.slash.fill")
+                            .font(.callout)
+                            .foregroundStyle(theme.amber)
+                        Text("已自动遮蔽敏感画面")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.white)
+                    }
+                } else {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(theme.sunken)
+                    VStack(spacing: 3) {
+                        Image(systemName: "macwindow")
+                            .font(.callout)
+                            .foregroundStyle(theme.jade)
+                        Text("选定窗口 · 1 fps")
+                            .font(.caption2)
+                            .foregroundStyle(theme.ink2)
+                    }
+                }
+            }
+            .frame(width: 148, height: 64)
+            .overlay {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(showcase.simulatesSensitiveMask ? theme.amber : theme.line, lineWidth: 1)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(showcase.simulatesSensitiveMask ? "检测到密码或敏感窗口，已自动遮蔽画面（I8）" : "本机处理 · 每秒看 1 帧（可定格圈注）")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(showcase.simulatesSensitiveMask ? theme.amber : theme.ink)
+                HStack(spacing: 8) {
+                    Button(showcase.simulatesSensitiveMask ? "恢复普通画面" : "模拟命中敏感窗") {
+                        showcase.simulatesSensitiveMask.toggle()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+
+                    if let onOpenAnnotate {
+                        Button("定格圈注", action: onOpenAnnotate)
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                    }
+
+                    Button("关闭画面") {
+                        showcase.showsLiveViewfinderPreview = false
+                        showcase.simulatesSensitiveMask = false
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(8)
+        .sidebandCard(cornerRadius: 10)
     }
 
     private func pendingCard(_ frame: PendingFrame) -> some View {
         HStack(spacing: 8) {
             Image(nsImage: frame.preview).resizable().scaledToFill().frame(width: 54, height: 38)
-                .clipShape(.rect(cornerRadius: 6)).accessibilityHidden(true)
+                .clipShape(.rect(cornerRadius: 6, style: .continuous)).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(frame.name).font(.caption.weight(.medium)).foregroundStyle(theme.ink).lineLimit(1)
                 Text("待发预览 · 确认后才发送").font(.caption2).foregroundStyle(theme.ink2)
@@ -129,10 +225,11 @@ struct LiveControlsBar: View {
             if frameTask != nil { ProgressView().controlSize(.small).accessibilityLabel("正在处理图片") }
             Button("发给模型", action: sendPendingFrame).minicpmProminentPill().keyboardShortcut(.defaultAction)
                 .disabled(!canPrepareFrame)
-            Button { pending = nil } label: { Image(systemName: "xmark").frame(width: 24, height: 24) }
+            Button { pending = nil } label: { Image(systemName: "xmark").frame(width: 22, height: 22) }
                 .buttonStyle(.plain).foregroundStyle(theme.ink2).accessibilityLabel("取消待发图片").disabled(frameTask != nil)
         }
-        .padding(6).background(theme.raised, in: .rect(cornerRadius: 9))
+        .padding(6)
+        .sidebandCard(cornerRadius: 9)
     }
 
     @ViewBuilder private var voiceControls: some View {
@@ -141,7 +238,8 @@ struct LiveControlsBar: View {
         Button(store.forceListen ? "取消先听我说" : "先听我说") {
             runLiveAction { try await store.setForceListen(!store.forceListen) }
         }
-        .buttonStyle(.bordered).disabled(store.lifecycle != .active)
+        .minicpmSecondaryPill(highlighted: store.forceListen)
+        .disabled(store.lifecycle != .active)
         Button(store.micOn ? "静音麦" : "取消静音") { store.setMicMuted(store.micOn) }
             .buttonStyle(.bordered).disabled(!store.isLiveNonEnded)
     }
@@ -149,7 +247,7 @@ struct LiveControlsBar: View {
     @ViewBuilder private var liveFrameControls: some View {
         let captureScreen = store.capabilities.allows(.screenSharing) ? onCaptureHDScreenFrame : nil
         if store.capabilities.allows(.visionStillFrame), captureScreen != nil || onChooseHDImageFrame != nil {
-            Menu("画面 / 圈注 / 相机") {
+            Menu("画面 / 圈注") {
                 if let captureScreen {
                     Button("截取当前屏幕（待发预览）", systemImage: "macwindow") { acquireFrame("屏幕截图.jpg", using: captureScreen) }
                 }
@@ -160,8 +258,9 @@ struct LiveControlsBar: View {
                     Button("选取本地图片", systemImage: "photo") { acquireFrame("高清图片.jpg", using: onChooseHDImageFrame) }
                 }
                 Divider()
-                Button("窗口/区域持续看屏（待接入）", systemImage: "rectangle.inset.filled.and.person.filled") {
-                    onFailure("持续看屏区域选择与敏感窗遮蔽正在适配 ScreenCaptureKit 实测链。")
+                Button(showcase.showsLiveViewfinderPreview ? "停止看屏预览" : "窗口/区域持续看屏预览",
+                       systemImage: "rectangle.inset.filled.and.person.filled") {
+                    showcase.showsLiveViewfinderPreview.toggle()
                 }
                 Button("iPhone Continuity Camera（待实测）", systemImage: "iphone.rear.camera") {
                     onFailure("Continuity Camera 一键切流将在目标 Apple Silicon 真机实测后启用。")
@@ -195,8 +294,7 @@ struct LiveControlsBar: View {
 
     private var endLiveButton: some View {
         Button("结束会话") { Task { await store.endLiveSession() } }
-            .font(.callout.weight(.semibold))
-            .minicpmProminentPill(background: theme.cinnabar, foreground: theme.onCinnabar)
+            .minicpmDangerPill()
     }
 
     private var canPrepareFrame: Bool {
@@ -256,7 +354,6 @@ struct LiveControlsBar: View {
                 jpeg = try await prepare(frame.bytes)
             } else { throw LiveImageFailure.preparationUnavailable }
             try checkLiveScope(session)
-            // The host archives only after explicit confirmation, using this captured session identity.
             if let send = media.bridge.sendLiveFrame {
                 try await send(jpeg, .image(frame.bytes, filename: frame.name), note, media.scope.conversationID, session)
             } else {

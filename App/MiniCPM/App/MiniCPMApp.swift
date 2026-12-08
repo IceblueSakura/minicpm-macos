@@ -64,7 +64,9 @@ final class SettingsNavigationRouter {
 @Observable
 final class AppPreferences {
     private enum Keys {
-        static let themeID = "minicpm.prefs.themeID"
+        static let legacyThemeID = "minicpm.prefs.themeID"
+        static let surfaceID = "sideband.prefs.surfaceID"
+        static let accentID = "sideband.prefs.accentID"
         static let appearance = "minicpm.prefs.appearance"
         static let accentPreference = "minicpm.prefs.accentPreference"
         static let keepInMenuBar = "minicpm.prefs.keepInMenuBar"
@@ -73,6 +75,9 @@ final class AppPreferences {
         static let replyFont = "minicpm.prefs.replyFont"
         static let customReplyFontName = "sideband.prefs.customReplyFontName"
         static let showsTechInfo = "minicpm.prefs.showsTechInfo"
+        static let showsContextRing = "sideband.prefs.showsContextRing"
+        static let showsLoadHairline = "sideband.prefs.showsLoadHairline"
+        static let customContextShortcut = "sideband.prefs.customContextShortcut"
         static let defaultTemporary = "minicpm.prefs.defaultTemporary"
         static let autoLoadLastModelOnLaunch = "minicpm.prefs.autoLoadLastModelOnLaunch"
         static let autoShowCompanionInBackground = "minicpm.prefs.autoShowCompanionInBackground"
@@ -87,12 +92,9 @@ final class AppPreferences {
         static let interruptionMode = "sideband.prefs.interruptionMode"
         static let proactiveCooldownSeconds = "sideband.prefs.proactiveCooldownSeconds"
         static let systemAudioCoListenMode = "sideband.prefs.systemAudioCoListenMode"
-        static let rollingReplayEnabled = "sideband.prefs.rollingReplayEnabled"
-        static let rollingReplaySystemAudio = "sideband.prefs.rollingReplaySystemAudio"
-        static let rollingReplayMic = "sideband.prefs.rollingReplayMic"
-        static let rollingReplayWindowSec = "sideband.prefs.rollingReplayWindowSec"
         static let idleAutoUnloadMinutes = "sideband.prefs.idleAutoUnloadMinutes"
         static let batteryPowerSaveOnUnplugged = "sideband.prefs.batteryPowerSaveOnUnplugged"
+        static let externalImportCopiesToManaged = "sideband.prefs.externalImportCopiesToManaged"
         static let routingMode = "sideband.prefs.routingMode"
         static let defaultDeepThinking = "sideband.prefs.defaultDeepThinking"
         static let offlineMode = "sideband.prefs.offlineMode"
@@ -109,17 +111,21 @@ final class AppPreferences {
         static let spotlightIndexEnabled = "sideband.prefs.spotlightIndexEnabled"
         static let iCloudSyncEnabled = "sideband.prefs.iCloudSyncEnabled"
         static let iCloudSyncScope = "sideband.prefs.iCloudSyncScope"
+        static let pinnedConversationIDs = "sideband.prefs.pinnedConversationIDs"
+        static let hasCompletedOnboarding = "sideband.prefs.hasCompletedOnboarding"
         static let preset = "minicpm.prefs.preset"
         static let tuningParams = "minicpm.prefs.tuningParams"
     }
 
     @ObservationIgnored private let defaults: UserDefaults?
-    @ObservationIgnored private var themeFromLaunch = false
+    @ObservationIgnored private var surfaceFromLaunch = false
+    @ObservationIgnored private var accentColorFromLaunch = false
     @ObservationIgnored private var appearanceFromLaunch = false
     @ObservationIgnored private var accentFromLaunch = false
     @ObservationIgnored private var modelAutoloadGate = ModelLaunchAutoloadGate()
 
-    var themeID: String { didSet { if !themeFromLaunch { defaults?.set(themeID, forKey: Keys.themeID) } } }
+    var surfaceID: String { didSet { if !surfaceFromLaunch { defaults?.set(surfaceID, forKey: Keys.surfaceID) } } }
+    var accentID: String { didSet { if !accentColorFromLaunch { defaults?.set(accentID, forKey: Keys.accentID) } } }
     var appearance: AppAppearance { didSet { if !appearanceFromLaunch { defaults?.set(appearance.rawValue, forKey: Keys.appearance) } } }
     var accentPreference: AccentPreference { didSet { if !accentFromLaunch { defaults?.set(accentPreference.rawValue, forKey: Keys.accentPreference) } } }
     var keepInMenuBar: Bool { didSet { defaults?.set(keepInMenuBar, forKey: Keys.keepInMenuBar) } }
@@ -127,6 +133,9 @@ final class AppPreferences {
     var launchAtLogin: Bool { didSet { defaults?.set(launchAtLogin, forKey: Keys.launchAtLogin) } }
     var replyFont: ReplyFont { didSet { defaults?.set(replyFont.rawValue, forKey: Keys.replyFont) } }
     var customReplyFontName: String { didSet { defaults?.set(customReplyFontName, forKey: Keys.customReplyFontName) } }
+    var showsContextRing: Bool { didSet { defaults?.set(showsContextRing, forKey: Keys.showsContextRing) } }
+    var showsLoadHairline: Bool { didSet { defaults?.set(showsLoadHairline, forKey: Keys.showsLoadHairline) } }
+    var customContextShortcut: String { didSet { defaults?.set(customContextShortcut, forKey: Keys.customContextShortcut) } }
     var defaultTemporary: Bool { didSet { defaults?.set(defaultTemporary, forKey: Keys.defaultTemporary) } }
     var autoLoadLastModelOnLaunch: Bool { didSet { defaults?.set(autoLoadLastModelOnLaunch, forKey: Keys.autoLoadLastModelOnLaunch) } }
     var autoShowCompanionInBackground: Bool { didSet { defaults?.set(autoShowCompanionInBackground, forKey: Keys.autoShowCompanionInBackground) } }
@@ -147,17 +156,15 @@ final class AppPreferences {
     var interruptionMode: String { didSet { defaults?.set(interruptionMode, forKey: Keys.interruptionMode) } }
     var proactiveCooldownSeconds: Int { didSet { defaults?.set(proactiveCooldownSeconds, forKey: Keys.proactiveCooldownSeconds) } }
     var systemAudioCoListenMode: String { didSet { defaults?.set(systemAudioCoListenMode, forKey: Keys.systemAudioCoListenMode) } }
-    var rollingReplayEnabled: Bool { didSet { defaults?.set(rollingReplayEnabled, forKey: Keys.rollingReplayEnabled) } }
-    var rollingReplaySystemAudio: Bool { didSet { defaults?.set(rollingReplaySystemAudio, forKey: Keys.rollingReplaySystemAudio) } }
-    var rollingReplayMic: Bool { didSet { defaults?.set(rollingReplayMic, forKey: Keys.rollingReplayMic) } }
-    var rollingReplayWindowSec: Int { didSet { defaults?.set(rollingReplayWindowSec, forKey: Keys.rollingReplayWindowSec) } }
     var idleAutoUnloadMinutes: Int { didSet { defaults?.set(idleAutoUnloadMinutes, forKey: Keys.idleAutoUnloadMinutes) } }
     var batteryPowerSaveOnUnplugged: Bool { didSet { defaults?.set(batteryPowerSaveOnUnplugged, forKey: Keys.batteryPowerSaveOnUnplugged) } }
+    var externalImportCopiesToManaged: Bool { didSet { defaults?.set(externalImportCopiesToManaged, forKey: Keys.externalImportCopiesToManaged) } }
     var routingMode: String { didSet { defaults?.set(routingMode, forKey: Keys.routingMode) } }
     var defaultDeepThinking: Bool { didSet { defaults?.set(defaultDeepThinking, forKey: Keys.defaultDeepThinking) } }
     var offlineMode: Bool { didSet { defaults?.set(offlineMode, forKey: Keys.offlineMode) } }
     var appLockEnabled: Bool { didSet { defaults?.set(appLockEnabled, forKey: Keys.appLockEnabled) } }
     var appLockTimeoutMinutes: Int { didSet { defaults?.set(appLockTimeoutMinutes, forKey: Keys.appLockTimeoutMinutes) } }
+    var isAppLocked: Bool = false
     var retainUserMicAudio: Bool { didSet { defaults?.set(retainUserMicAudio, forKey: Keys.retainUserMicAudio) } }
     var retainModelVoiceAudio: Bool { didSet { defaults?.set(retainModelVoiceAudio, forKey: Keys.retainModelVoiceAudio) } }
     var retainSystemCoListenAudio: Bool { didSet { defaults?.set(retainSystemCoListenAudio, forKey: Keys.retainSystemCoListenAudio) } }
@@ -169,6 +176,12 @@ final class AppPreferences {
     var spotlightIndexEnabled: Bool { didSet { defaults?.set(spotlightIndexEnabled, forKey: Keys.spotlightIndexEnabled) } }
     var iCloudSyncEnabled: Bool { didSet { defaults?.set(iCloudSyncEnabled, forKey: Keys.iCloudSyncEnabled) } }
     var iCloudSyncScope: String { didSet { defaults?.set(iCloudSyncScope, forKey: Keys.iCloudSyncScope) } }
+    var pinnedConversationIDs: Set<UUID> {
+        didSet {
+            defaults?.set(pinnedConversationIDs.map(\.uuidString), forKey: Keys.pinnedConversationIDs)
+        }
+    }
+    var hasCompletedOnboarding: Bool { didSet { defaults?.set(hasCompletedOnboarding, forKey: Keys.hasCompletedOnboarding) } }
 
     var preset: RunPreset { didSet { defaults?.set(preset.rawValue, forKey: Keys.preset) } }
     var tuningParams: DuplexTuningParams {
@@ -202,9 +215,11 @@ final class AppPreferences {
 
     init(launch: LaunchArguments = LaunchArguments(), defaults: UserDefaults? = .standard) {
         self.defaults = defaults
-        let savedTheme = defaults?.string(forKey: Keys.themeID).map { ThemeCatalog.resolve($0).id } ?? ThemeCatalog.defaultID
+        let migrated = ThemeCatalog.migrateLegacyThemeID(defaults?.string(forKey: Keys.legacyThemeID))
+        let savedSurface = defaults?.string(forKey: Keys.surfaceID).map { SurfaceCatalog.resolve($0).id } ?? migrated.surfaceID
+        let savedAccentID = defaults?.string(forKey: Keys.accentID).map { ModelAccentCatalog.resolve($0).id } ?? migrated.accentID
         let savedAppearance = defaults?.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .system
-        let savedAccent = defaults?.string(forKey: Keys.accentPreference).flatMap(AccentPreference.init(rawValue:)) ?? .system
+        let savedAccentPref = defaults?.string(forKey: Keys.accentPreference).flatMap(AccentPreference.init(rawValue:)) ?? .system
         let savedKeep = defaults?.object(forKey: Keys.keepInMenuBar) as? Bool ?? true
         let savedFont = defaults?.string(forKey: Keys.replyFont).map(ReplyFont.init(persistedRawValue:)) ?? .system
         let savedCustomFont = defaults?.string(forKey: Keys.customReplyFontName) ?? ""
@@ -217,18 +232,23 @@ final class AppPreferences {
         } else {
             savedIdleTimeout = 600
         }
-        let savedCallName = defaults?.string(forKey: Keys.userCallName) ?? ""
-        let savedCustomPrompt = defaults?.string(forKey: Keys.customSystemPrompt) ?? ""
         let savedPreset = defaults?.string(forKey: Keys.preset).flatMap(RunPreset.init(rawValue:)) ?? .balanced
         let savedTuning = defaults?.data(forKey: Keys.tuningParams)
             .flatMap { try? JSONDecoder().decode(DuplexTuningParams.self, from: $0) }
             ?? .forPreset(savedPreset)
 
-        if let t = launch.flagValue("-theme") {
-            themeFromLaunch = true
-            self.themeID = ThemeCatalog.resolve(t).id
+        if let s = launch.flagValue("-surface") ?? launch.flagValue("-theme") {
+            surfaceFromLaunch = true
+            let resolved = SurfaceCatalog.all.contains { $0.id == s } ? s : ThemeCatalog.migrateLegacyThemeID(s).surfaceID
+            self.surfaceID = SurfaceCatalog.resolve(resolved).id
         } else {
-            self.themeID = savedTheme
+            self.surfaceID = savedSurface
+        }
+        if let c = launch.flagValue("-accent-color") {
+            accentColorFromLaunch = true
+            self.accentID = ModelAccentCatalog.resolve(c).id
+        } else {
+            self.accentID = savedAccentID
         }
         if let a = launch.flagValue("-appearance").flatMap(AppAppearance.init(rawValue:)) {
             appearanceFromLaunch = true
@@ -240,20 +260,24 @@ final class AppPreferences {
             accentFromLaunch = true
             self.accentPreference = acc
         } else {
-            self.accentPreference = savedAccent
+            self.accentPreference = savedAccentPref
         }
+
         self.keepInMenuBar = savedKeep
         self.appLanguage = defaults?.string(forKey: Keys.appLanguage) ?? "zh-Hans"
         self.launchAtLogin = defaults?.object(forKey: Keys.launchAtLogin) as? Bool ?? false
         self.replyFont = savedFont
         self.customReplyFontName = savedCustomFont
+        self.showsContextRing = defaults?.object(forKey: Keys.showsContextRing) as? Bool ?? false
+        self.showsLoadHairline = defaults?.object(forKey: Keys.showsLoadHairline) as? Bool ?? false
+        self.customContextShortcut = defaults?.string(forKey: Keys.customContextShortcut) ?? ""
         self.defaultTemporary = savedTemporary
         self.autoLoadLastModelOnLaunch = defaults?.bool(forKey: Keys.autoLoadLastModelOnLaunch) ?? false
         self.autoShowCompanionInBackground = savedAutoCompanion
         self.preventDisplaySleepDuringLive = savedPreventSleep
         self.idleTimeoutSeconds = savedIdleTimeout
-        self.userCallName = savedCallName
-        self.customSystemPrompt = savedCustomPrompt
+        self.userCallName = defaults?.string(forKey: Keys.userCallName) ?? ""
+        self.customSystemPrompt = defaults?.string(forKey: Keys.customSystemPrompt) ?? ""
         self.replyLanguagePreference = defaults?.string(forKey: Keys.replyLanguagePreference) ?? "跟随输入"
         self.selectedPresetVoice = defaults?.string(forKey: Keys.selectedPresetVoice) ?? "温和自然"
         self.selectedPersonaID = defaults?.string(forKey: Keys.selectedPersonaID) ?? "companion"
@@ -263,17 +287,16 @@ final class AppPreferences {
         self.interruptionMode = defaults?.string(forKey: Keys.interruptionMode) ?? "manual"
         self.proactiveCooldownSeconds = defaults?.object(forKey: Keys.proactiveCooldownSeconds) as? Int ?? 45
         self.systemAudioCoListenMode = defaults?.string(forKey: Keys.systemAudioCoListenMode) ?? "app"
-        self.rollingReplayEnabled = defaults?.object(forKey: Keys.rollingReplayEnabled) as? Bool ?? false
-        self.rollingReplaySystemAudio = defaults?.object(forKey: Keys.rollingReplaySystemAudio) as? Bool ?? true
-        self.rollingReplayMic = defaults?.object(forKey: Keys.rollingReplayMic) as? Bool ?? false
-        self.rollingReplayWindowSec = defaults?.object(forKey: Keys.rollingReplayWindowSec) as? Int ?? 30
         self.idleAutoUnloadMinutes = defaults?.object(forKey: Keys.idleAutoUnloadMinutes) as? Int ?? 30
         self.batteryPowerSaveOnUnplugged = defaults?.object(forKey: Keys.batteryPowerSaveOnUnplugged) as? Bool ?? false
+        self.externalImportCopiesToManaged = defaults?.object(forKey: Keys.externalImportCopiesToManaged) as? Bool ?? true
         self.routingMode = defaults?.string(forKey: Keys.routingMode) ?? "auto"
         self.defaultDeepThinking = defaults?.object(forKey: Keys.defaultDeepThinking) as? Bool ?? false
         self.offlineMode = defaults?.object(forKey: Keys.offlineMode) as? Bool ?? false
-        self.appLockEnabled = defaults?.object(forKey: Keys.appLockEnabled) as? Bool ?? false
+        let savedAppLock = defaults?.object(forKey: Keys.appLockEnabled) as? Bool ?? false
+        self.appLockEnabled = savedAppLock
         self.appLockTimeoutMinutes = defaults?.object(forKey: Keys.appLockTimeoutMinutes) as? Int ?? 5
+        self.isAppLocked = launch.contains("-locked") || (savedAppLock && !(launch.contains("-sim") || launch.contains("-fake")))
         self.retainUserMicAudio = defaults?.object(forKey: Keys.retainUserMicAudio) as? Bool ?? true
         self.retainModelVoiceAudio = defaults?.object(forKey: Keys.retainModelVoiceAudio) as? Bool ?? true
         self.retainSystemCoListenAudio = defaults?.object(forKey: Keys.retainSystemCoListenAudio) as? Bool ?? true
@@ -285,6 +308,11 @@ final class AppPreferences {
         self.spotlightIndexEnabled = defaults?.object(forKey: Keys.spotlightIndexEnabled) as? Bool ?? false
         self.iCloudSyncEnabled = defaults?.object(forKey: Keys.iCloudSyncEnabled) as? Bool ?? false
         self.iCloudSyncScope = defaults?.string(forKey: Keys.iCloudSyncScope) ?? "lightweight"
+        let savedPins = defaults?.stringArray(forKey: Keys.pinnedConversationIDs) ?? []
+        self.pinnedConversationIDs = Set(savedPins.compactMap(UUID.init(uuidString:)))
+        self.hasCompletedOnboarding = launch.contains("-onboarding")
+            ? false
+            : (defaults?.object(forKey: Keys.hasCompletedOnboarding) as? Bool ?? true)
         self.preset = savedPreset
         self.tuningParams = savedTuning
     }
@@ -303,10 +331,12 @@ final class AppPreferences {
     }
 
     func resetToDefaults() {
-        themeFromLaunch = false
+        surfaceFromLaunch = false
+        accentColorFromLaunch = false
         appearanceFromLaunch = false
         accentFromLaunch = false
-        themeID = ThemeCatalog.defaultID
+        surfaceID = SurfaceCatalog.defaultID
+        accentID = ModelAccentCatalog.defaultID
         appearance = .system
         accentPreference = .system
         keepInMenuBar = true
@@ -314,6 +344,9 @@ final class AppPreferences {
         launchAtLogin = false
         replyFont = .system
         customReplyFontName = ""
+        showsContextRing = false
+        showsLoadHairline = false
+        customContextShortcut = ""
         defaultTemporary = false
         autoLoadLastModelOnLaunch = false
         autoShowCompanionInBackground = true
@@ -328,17 +361,15 @@ final class AppPreferences {
         interruptionMode = "manual"
         proactiveCooldownSeconds = 45
         systemAudioCoListenMode = "app"
-        rollingReplayEnabled = false
-        rollingReplaySystemAudio = true
-        rollingReplayMic = false
-        rollingReplayWindowSec = 30
         idleAutoUnloadMinutes = 30
         batteryPowerSaveOnUnplugged = false
+        externalImportCopiesToManaged = true
         routingMode = "auto"
         defaultDeepThinking = false
         offlineMode = false
         appLockEnabled = false
         appLockTimeoutMinutes = 5
+        isAppLocked = false
         retainUserMicAudio = true
         retainModelVoiceAudio = true
         retainSystemCoListenAudio = true
@@ -350,6 +381,7 @@ final class AppPreferences {
         spotlightIndexEnabled = false
         iCloudSyncEnabled = false
         iCloudSyncScope = "lightweight"
+        pinnedConversationIDs = []
         preset = .balanced
         tuningParams = .forPreset(.balanced)
         saveShowsTechInfo(true)
@@ -375,6 +407,7 @@ struct MiniCPMApp: App {
     @State private var companion = MacCompanionPanelController()
     @State private var lifecycleMonitor = MacSystemLifecycleMonitor()
     @State private var settingsRouter = SettingsNavigationRouter()
+    @State private var showcase: ReviewShowcaseState
     @State private var showsMenuBarItem = true
 
     init() {
@@ -384,6 +417,7 @@ struct MiniCPMApp: App {
         let initialPrefs = AppPreferences(launch: launch, defaults: defaults)
         _prefs = State(initialValue: initialPrefs)
         _savedModels = State(initialValue: SavedModelDirectoryStore(defaults: defaults))
+        _showcase = State(initialValue: ReviewShowcaseState(enabled: isSimulation))
 
         let initialCompanion = MacCompanionPanelController()
         initialCompanion.autoShowInBackground = initialPrefs.autoShowCompanionInBackground
@@ -469,14 +503,16 @@ struct MiniCPMApp: App {
                 savedModels: savedModels,
                 companion: companion,
                 workspace: workspace,
-                settingsRouter: settingsRouter
+                settingsRouter: settingsRouter,
+                showcase: showcase
             )
-            .minicpmTheme(themeID: prefs.themeID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
+            .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
             .onChange(of: prefs.keepInMenuBar, initial: true) { _, keeps in
                 showsMenuBarItem = keeps
                 MiniCPMAppDelegate.keepsRunningInMenuBar = keeps
             }
-            .onChange(of: prefs.themeID, initial: true) { _, _ in syncCompanionTheme() }
+            .onChange(of: prefs.surfaceID, initial: true) { _, _ in syncCompanionTheme() }
+            .onChange(of: prefs.accentID, initial: true) { _, _ in syncCompanionTheme() }
             .onChange(of: prefs.appearance, initial: true) { _, _ in syncCompanionTheme() }
             .onChange(of: prefs.accentPreference, initial: true) { _, _ in syncCompanionTheme() }
             .onChange(of: store.showsTechInfo) { _, next in
@@ -496,9 +532,6 @@ struct MiniCPMApp: App {
             }
             .onChange(of: prefs.iCloudSyncEnabled, initial: true) { _, next in
                 store.backupOn = next
-            }
-            .onChange(of: prefs.rollingReplayEnabled) { _, _ in
-                companion.syncSpaceBehavior()
             }
             .onChange(of: store.idleTimeoutSeconds) { _, next in
                 if prefs.idleTimeoutSeconds != next { prefs.idleTimeoutSeconds = next }
@@ -521,21 +554,24 @@ struct MiniCPMApp: App {
         }
         .defaultSize(width: 1200, height: 780)
         .defaultLaunchBehavior(.presented)
-        .commands { MiniCPMCommands(companion: companion, store: store, prefs: prefs, workspace: workspace) }
+        .restorationBehavior(.disabled)
+        .commands { MiniCPMCommands(companion: companion, store: store, prefs: prefs, workspace: workspace, settingsRouter: settingsRouter) }
 
         Window("诊断与性能", id: "performance-monitor") {
             PerformanceMonitorView(store: store)
-                .minicpmTheme(themeID: prefs.themeID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
+                .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
         }
-        .defaultSize(width: 820, height: 780)
+        .defaultSize(width: 860, height: 740)
         .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
 
         Window("本地隐私脱敏", id: "local-redaction") {
             LocalRedactionStandaloneHost(isTemporary: store.isTemporary)
-                .minicpmTheme(themeID: prefs.themeID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
+                .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
         }
-        .defaultSize(width: 680, height: 540)
+        .defaultSize(width: 680, height: 560)
         .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
 
         Settings {
             MacSettingsView(
@@ -547,18 +583,18 @@ struct MiniCPMApp: App {
                 workspace: workspace,
                 settingsRouter: settingsRouter
             )
-            .minicpmTheme(themeID: prefs.themeID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
+            .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
         }
 
         MenuBarExtra("Sideband", systemImage: "waveform", isInserted: $showsMenuBarItem) {
-            MacMenuBarView(store: store, companion: companion, prefs: prefs)
-                .minicpmTheme(themeID: prefs.themeID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
+            MacMenuBarView(store: store, companion: companion, prefs: prefs, settingsRouter: settingsRouter)
+                .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
         }
         .menuBarExtraStyle(.window)
     }
 
     private func syncCompanionTheme() {
-        companion.updateTheme(themeID: prefs.themeID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
+        companion.updateTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
     }
 }
 
@@ -577,10 +613,12 @@ private struct LocalRedactionStandaloneHost: View {
 
 private struct MiniCPMCommands: Commands {
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     let companion: MacCompanionPanelController
     let store: DuplexSessionStore
     let prefs: AppPreferences
     let workspace: MacWorkspaceController
+    let settingsRouter: SettingsNavigationRouter
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
@@ -606,13 +644,16 @@ private struct MiniCPMCommands: Commands {
                         openWindow(id: "local-redaction")
                         NSApp.activate()
                     },
+                    onOpenModelLibrary: {
+                        settingsRouter.requestedPage = .models
+                        openSettings()
+                        NSApp.activate()
+                    },
                     onQuickScreenshot: {
                         Task {
-                            do {
-                                try await workspace.captureCompanionFrame()
-                            } catch is CancellationError {
-                            } catch {
-                            }
+                            do { try await workspace.captureCompanionFrame() }
+                            catch is CancellationError {}
+                            catch {}
                         }
                     }
                 )

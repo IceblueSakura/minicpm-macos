@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import MiniCPMDesign
 import MiniCPMDuplexCore
@@ -13,8 +14,11 @@ struct TurnComposerView: View {
     let onOpenLocalRedaction: (() -> Void)?
     let onOpenVideoPreview: ((String) -> Void)?
     let isDeepThinking: Binding<Bool>?
+    let showsContextRing: Bool
+    let showsLoadHairline: Bool
+    let quotedText: Binding<String?>?
     let onFailure: (String?) -> Void
-    @FocusState private var editorFocused: Bool
+
     @State private var showsAttachmentPicker = false
     @State private var showsVideoPicker = false
     @State private var attachmentTask: Task<Void, Never>?
@@ -30,6 +34,9 @@ struct TurnComposerView: View {
         onOpenLocalRedaction: (() -> Void)? = nil,
         onOpenVideoPreview: ((String) -> Void)? = nil,
         isDeepThinking: Binding<Bool>? = nil,
+        showsContextRing: Bool = false,
+        showsLoadHairline: Bool = false,
+        quotedText: Binding<String?>? = nil,
         onFailure: @escaping (String?) -> Void
     ) {
         self.store = store
@@ -39,6 +46,9 @@ struct TurnComposerView: View {
         self.onOpenLocalRedaction = onOpenLocalRedaction
         self.onOpenVideoPreview = onOpenVideoPreview
         self.isDeepThinking = isDeepThinking
+        self.showsContextRing = showsContextRing
+        self.showsLoadHairline = showsLoadHairline
+        self.quotedText = quotedText
         self.onFailure = onFailure
     }
 
@@ -46,13 +56,66 @@ struct TurnComposerView: View {
         isDeepThinking ?? $localDeepThinking
     }
 
+    private var editorHeight: CGFloat {
+        let lines = max(1, min(5, store.draftText.split(separator: "\n", omittingEmptySubsequences: false).count))
+        return CGFloat(lines) * 19 + 8
+    }
+
+    private var contextFraction: Double {
+        if let kv = store.latestKv, kv.capacity > 0 {
+            return Double(kv.used) / Double(kv.capacity)
+        }
+        let estimatedTokens = store.timeline.count * 120 + store.draftText.count / 2
+        return min(1, Double(estimatedTokens) / Double(max(1, store.params.nCtx)))
+    }
+
+    private var contextTooltip: String {
+        if let kv = store.latestKv, kv.capacity > 0 {
+            let pct = Int((Double(kv.used) / Double(kv.capacity) * 100).rounded())
+            return "上下文占用 \(kv.used.formatted()) / \(kv.capacity.formatted()) (\(pct)%)"
+        }
+        let pct = Int((contextFraction * 100).rounded())
+        return "上下文估算占用约 \(pct)%（上限 \(store.params.nCtx.formatted())）"
+    }
+
+    private var loadHairlineState: (fraction: Double, severity: LoadHairlineBar.Severity, tooltip: String) {
+        let fit = store.memoryFit(for: store.selectedModel)
+        let used = InstrumentText.residentHelperBytes(for: store.selectedModel, in: store) ?? fit.estimatedTotalBytes
+        let ratio = fit.safeBudgetBytes > 0 ? min(1, Double(used) / Double(fit.safeBudgetBytes)) : 0.25
+        let severity: LoadHairlineBar.Severity = switch store.currentPressure {
+        case .critical: .critical
+        case .serious, .fair: .elevated
+        case .nominal: ratio >= 0.85 ? .elevated : .nominal
+        }
+        return (ratio, severity, "系统负载：\(store.currentPressure.instrumentLabel) · 内存水位 \(Int((ratio * 100).rounded()))%")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let quote = quotedText?.wrappedValue, !quote.isEmpty {
+                HStack(spacing: 8) {
+                    Rectangle().fill(theme.jade).frame(width: 2)
+                    Text("引用追问：\(quote)")
+                        .font(.caption)
+                        .foregroundStyle(theme.ink2)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button { quotedText?.wrappedValue = nil } label: {
+                        Image(systemName: "xmark").font(.caption2)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(theme.ink3)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(theme.sunken, in: .rect(cornerRadius: 8, style: .continuous))
+            }
+
             if !store.draftAttachments.isEmpty || !draftVideoNames.isEmpty || hasContextChips {
                 ScrollView(.horizontal) {
                     HStack(spacing: 7) {
                         if hasContextChips {
-                            contextChip(icon: "doc.on.clipboard", title: "当前现场快照") {
+                            contextChip(icon: "doc.on.clipboard", title: "当前现场快照（仅内存）") {
                                 hasContextChips = false
                             }
                         }
@@ -62,8 +125,7 @@ struct TurnComposerView: View {
                                     onOpenVideoPreview?(name)
                                 } label: {
                                     HStack(spacing: 5) {
-                                        Image(systemName: "film")
-                                            .foregroundStyle(theme.jade)
+                                        Image(systemName: "film").foregroundStyle(theme.jade)
                                         Text(name).font(.caption).foregroundStyle(theme.ink).lineLimit(1)
                                     }
                                 }
@@ -72,23 +134,37 @@ struct TurnComposerView: View {
                                 Button {
                                     draftVideoNames.removeAll { $0 == name }
                                 } label: {
-                                    Image(systemName: "xmark").font(.caption2.weight(.semibold)).frame(width: 20, height: 20)
+                                    Image(systemName: "xmark").font(.caption2.weight(.semibold)).frame(width: 18, height: 18)
                                 }
                                 .buttonStyle(.plain).foregroundStyle(theme.ink2)
                             }
                             .padding(.horizontal, 8).padding(.vertical, 5)
-                            .background(theme.sunken, in: .rect(cornerRadius: 8))
+                            .background(theme.sunken, in: .rect(cornerRadius: 8, style: .continuous))
                         }
                         ForEach(store.draftAttachments) { attachment in draftCard(attachment) }
                     }
                 }
                 .scrollIndicators(.hidden)
             }
+
+            MultilineComposerEditor(
+                text: $store.draftText,
+                placeholder: store.isTemporary
+                    ? "临时对话（不落盘、不读偏好）… 回车发送，Shift+回车换行"
+                    : "输入问题，或拖入图片 / PDF / 视频… 回车发送，Shift+回车换行",
+                isEnabled: !store.isGeneratingTurn,
+                onSubmit: send,
+                onPasteImage: { bytes in
+                    _ = attach([.image(bytes, filename: "粘贴图片")])
+                }
+            )
+            .frame(height: editorHeight)
+
             HStack(spacing: 8) {
                 Menu {
                     Button("图片或 PDF", systemImage: "photo.on.rectangle") { showsAttachmentPicker = true }
                     Button("本地视频", systemImage: "film") { showsVideoPicker = true }
-                    Button(hasContextChips ? "移除桌面预览" : "附桌面预览", systemImage: "macwindow.badge.plus") {
+                    Button(hasContextChips ? "移除桌面现场预览" : "附当前现场预览", systemImage: "macwindow.badge.plus") {
                         hasContextChips.toggle()
                     }
                     if let onOpenLocalRedaction {
@@ -108,55 +184,86 @@ struct TurnComposerView: View {
                         }
                     }
                 } label: {
-                    Label("添加附件与工具", systemImage: "paperclip").labelStyle(.iconOnly)
+                    Label("添加附件", systemImage: "plus")
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .tint(theme.ink)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 22)
+                .background(Color.primary.opacity(0.07), in: .capsule)
+                .fixedSize()
                 .disabled(attachmentTask != nil || store.isGeneratingTurn)
+                .help("添加图片、PDF、视频、现场预览或打开隐私脱敏")
 
-                TextField("输入问题，或拖入图片 / PDF / 视频…", text: $store.draftText)
-                    .textFieldStyle(.plain).focused($editorFocused).onSubmit(send)
-
-                if attachmentTask != nil { ProgressView().controlSize(.small).accessibilityLabel("正在添加附件") }
-
-                Button {
+                Button(deepThinkingBinding.wrappedValue ? "深思" : "快答") {
                     deepThinkingBinding.wrappedValue.toggle()
-                } label: {
-                    Text(deepThinkingBinding.wrappedValue ? "深思" : "快答")
-                        .font(.caption.weight(.medium))
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(deepThinkingBinding.wrappedValue ? theme.jadeSoft : theme.sunken, in: .capsule)
-                        .foregroundStyle(deepThinkingBinding.wrappedValue ? theme.jade : theme.ink2)
                 }
-                .buttonStyle(.plain)
+                .minicpmSecondaryPill(highlighted: deepThinkingBinding.wrappedValue)
                 .help("在快答（低延迟省电）与深思（复杂推理）间切换")
 
                 Button {
                     onFailure("离线语音转文字输入（SpeechAnalyzer）将在实机权限与管线验证后接入。")
                 } label: {
-                    Image(systemName: "mic")
-                        .foregroundStyle(theme.ink2)
+                    Label("说话输入", systemImage: "mic").labelStyle(.iconOnly)
                 }
-                .buttonStyle(.plain)
+                .minicpmSecondaryPill()
                 .help("离线说话输入（待实测接入）")
 
-                if store.isGeneratingTurn {
-                    Button("停止生成", systemImage: "stop.fill") { Task { await store.cancelTurnGeneration() } }
-                        .labelStyle(.iconOnly).buttonStyle(.bordered).help("停止生成")
-                } else {
-                    Button("发送", action: send).minicpmProminentPill().disabled(!canSend)
-                        .help(store.capabilities.allows(.turnBasedText) ? "发送草稿" : "当前推理环境不支持文字对话")
+                if attachmentTask != nil {
+                    ProgressView().controlSize(.small).accessibilityLabel("正在添加附件")
                 }
+
+                Spacer(minLength: 6)
+
+                if showsContextRing {
+                    ContextUsageRing(fraction: contextFraction, tooltip: contextTooltip)
+                }
+
                 if store.capabilities.engine.contains(.liveVoice), store.capabilities.platformVerified.contains(.liveVoice) {
-                    Button("开始实时", systemImage: "waveform", action: startLive)
-                        .buttonStyle(.bordered).disabled(!canRequestLive)
+                    Button {
+                        startLive()
+                    } label: {
+                        Label("开始实时", systemImage: "waveform")
+                    }
+                    .minicpmSecondaryPill()
+                    .disabled(!canRequestLive)
+                }
+
+                if store.isGeneratingTurn {
+                    Button {
+                        Task { await store.cancelTurnGeneration() }
+                    } label: {
+                        Label("停止", systemImage: "stop.fill")
+                    }
+                    .minicpmDangerPill()
+                    .help("停止生成")
+                } else {
+                    Button("发送", action: send)
+                        .minicpmProminentPill()
+                        .disabled(!canSend)
+                        .help(store.capabilities.allows(.turnBasedText) ? "发送草稿 (↩)" : "当前推理环境不支持文字对话")
                 }
             }
+            .controlSize(.small)
+
+            if showsLoadHairline {
+                let load = loadHairlineState
+                LoadHairlineBar(fraction: load.fraction, severity: load.severity, tooltip: load.tooltip)
+                    .padding(.top, 2)
+            }
         }
-        .font(.callout).foregroundStyle(theme.ink)
-        .padding(12).glassEffect(.regular, in: .rect(cornerRadius: 18))
-        .background {
-            WorkspaceImagePaste(composerHasFocus: editorFocused) { bytes in
-                attach([.image(bytes, filename: "粘贴图片")])
+        .font(.callout)
+        .foregroundStyle(theme.ink)
+        .padding(.horizontal, 14)
+        .padding(.top, 11)
+        .padding(.bottom, showsLoadHairline ? 7 : 11)
+        .glassEffect(.regular, in: .rect(cornerRadius: 18, style: .continuous))
+        .overlay {
+            if store.isTemporary {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(theme.amber.opacity(0.75), style: StrokeStyle(lineWidth: 1, dash: [6, 4]))
+                    .allowsHitTesting(false)
             }
         }
         .fileImporter(isPresented: $showsAttachmentPicker, allowedContentTypes: [.image, .pdf], allowsMultipleSelection: true) { result in
@@ -180,12 +287,12 @@ struct TurnComposerView: View {
             Image(systemName: icon).font(.caption).foregroundStyle(theme.jade)
             Text(title).font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
             Button(action: onRemove) {
-                Image(systemName: "xmark").font(.caption2.weight(.semibold)).frame(width: 20, height: 20)
+                Image(systemName: "xmark").font(.caption2.weight(.semibold)).frame(width: 18, height: 18)
             }
             .buttonStyle(.plain).foregroundStyle(theme.ink2)
         }
         .padding(.horizontal, 8).padding(.vertical, 5)
-        .background(theme.sunken, in: .rect(cornerRadius: 8))
+        .background(theme.sunken, in: .rect(cornerRadius: 8, style: .continuous))
     }
 
     private func draftCard(_ attachment: TurnAttachment) -> some View {
@@ -197,11 +304,8 @@ struct TurnComposerView: View {
                 .buttonStyle(.plain).accessibilityHint("发出前预览原图")
                 Text(attachment.filename).font(.caption).foregroundStyle(theme.ink2).lineLimit(1).frame(maxWidth: 110)
                 if let onOpenAnnotate {
-                    Button {
-                        onOpenAnnotate(attachment)
-                    } label: {
-                        Image(systemName: "pencil.tip.crop.circle")
-                            .font(.caption)
+                    Button { onOpenAnnotate(attachment) } label: {
+                        Image(systemName: "pencil.tip.crop.circle").font(.caption)
                     }
                     .buttonStyle(.plain).foregroundStyle(theme.jade)
                     .help("极简圈注指代")
@@ -210,12 +314,13 @@ struct TurnComposerView: View {
                 WorkspaceDocumentCard(attachment: attachment)
             }
             Button { remove(attachment) } label: {
-                Image(systemName: "xmark").font(.caption2.weight(.semibold)).frame(width: 24, height: 24)
+                Image(systemName: "xmark").font(.caption2.weight(.semibold)).frame(width: 22, height: 22)
             }
             .buttonStyle(.plain).foregroundStyle(theme.ink2).accessibilityLabel("移除 \(attachment.filename)")
             .disabled(store.isGeneratingTurn)
         }
-        .padding(4).background(theme.sunken, in: .rect(cornerRadius: 8))
+        .padding(4)
+        .background(theme.sunken, in: .rect(cornerRadius: 8, style: .continuous))
     }
 
     private var canSend: Bool {
@@ -231,6 +336,10 @@ struct TurnComposerView: View {
 
     private func send() {
         guard canSend else { return }
+        if let quote = quotedText?.wrappedValue, !quote.isEmpty {
+            store.draftText = "> \(quote)\n\n\(store.draftText)"
+            quotedText?.wrappedValue = nil
+        }
         run { try await store.sendDraftMessage() }
     }
 

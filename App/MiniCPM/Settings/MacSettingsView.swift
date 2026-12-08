@@ -9,7 +9,7 @@ struct MacSettingsView: View {
         case general = "通用"
         case appearance = "外观"
         case voicePersona = "声音与人设"
-        case liveReplay = "实时与回录"
+        case liveSession = "实时会话"
         case models = "模型与运行"
         case privacySecurity = "隐私与安全"
         case dataSync = "数据与同步"
@@ -22,7 +22,7 @@ struct MacSettingsView: View {
             case .general: "gearshape"
             case .appearance: "paintpalette"
             case .voicePersona: "person.wave.2"
-            case .liveReplay: "waveform"
+            case .liveSession: "waveform"
             case .models: "cpu"
             case .privacySecurity: "checkmark.shield"
             case .dataSync: "externaldrive.badge.icloud"
@@ -45,20 +45,19 @@ struct MacSettingsView: View {
     @Bindable var settingsRouter: SettingsNavigationRouter
 
     var body: some View {
-        HStack(spacing: 0) {
+        NavigationSplitView(columnVisibility: .constant(.all)) {
             List(Page.allCases, selection: $page) { item in
                 Label(item.rawValue, systemImage: item.symbolName)
                     .tag(item)
             }
             .listStyle(.sidebar)
-            .frame(width: 192)
-
-            Divider()
-
+            .navigationSplitViewColumnWidth(min: 184, ideal: 196, max: 216)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
             detailContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .navigationTitle(page.rawValue)
         }
-        .navigationTitle(page.rawValue)
         .frame(minWidth: 740, idealWidth: 800, maxWidth: 940, minHeight: 620, idealHeight: 660)
         .alert("操作未完成", isPresented: Binding(
             get: { actionErrorMessage != nil },
@@ -89,9 +88,6 @@ struct MacSettingsView: View {
         }
         .onChange(of: prefs.iCloudSyncEnabled) { _, next in
             store.backupOn = next
-        }
-        .onChange(of: prefs.rollingReplayEnabled) { _, _ in
-            companion.syncSpaceBehavior()
         }
         .onChange(of: store.idleTimeoutSeconds) { _, next in
             if prefs.idleTimeoutSeconds != next { prefs.idleTimeoutSeconds = next }
@@ -131,7 +127,7 @@ struct MacSettingsView: View {
                 onResetDefaultVoice: { runVoice { try await MacDesktopActions.resetDefaultVoice(store: store) } },
                 onReportError: { actionErrorMessage = $0 }
             )
-        case .liveReplay:
+        case .liveSession:
             LiveSessionSettingsPage(
                 prefs: prefs,
                 store: store,
@@ -231,6 +227,10 @@ struct MacSettingsView: View {
                 openWindow(id: "local-redaction")
                 NSApp.activate()
             },
+            onOpenModelLibrary: {
+                page = .models
+            },
+            onChooseModelDirectory: chooseModelDirectory,
             onQuickScreenshot: {
                 Task {
                     do {

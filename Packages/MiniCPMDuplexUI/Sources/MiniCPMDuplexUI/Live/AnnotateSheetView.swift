@@ -50,6 +50,7 @@ public struct AnnotateSheetView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .controlSize(.small)
                 .labelsHidden()
                 .frame(width: 180)
 
@@ -95,10 +96,7 @@ public struct AnnotateSheetView: View {
                 }
             }
             .frame(minWidth: 540, minHeight: 340)
-            .background(theme.raised, in: .rect(cornerRadius: 10))
-            .overlay {
-                RoundedRectangle(cornerRadius: 10).strokeBorder(theme.line, lineWidth: 1)
-            }
+            .sidebandCard(cornerRadius: 10, fill: theme.raised, borderColor: theme.line)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 2)
@@ -137,12 +135,14 @@ public struct AnnotateSheetView: View {
                 Spacer()
                 Button("取消") { dismiss() }
                     .buttonStyle(.bordered)
+                    .controlSize(.regular)
                     .keyboardShortcut(.cancelAction)
                 Button("应用圈注（\(strokes.count) 处）") {
                     onApply?(strokes.count)
                     dismiss()
                 }
                 .minicpmProminentPill()
+                .controlSize(.regular)
             }
         }
         .padding(18)

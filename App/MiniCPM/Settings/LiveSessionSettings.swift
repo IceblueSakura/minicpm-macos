@@ -93,36 +93,6 @@ struct LiveSessionSettingsPage: View {
             }
 
             Section {
-                Toggle("开启短时纯内存音频回录（待实测）", isOn: $prefs.rollingReplayEnabled)
-
-                if prefs.rollingReplayEnabled {
-                    Text("仅在内存中循环暂存最近 \(prefs.rollingReplayWindowSec) 秒声音，不写盘；待命时常亮提示灯，进入实时通话自动移交采集权。")
-                        .font(.caption)
-                        .foregroundStyle(theme.amber)
-
-                    Toggle("录制应用 / 系统播放声音（默认）", isOn: $prefs.rollingReplaySystemAudio)
-                        .onChange(of: prefs.rollingReplaySystemAudio) { _, next in
-                            if !next && !prefs.rollingReplayMic { prefs.rollingReplayEnabled = false }
-                        }
-                    Toggle("同时包含麦克风（需单独开启）", isOn: $prefs.rollingReplayMic)
-                        .onChange(of: prefs.rollingReplayMic) { _, next in
-                            if !next && !prefs.rollingReplaySystemAudio { prefs.rollingReplayEnabled = false }
-                        }
-
-                    Picker("缓冲窗口", selection: $prefs.rollingReplayWindowSec) {
-                        Text("15 秒").tag(15)
-                        Text("30 秒（默认）").tag(30)
-                        Text("60 秒").tag(60)
-                    }
-                    .pickerStyle(.segmented)
-                }
-            } header: {
-                Text("短时音频回录（默认关闭）")
-            } footer: {
-                Text("未经主动提问不写盘、不送模；锁屏、来电或退出即清空。")
-            }
-
-            Section {
                 Picker("主动提醒冷却", selection: $prefs.proactiveCooldownSeconds) {
                     Text("克制 · 45 秒（默认）").tag(45)
                     Text("积极 · 12 秒").tag(12)

@@ -3,27 +3,30 @@ import MiniCPMDesign
 import MiniCPMDuplexCore
 import SwiftUI
 
-/// The main minimalist two-column conversation workspace (no right-side inspector; deep metrics live in `⌥⌘P`).
+public enum WorkspaceDisplayMode: String, Hashable, Sendable {
+    case conversation
+    case flow
+}
+
+/// The main minimalist two-column conversation workspace (no right-side inspector, no duplicate second header bar;
+/// single native macOS 26 Toolbar lives in `MacMainWindowView`, deep metrics live in `⌥⌘P`).
 public struct LiveWorkspaceView: View {
     @Environment(\.minicpmTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var showsModelSwitcher = false
-    @State private var showsPrivacyPopover = false
+    @Binding private var displayMode: WorkspaceDisplayMode
+    @Binding private var showsModelSwitcher: Bool
     @State private var showsLocalRedaction = false
+    @State private var showsPermissionPrePrompt = false
     @State private var annotateTitle: String?
     @State private var videoTimestampTitle: String?
     @State private var failure: String?
-    @State private var displayMode: DisplayMode = .conversation
     @State private var scrollTarget: UUID?
     @State private var lightbox: MediaLightboxSelection?
-    private enum DisplayMode: Hashable { case conversation, flow }
+
     private let store: DuplexSessionStore
     private let onChooseModelDirectory: () -> Void
     private let onToggleCompanionHUD: () -> Void
-    private let onOpenModelSwitcher: (() -> Void)?
     private let onOpenModelLibrary: (() -> Void)?
-    private let onOpenPerformanceMonitor: (() -> Void)?
-    private let onOpenPrivacySettings: (() -> Void)?
     private let onOpenLocalRedaction: (() -> Void)?
     private let onCaptureHDScreenFrame: (() async throws -> Data)?
     private let onChooseHDImageFrame: (() async throws -> Data)?
@@ -33,7 +36,6 @@ public struct LiveWorkspaceView: View {
     private let activePersonaTitle: String
     private let availablePersonaTitles: [String]
     private let onSelectPersona: ((String) -> Void)?
-    private let iCloudSyncEnabled: Bool
     private let savedModelFolderName: String?
     private let onLoadSavedModel: (() -> Void)?
     private let onReloadModel: (() -> Void)?
@@ -42,15 +44,20 @@ public struct LiveWorkspaceView: View {
     private let mediaBridge: WorkspaceMediaBridge
     private let replayBridge: WorkspaceReplayBridge
     private let modelSwitcherDirectories: ModelSwitcherDirectoryAccess
+    private let showsContextRing: Bool
+    private let showsLoadHairline: Bool
+    private let retainUserMicAudio: Bool
+    private let retainModelVoiceAudio: Bool
+    private let retainSystemCoListenAudio: Bool
+    private let showcase: ReviewShowcaseState
 
     public init(
         store: DuplexSessionStore,
+        displayMode: Binding<WorkspaceDisplayMode> = .constant(.conversation),
+        showsModelSwitcher: Binding<Bool> = .constant(false),
         onChooseModelDirectory: @escaping () -> Void,
         onToggleCompanionHUD: @escaping () -> Void,
-        onOpenModelSwitcher: (() -> Void)? = nil,
         onOpenModelLibrary: (() -> Void)? = nil,
-        onOpenPerformanceMonitor: (() -> Void)? = nil,
-        onOpenPrivacySettings: (() -> Void)? = nil,
         onOpenLocalRedaction: (() -> Void)? = nil,
         onCaptureHDScreenFrame: (() async throws -> Data)? = nil,
         onChooseHDImageFrame: (() async throws -> Data)? = nil,
@@ -60,7 +67,6 @@ public struct LiveWorkspaceView: View {
         activePersonaTitle: String = "日常伴侣",
         availablePersonaTitles: [String] = ["日常伴侣", "口语陪练", "文档导读", "看屏讨论搭档", "简洁直答"],
         onSelectPersona: ((String) -> Void)? = nil,
-        iCloudSyncEnabled: Bool = false,
         savedModelFolderName: String? = nil,
         onLoadSavedModel: (() -> Void)? = nil,
         onReloadModel: (() -> Void)? = nil,
@@ -69,15 +75,20 @@ public struct LiveWorkspaceView: View {
         onToggleReplay: (@MainActor (DualTrackRecordingRef) -> Void)? = nil,
         mediaBridge: WorkspaceMediaBridge = .init(),
         replayBridge: WorkspaceReplayBridge = .init(),
-        modelSwitcherDirectories: ModelSwitcherDirectoryAccess = .init()
+        modelSwitcherDirectories: ModelSwitcherDirectoryAccess = .init(),
+        showsContextRing: Bool = false,
+        showsLoadHairline: Bool = false,
+        retainUserMicAudio: Bool = true,
+        retainModelVoiceAudio: Bool = true,
+        retainSystemCoListenAudio: Bool = true,
+        showcase: ReviewShowcaseState = ReviewShowcaseState()
     ) {
         self.store = store
+        self._displayMode = displayMode
+        self._showsModelSwitcher = showsModelSwitcher
         self.onChooseModelDirectory = onChooseModelDirectory
         self.onToggleCompanionHUD = onToggleCompanionHUD
-        self.onOpenModelSwitcher = onOpenModelSwitcher
         self.onOpenModelLibrary = onOpenModelLibrary
-        self.onOpenPerformanceMonitor = onOpenPerformanceMonitor
-        self.onOpenPrivacySettings = onOpenPrivacySettings
         self.onOpenLocalRedaction = onOpenLocalRedaction
         self.onCaptureHDScreenFrame = onCaptureHDScreenFrame
         self.onChooseHDImageFrame = onChooseHDImageFrame
@@ -87,7 +98,6 @@ public struct LiveWorkspaceView: View {
         self.activePersonaTitle = activePersonaTitle
         self.availablePersonaTitles = availablePersonaTitles
         self.onSelectPersona = onSelectPersona
-        self.iCloudSyncEnabled = iCloudSyncEnabled
         self.savedModelFolderName = savedModelFolderName
         self.onLoadSavedModel = onLoadSavedModel
         self.onReloadModel = onReloadModel
@@ -98,33 +108,63 @@ public struct LiveWorkspaceView: View {
         if replay.toggleReplay == nil { replay.toggleReplay = onToggleReplay }
         self.replayBridge = replay
         self.modelSwitcherDirectories = modelSwitcherDirectories
+        self.showsContextRing = showsContextRing
+        self.showsLoadHairline = showsLoadHairline
+        self.retainUserMicAudio = retainUserMicAudio
+        self.retainModelVoiceAudio = retainModelVoiceAudio
+        self.retainSystemCoListenAudio = retainSystemCoListenAudio
+        self.showcase = showcase
     }
 
     public var body: some View {
         let scope = WorkspaceScope(store)
         let media = WorkspaceMediaAccess(bridge: mediaBridge, store: store, scope: scope)
-        let replay = WorkspaceReplayPresentation(bridge: replayBridge, progress: replayProgress,
-                                                  fallbackRecordingID: replayProgress?.recordingID ?? store.lastRecording?.id,
-                                                  fallbackSamples: replaySamples)
+        let replay = WorkspaceReplayPresentation(
+            bridge: replayBridge,
+            progress: replayProgress,
+            fallbackRecordingID: replayProgress?.recordingID ?? store.lastRecording?.id,
+            fallbackSamples: replaySamples,
+            retainUserMic: retainUserMicAudio,
+            retainModelVoice: retainModelVoiceAudio,
+            retainSystemAudio: retainSystemCoListenAudio
+        )
+
         VStack(spacing: 0) {
-            quietBar
-            InstrumentHairline()
             conversationScroll(media: media, replay: replay).id(scope)
-            VStack(alignment: .leading, spacing: 10) {
+
+            VStack(alignment: .leading, spacing: 8) {
                 WorkspaceStatusBanner(
                     store: store,
+                    showcase: showcase,
                     failure: $failure,
                     savedModelFolderName: savedModelFolderName,
                     onChooseModelDirectory: onChooseModelDirectory,
                     onLoadSavedModel: onLoadSavedModel,
-                    onReloadModel: onReloadModel
+                    onReloadModel: onReloadModel,
+                    onOpenPermissionPrePrompt: { showsPermissionPrePrompt = true }
                 )
+
                 if store.isViewingOtherConversationDuringLive {
                     ReadOnlyOtherLiveBar(store: store) { failure = $0 }
                 } else if store.isLiveNonEnded {
+                    if showcase.showsLiveHandoffSuggestion, store.lifecycle == .active {
+                        LiveHandoffSuggestionBar(
+                            targetModelName: ModelCatalog.text15B.displayName,
+                            reason: "长文档与精细文字处理",
+                            onHandoff: {
+                                showcase.showsLiveHandoffSuggestion = false
+                                Task {
+                                    await store.endLiveSession()
+                                    try? await store.switchModel(to: ModelCatalog.text15B)
+                                }
+                            },
+                            onDismiss: { showcase.showsLiveHandoffSuggestion = false }
+                        )
+                    }
                     LiveControlsBar(
                         store: store,
                         media: media,
+                        showcase: showcase,
                         onCaptureHDScreenFrame: onCaptureHDScreenFrame,
                         onChooseHDImageFrame: onChooseHDImageFrame,
                         onOpenAnnotate: { annotateTitle = "实时画面 · 圈注" },
@@ -142,6 +182,9 @@ public struct LiveWorkspaceView: View {
                         },
                         onOpenVideoPreview: { videoName in videoTimestampTitle = videoName },
                         isDeepThinking: isDeepThinking,
+                        showsContextRing: showsContextRing,
+                        showsLoadHairline: showsLoadHairline,
+                        quotedText: Bindable(showcase).quotedText,
                         onFailure: { failure = $0 }
                     )
                 } else {
@@ -155,8 +198,11 @@ public struct LiveWorkspaceView: View {
                     )
                 }
             }
-            .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 14)
-            .frame(maxWidth: 760).frame(maxWidth: .infinity)
+            .padding(.horizontal, 24)
+            .padding(.top, 6)
+            .padding(.bottom, 14)
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity)
             .id(scope)
         }
         .minicpmPaperBackground()
@@ -170,6 +216,9 @@ public struct LiveWorkspaceView: View {
         }
         .sheet(isPresented: $showsLocalRedaction) {
             LocalRedactionView(isStandaloneWindow: false, isTemporaryContext: store.isTemporary)
+        }
+        .sheet(isPresented: $showsPermissionPrePrompt) {
+            PermissionPrePromptSheet()
         }
         .sheet(isPresented: Binding(get: { annotateTitle != nil }, set: { if !$0 { annotateTitle = nil } })) {
             AnnotateSheetView(title: annotateTitle ?? "极简圈注指代") { count in
@@ -201,31 +250,53 @@ public struct LiveWorkspaceView: View {
             ScrollView {
                 Group {
                     if displayMode == .flow, hasFlowHistory {
-                        ConversationFlowTraceView(timeline: store.timeline, recordings: store.recordings, media: media,
-                                                  replay: replay, isLive: store.isLiveNonEnded) { id in
+                        ConversationFlowTraceView(
+                            timeline: store.timeline,
+                            recordings: store.recordings,
+                            media: media,
+                            replay: replay,
+                            isLive: store.isLiveNonEnded
+                        ) { id in
                             displayMode = .conversation
                             scrollTarget = id
                         }
                     } else {
-                        LiveConversationTimeline(store: store, onChooseModelDirectory: onChooseModelDirectory,
-                                                 onToggleCompanionHUD: onToggleCompanionHUD, onOpenModelSwitcher: openModelSwitcher,
-                                                 replyFont: replyFont, customReplyFontFamily: customReplyFontFamily,
-                                                 activePersonaTitle: activePersonaTitle,
-                                                 availablePersonaTitles: availablePersonaTitles,
-                                                 onSelectPersona: onSelectPersona,
-                                                 savedModelFolderName: savedModelFolderName,
-                                                 onLoadSavedModel: onLoadSavedModel, replay: replay, media: media,
-                                                 showImage: { openLightbox($0, in: media) }, onFailure: { failure = $0 })
+                        LiveConversationTimeline(
+                            store: store,
+                            showcase: showcase,
+                            onChooseModelDirectory: onChooseModelDirectory,
+                            onToggleCompanionHUD: onToggleCompanionHUD,
+                            onOpenModelSwitcher: {
+                                guard !store.isLiveNonEnded else { return }
+                                showsModelSwitcher = true
+                            },
+                            onQuoteText: { text in
+                                showcase.quotedText = text
+                            },
+                            replyFont: replyFont,
+                            customReplyFontFamily: customReplyFontFamily,
+                            activePersonaTitle: activePersonaTitle,
+                            availablePersonaTitles: availablePersonaTitles,
+                            onSelectPersona: onSelectPersona,
+                            savedModelFolderName: savedModelFolderName,
+                            onLoadSavedModel: onLoadSavedModel,
+                            replay: replay,
+                            media: media,
+                            showImage: { openLightbox($0, in: media) },
+                            onFailure: { failure = $0 }
+                        )
                     }
                 }
-                .padding(.horizontal, 24).padding(.vertical, 20)
-                .frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 20)
+                .frame(maxWidth: 760, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
             .task(id: scrollTarget) {
                 guard let target = scrollTarget, displayMode == .conversation else { return }
                 await Task.yield()
                 guard !Task.isCancelled, media.isCurrent else { return }
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { reader.scrollTo(target, anchor: .top) }
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { reader.scrollTo(target, anchor: .top) }
                 scrollTarget = nil
             }
         }
@@ -250,72 +321,6 @@ public struct LiveWorkspaceView: View {
 
     private var hasFlowHistory: Bool { !store.timeline.isEmpty || !store.recordings.isEmpty }
 
-    private var quietBar: some View {
-        HStack(spacing: 10) {
-            ModelInlinePill(store: store, action: openModelSwitcher)
-            if hasFlowHistory {
-                Picker("工作区视图", selection: $displayMode) {
-                    Text("对话").tag(DisplayMode.conversation)
-                    Text("流图").tag(DisplayMode.flow)
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
-            }
-            Spacer(minLength: 8)
-            Button {
-                showsPrivacyPopover.toggle()
-            } label: {
-                Label(privacyLabel, systemImage: store.offlineMode ? "wifi.slash" : "shield")
-                    .font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
-            }
-            .buttonStyle(.plain)
-            .help(privacyLabel)
-            .popover(isPresented: $showsPrivacyPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Label(privacyLabel, systemImage: "checkmark.shield.fill")
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(theme.jade)
-                    Text("推理、语音与画面均在这台 Mac 本机完成，内容不离开设备。")
-                        .font(.caption)
-                        .foregroundStyle(theme.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack {
-                        Button("隐私脱敏") {
-                            showsPrivacyPopover = false
-                            if let onOpenLocalRedaction { onOpenLocalRedaction() }
-                            else { showsLocalRedaction = true }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        if let onOpenPrivacySettings {
-                            Button("隐私设置") {
-                                showsPrivacyPopover = false
-                                onOpenPrivacySettings()
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
-                    }
-                }
-                .padding(14)
-                .frame(width: 280)
-            }
-            if let openPerf = onOpenPerformanceMonitor {
-                Button(action: openPerf) {
-                    Label("打开诊断与性能窗", systemImage: "chart.xyaxis.line").labelStyle(.iconOnly)
-                }
-                .buttonStyle(.plain).foregroundStyle(theme.ink2)
-                .help("打开诊断与性能窗 (⌥⌘P)")
-            }
-        }
-        .padding(.horizontal, 20).padding(.vertical, 8)
-    }
-
-    private var privacyLabel: String {
-        if store.offlineMode { return "离线模式" }
-        if iCloudSyncEnabled { return "本机处理 · iCloud" }
-        return "只在这台设备上处理"
-    }
-
     private func videoTimestampPreviewSheet(title: String) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -324,21 +329,21 @@ public struct LiveWorkspaceView: View {
                 Spacer()
                 Button("关闭") { videoTimestampTitle = nil }
                     .buttonStyle(.bordered)
+                    .controlSize(.small)
                     .keyboardShortcut(.cancelAction)
             }
-            Text("仅归档关键帧与时间戳摘要，不拷贝原视频；临时对话仅存内存。")
+            Text("仅归档关键帧缩略图与时间戳摘要，不拷贝原视频；临时对话全部帧仅驻内存。")
                 .font(.caption)
                 .foregroundStyle(theme.ink2)
             VStack(alignment: .leading, spacing: 8) {
-                timestampRow("00:08", "出现启动日志与错误弹窗（点击可查看原帧或 OCR）")
+                timestampRow("00:08", "出现启动日志与错误弹窗（点击可查看高清原帧或 OCR 提字）")
                 timestampRow("00:24", "在终端切换配置并复现错误")
                 timestampRow("00:41", "恢复完成，状态栏恢复正常")
             }
             .padding(12)
-            .background(theme.raised, in: .rect(cornerRadius: 10))
-            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(theme.line, lineWidth: 1) }
+            .sidebandCard(cornerRadius: 10)
 
-            HStack {
+            HStack(spacing: 8) {
                 Spacer()
                 Button("隐私脱敏") {
                     videoTimestampTitle = nil
@@ -346,11 +351,13 @@ public struct LiveWorkspaceView: View {
                     else { showsLocalRedaction = true }
                 }
                 .buttonStyle(.bordered)
+                .controlSize(.regular)
                 Button("圈注原帧") {
                     videoTimestampTitle = nil
                     annotateTitle = "视频原帧圈注：\(title)"
                 }
                 .minicpmProminentPill()
+                .controlSize(.regular)
             }
         }
         .padding(18)
@@ -364,7 +371,7 @@ public struct LiveWorkspaceView: View {
             Text(time)
                 .font(.caption.monospacedDigit().weight(.semibold))
                 .foregroundStyle(theme.jade)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 7)
                 .padding(.vertical, 2)
                 .background(theme.jadeSoft, in: .capsule)
             Text(desc)
@@ -372,48 +379,54 @@ public struct LiveWorkspaceView: View {
                 .foregroundStyle(theme.ink)
         }
     }
-
-    private func openModelSwitcher() {
-        guard !store.isLiveNonEnded else { return }
-        failure = nil
-        if let onOpenModelSwitcher { onOpenModelSwitcher() }
-        else { showsModelSwitcher = true }
-    }
 }
 
+/// Complete 11-level priority status banner (`docs/product/state-and-invariants.md`), showing strictly one top item.
 private struct WorkspaceStatusBanner: View {
     @Environment(\.minicpmTheme) private var theme
     let store: DuplexSessionStore
+    @Bindable var showcase: ReviewShowcaseState
     @Binding var failure: String?
     let savedModelFolderName: String?
     let onChooseModelDirectory: () -> Void
     let onLoadSavedModel: (() -> Void)?
     let onReloadModel: (() -> Void)?
+    let onOpenPermissionPrePrompt: () -> Void
 
     var body: some View {
-        if store.isViewingOtherConversationDuringLive {
+        if showcase.activeBannerDemo != .none {
+            demoBanner(showcase.activeBannerDemo)
+        } else if store.isViewingOtherConversationDuringLive {
             bannerRow(
                 icon: "waveform",
                 tint: theme.jade,
                 background: theme.jadeSoft,
-                text: "正在另一个对话中进行实时通话，当前历史对话为只读浏览。"
+                border: theme.jade.opacity(0.35),
+                text: "正在另一个对话中进行实时通话。切换或新请求专才前须先确认结束原实时会话（L4）。"
             ) {
-                Button("返回通话") {
-                    try? store.returnToLiveConversation()
+                Button("返回通话") { try? store.returnToLiveConversation() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                Button("结束原实时并切模") {
+                    Task { await store.endLiveSession() }
                 }
-                .minicpmProminentPill()
+                .minicpmDangerPill()
+                .controlSize(.small)
             }
         } else if case .quarantined(let reason, let waiting) = store.bundleState {
             bannerRow(
                 icon: "exclamationmark.triangle.fill",
                 tint: theme.cinnabar,
                 background: theme.cinnabarSoft,
+                border: theme.cinnabar.opacity(0.35),
                 text: waiting
                     ? "后台推理服务正在重置（\(RuntimeCopy.faultReason(reason, technical: store.showsTechInfo))）…"
                     : "后台推理服务已重置，请重新载入模型。"
             ) {
                 if !waiting {
-                    Button("重新选择目录…", action: onChooseModelDirectory).minicpmTextAction(theme.jade)
+                    Button("重新选择目录…", action: onChooseModelDirectory)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                 }
             }
         } else if let err = failure ?? store.lastRuntimeError {
@@ -421,22 +434,27 @@ private struct WorkspaceStatusBanner: View {
                 icon: "exclamationmark.triangle",
                 tint: theme.cinnabar,
                 background: theme.cinnabarSoft,
+                border: theme.cinnabar.opacity(0.35),
                 text: err
             ) {
                 Button("知道了") {
                     failure = nil
                     store.dismissRuntimeError()
                 }
-                .minicpmTextAction(theme.ink2)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
         } else if case .failed(let reason) = store.bundleState, !store.timeline.isEmpty {
             bannerRow(
                 icon: "exclamationmark.triangle",
                 tint: theme.cinnabar,
                 background: theme.cinnabarSoft,
+                border: theme.cinnabar.opacity(0.35),
                 text: RuntimeCopy.faultReason(reason, technical: store.showsTechInfo)
             ) {
-                Button("重新载入", action: onLoadSavedModel ?? onChooseModelDirectory).minicpmTextAction(theme.jade)
+                Button("重新载入", action: onLoadSavedModel ?? onChooseModelDirectory)
+                    .minicpmProminentPill()
+                    .controlSize(.small)
             }
         } else if case .loading(let stage, let progress) = store.bundleState, !store.timeline.isEmpty {
             HStack(spacing: 10) {
@@ -445,9 +463,10 @@ private struct WorkspaceStatusBanner: View {
                     .font(.caption).foregroundStyle(theme.ink2)
                 Spacer()
             }
-            .padding(10).background(theme.raised, in: .rect(cornerRadius: 10))
+            .padding(10)
+            .sidebandCard(cornerRadius: 10)
         } else if case .unloading = store.bundleState, !store.timeline.isEmpty {
-            bannerRow(icon: "arrow.triangle.2.circlepath", tint: theme.ink2, background: theme.raised, text: "正在释放模型内存…") {
+            bannerRow(icon: "arrow.triangle.2.circlepath", tint: theme.ink2, background: theme.raised, border: theme.line, text: "正在释放模型内存…") {
                 EmptyView()
             }
         } else if let remaining = store.idleCountdownSeconds, store.lifecycle == .active {
@@ -455,22 +474,31 @@ private struct WorkspaceStatusBanner: View {
                 icon: "clock",
                 tint: theme.amber,
                 background: theme.amberSoft,
+                border: theme.amber.opacity(0.4),
                 text: "长时间未听到声音，将在 \(remaining) 秒后自动暂停。"
             ) {
-                Button("继续聊") { store.keepLiveSessionAlive() }.minicpmProminentPill()
+                Button("继续聊") { store.keepLiveSessionAlive() }
+                    .minicpmProminentPill()
+                    .controlSize(.small)
             }
         } else if !store.isModelLoaded, store.capabilities.allows(.turnBasedText), !store.timeline.isEmpty, !store.isLiveNonEnded {
-            bannerRow(icon: "cube", tint: theme.ink2, background: theme.raised, text: "当前未载入模型。") {
+            bannerRow(icon: "cube", tint: theme.ink2, background: theme.raised, border: theme.line, text: "当前未载入模型，草稿已保留。") {
                 if let folder = savedModelFolderName, let load = onLoadSavedModel {
-                    Button("载入上次模型（\(folder)）", action: load).minicpmTextAction(theme.jade)
+                    Button("载入上次模型（\(folder)）", action: load)
+                        .minicpmProminentPill()
+                        .controlSize(.small)
                 } else {
-                    Button("选择模型目录…", action: onChooseModelDirectory).minicpmTextAction(theme.jade)
+                    Button("选择模型目录…", action: onChooseModelDirectory)
+                        .minicpmProminentPill()
+                        .controlSize(.small)
                 }
             }
         } else if store.pendingReloadRequired, !store.isLiveNonEnded {
-            bannerRow(icon: "arrow.clockwise", tint: theme.amber, background: theme.amberSoft, text: "参数已改动，将在重新载入模型后生效。") {
+            bannerRow(icon: "arrow.clockwise", tint: theme.amber, background: theme.amberSoft, border: theme.amber.opacity(0.4), text: "参数已改动，将在重新载入模型后生效。") {
                 if let reload = onReloadModel {
-                    Button("立即重载", action: reload).minicpmTextAction(theme.jade)
+                    Button("立即重载", action: reload)
+                        .minicpmProminentPill()
+                        .controlSize(.small)
                         .disabled(store.isGeneratingTurn)
                 }
             }
@@ -479,21 +507,103 @@ private struct WorkspaceStatusBanner: View {
         }
     }
 
+    @ViewBuilder
+    private func demoBanner(_ demo: ReviewShowcaseState.BannerDemo) -> some View {
+        let dismissButton = Button("关闭演示") { showcase.activeBannerDemo = .none }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        switch demo {
+        case .none:
+            EmptyView()
+        case .permissionDenied:
+            bannerRow(icon: "hand.raised.fill", tint: theme.cinnabar, background: theme.cinnabarSoft, border: theme.cinnabar.opacity(0.35),
+                      text: "#1 屏幕录制权限未开启。当前无法看屏幕，其余纯文字与语音对话照常可用。") {
+                Button("查看权限说明", action: onOpenPermissionPrePrompt)
+                    .minicpmProminentPill().controlSize(.small)
+                dismissButton
+            }
+        case .offlineBlocked:
+            bannerRow(icon: "wifi.slash", tint: theme.amber, background: theme.amberSoft, border: theme.amber.opacity(0.4),
+                      text: "#2 当前处于离线模式，已阻断本次外网请求（I3）；本机推理与本地功能照常可用。") {
+                dismissButton
+            }
+        case .engineUnresponsive:
+            bannerRow(icon: "exclamationmark.triangle", tint: theme.cinnabar, background: theme.cinnabarSoft, border: theme.cinnabar.opacity(0.35),
+                      text: "#3 连不上本机模型。它没有响应，你写的内容和附件会留在这里。") {
+                Button("重试连接") { showcase.activeBannerDemo = .none }
+                    .minicpmProminentPill().controlSize(.small)
+                dismissButton
+            }
+        case .modelDownloading:
+            bannerRow(icon: "arrow.down.circle", tint: theme.jade, background: theme.jadeSoft, border: theme.jade.opacity(0.35),
+                      text: "#4 正在下载并校验 MiniCPM5（LES 闪存流式）· 62%（可先浏览历史对话）。") {
+                dismissButton
+            }
+        case .swapFailed:
+            bannerRow(icon: "exclamationmark.circle", tint: theme.cinnabar, background: theme.cinnabarSoft, border: theme.cinnabar.opacity(0.35),
+                      text: "#5 目标模型超出当前设备可用统一内存，已安全回退到 MiniCPM-o，草稿未丢失。") {
+                dismissButton
+            }
+        case .crashedLoading:
+            bannerRow(icon: "arrow.uturn.backward.circle", tint: theme.amber, background: theme.amberSoft, border: theme.amber.opacity(0.4),
+                      text: "#6 上次载入模型时应用意外退出（I6）。本次已跳过自动载入，等你决定重试或换模型。") {
+                Button("换个规格") { showcase.activeBannerDemo = .none }
+                    .minicpmProminentPill().controlSize(.small)
+                dismissButton
+            }
+        case .preparing:
+            bannerRow(icon: "hourglass", tint: theme.ink2, background: theme.raised, border: theme.line,
+                      text: "#7 正在冷启动准备 MiniCPM-o（你可以继续在下方编辑问题，排队最多 1 条）。") {
+                dismissButton
+            }
+        case .switchingModel:
+            bannerRow(icon: "arrow.triangle.2.circlepath", tint: theme.jade, background: theme.jadeSoft, border: theme.jade.opacity(0.35),
+                      text: "#8 正在按智能路由切换至 MiniCPM-V 4.7（已完成 I4 排空并打包上下文交接）。") {
+                dismissButton
+            }
+        case .otherLiveOccupied:
+            bannerRow(icon: "waveform", tint: theme.amber, background: theme.amberSoft, border: theme.amber.opacity(0.4),
+                      text: "#9 「周四复盘」正在实时通话中（L4）。切换专才前须先确认结束原实时并排空。") {
+                Button("确认结束并切模") { showcase.activeBannerDemo = .none }
+                    .minicpmDangerPill().controlSize(.small)
+                dismissButton
+            }
+        case .unexpectedLiveEnded:
+            bannerRow(icon: "waveform.badge.exclamationmark", tint: theme.amber, background: theme.amberSoft, border: theme.amber.opacity(0.4),
+                      text: "#10 上次实时会话意外结束（L5）。已保留此前转写与已存音轨，现在没有在听。") {
+                dismissButton
+            }
+        case .crashReportOptIn:
+            bannerRow(icon: "doc.badge.gearshape", tint: theme.ink2, background: theme.raised, border: theme.line,
+                      text: "#11 上次发生异常退出。是否发送不含对话正文与本地路径的脱敏崩溃报告？") {
+                Button("预览并发送") { showcase.activeBannerDemo = .none }
+                    .minicpmProminentPill().controlSize(.small)
+                dismissButton
+            }
+        }
+    }
+
     private func bannerRow<Trailing: View>(
         icon: String,
         tint: Color,
         background: Color,
+        border: Color,
         text: String,
         @ViewBuilder trailing: () -> Trailing
     ) -> some View {
         HStack(spacing: 8) {
             Image(systemName: icon).foregroundStyle(tint)
-            Text(text).font(.caption).foregroundStyle(theme.ink).fixedSize(horizontal: false, vertical: true)
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
             Spacer(minLength: 6)
-            trailing()
+            HStack(spacing: 6) { trailing() }
         }
-        .padding(10)
-        .background(background, in: .rect(cornerRadius: 10))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .sidebandCard(cornerRadius: 10, fill: background, borderColor: border)
     }
 }
 
@@ -511,8 +621,9 @@ private struct LiveLaunchBar: View {
             barRow(showsHint: true)
             barRow(showsHint: false)
         }
+        .controlSize(.regular)
         .padding(12)
-        .glassEffect(.regular, in: .rect(cornerRadius: 18))
+        .glassEffect(.regular, in: .rect(cornerRadius: 18, style: .continuous))
     }
 
     @ViewBuilder
@@ -526,7 +637,7 @@ private struct LiveLaunchBar: View {
                         catch { onFailure(error.localizedDescription) }
                     }
                 } label: {
-                    Label("开始实时语音", systemImage: "waveform").font(.callout.weight(.semibold))
+                    Label("开始实时语音", systemImage: "waveform")
                 }
                 .minicpmProminentPill()
                 .disabled(!store.canReloadOrStartModel || store.currentPressure == .critical)
@@ -540,7 +651,6 @@ private struct LiveLaunchBar: View {
                 }
             } else if let folder = savedModelFolderName, let loadSaved = onLoadSavedModel {
                 Button("载入模型（\(folder)）", action: loadSaved)
-                    .font(.callout.weight(.semibold))
                     .minicpmProminentPill()
                     .disabled(!store.canReloadOrStartModel)
                 Button("更换目录", action: onChooseModelDirectory)
@@ -553,7 +663,6 @@ private struct LiveLaunchBar: View {
                 }
             } else {
                 Button("选择模型目录", action: onChooseModelDirectory)
-                    .font(.callout.weight(.semibold))
                     .minicpmProminentPill()
                     .disabled(!store.canReloadOrStartModel)
                 Spacer(minLength: 8)
@@ -583,10 +692,10 @@ private struct ReadOnlyOtherLiveBar: View {
             Button("结束会话") {
                 Task { await store.endLiveSession() }
             }
-            .font(.callout.weight(.semibold))
-            .minicpmProminentPill(background: theme.cinnabar, foreground: theme.onCinnabar)
+            .minicpmDangerPill()
         }
+        .controlSize(.small)
         .padding(12)
-        .glassEffect(.regular, in: .rect(cornerRadius: 18))
+        .glassEffect(.regular, in: .rect(cornerRadius: 18, style: .continuous))
     }
 }

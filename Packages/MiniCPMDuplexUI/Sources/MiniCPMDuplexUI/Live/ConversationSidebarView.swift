@@ -6,27 +6,33 @@ import SwiftUI
 public struct ConversationSidebarView: View {
     @Environment(\.minicpmTheme) private var theme
     @Bindable private var store: DuplexSessionStore
+    @Binding private var pinnedIDs: Set<UUID>
     private let onOpenPerformanceMonitor: (() -> Void)?
+    private let onOpenModelLibrary: (() -> Void)?
     private let onOpenSettings: (() -> Void)?
     private let onNewConversation: ((Bool) -> Void)?
     private let onDeleteConversation: (UUID) -> Void
     private let mediaBridge: WorkspaceMediaBridge
-    @State private var pinnedIDs: Set<UUID> = []
     @State private var renameTarget: ConversationSummary?
     @State private var showsRename = false
     @State private var proposedTitle = ""
     @State private var revealError: String?
+    @State private var showsResourcePopover = false
 
     public init(
         store: DuplexSessionStore,
+        pinnedIDs: Binding<Set<UUID>> = .constant([]),
         onOpenPerformanceMonitor: (() -> Void)? = nil,
+        onOpenModelLibrary: (() -> Void)? = nil,
         onOpenSettings: (() -> Void)? = nil,
         onNewConversation: ((Bool) -> Void)? = nil,
         onDeleteConversation: @escaping (UUID) -> Void,
         mediaBridge: WorkspaceMediaBridge = .init()
     ) {
         self.store = store
+        self._pinnedIDs = pinnedIDs
         self.onOpenPerformanceMonitor = onOpenPerformanceMonitor
+        self.onOpenModelLibrary = onOpenModelLibrary
         self.onOpenSettings = onOpenSettings
         self.onNewConversation = onNewConversation
         self.onDeleteConversation = onDeleteConversation
@@ -73,14 +79,13 @@ public struct ConversationSidebarView: View {
                             Text("新建对话")
                             Spacer()
                             Text("⌘N")
-                                .font(.caption2)
+                                .font(.caption2.monospaced())
                                 .foregroundStyle(.tertiary)
                         }
                         .font(.callout.weight(.medium))
                         .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .frame(maxWidth: .infinity)
-                        .background(theme.jadeSoft.opacity(0.65), in: .rect(cornerRadius: 8))
+                        .frame(maxWidth: .infinity, minHeight: 28)
+                        .background(theme.jadeSoft.opacity(0.75), in: .rect(cornerRadius: 8, style: .continuous))
                         .foregroundStyle(theme.jade)
                     }
                     .buttonStyle(.plain)
@@ -90,15 +95,16 @@ public struct ConversationSidebarView: View {
                     Button {
                         onNewConversation(true)
                     } label: {
-                        Image(systemName: "eye.slash")
+                        Image(systemName: store.isTemporary ? "eye.slash.fill" : "eye.slash")
                             .font(.callout)
                             .frame(width: 28, height: 28)
-                            .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 8))
-                            .foregroundStyle(.secondary)
+                            .background(store.isTemporary ? theme.amberSoft : Color.primary.opacity(0.06),
+                                        in: .rect(cornerRadius: 8, style: .continuous))
+                            .foregroundStyle(store.isTemporary ? theme.amber : .secondary)
                     }
                     .buttonStyle(.plain)
                     .disabled(store.isGeneratingTurn || store.isLiveNonEnded)
-                    .help("新建临时对话")
+                    .help("新建临时对话（零落盘、隔离偏好）")
                     .accessibilityLabel("新建临时对话")
                 }
             }
@@ -124,14 +130,14 @@ public struct ConversationSidebarView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
-            .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 8))
+            .background(.quaternary.opacity(0.55), in: .rect(cornerRadius: 8, style: .continuous))
         }
     }
 
     @ViewBuilder
     private var undoBanner: some View {
         HStack {
-            Text("已删除对话")
+            Text("已删除对话（7 秒可撤销）")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()
@@ -143,10 +149,18 @@ public struct ConversationSidebarView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 8))
+        .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 8, style: .continuous))
     }
 
     private var conversationList: some View {
+        let grouped = store.groupedFilteredConversations()
+        let allItems = grouped.flatMap(\.items)
+        let pinnedItems = allItems.filter { pinnedIDs.contains($0.id) }
+        let unpinnedSections = grouped.compactMap { section -> (group: ConversationDateGroup, items: [ConversationSummary])? in
+            let remaining = section.items.filter { !pinnedIDs.contains($0.id) }
+            return remaining.isEmpty ? nil : (section.group, remaining)
+        }
+
         let selectionBinding = Binding<UUID?>(
             get: { store.activeConversationID },
             set: { next in
@@ -154,38 +168,50 @@ public struct ConversationSidebarView: View {
                 try? store.selectConversation(next)
             }
         )
+
         return List(selection: selectionBinding) {
-            ForEach(store.groupedFilteredConversations(), id: \.group) { section in
+            if !pinnedItems.isEmpty {
+                Section("置顶") {
+                    ForEach(pinnedItems) { summary in
+                        rowWithMenu(summary)
+                    }
+                }
+            }
+            ForEach(unpinnedSections, id: \.group) { section in
                 Section(section.group.rawValue) {
                     ForEach(section.items) { summary in
-                        conversationRow(summary)
-                            .tag(summary.id)
-                            .contextMenu {
-                                Button(pinnedIDs.contains(summary.id) ? "取消置顶" : "置顶对话") {
-                                    if pinnedIDs.contains(summary.id) { pinnedIDs.remove(summary.id) }
-                                    else { pinnedIDs.insert(summary.id) }
-                                }
-                                Button("重命名对话") {
-                                    renameTarget = summary
-                                    proposedTitle = summary.title
-                                    showsRename = true
-                                }
-                                Button("在访达中显示工作区") {
-                                    do { try mediaBridge.revealWorkspace?(summary.id) }
-                                    catch { revealError = error.localizedDescription }
-                                }
-                                .disabled(!canReveal(summary))
-                                Divider()
-                                Button("删除对话", role: .destructive) {
-                                    onDeleteConversation(summary.id)
-                                }
-                                .disabled(store.isLiveNonEnded)
-                            }
+                        rowWithMenu(summary)
                     }
                 }
             }
         }
         .listStyle(.sidebar)
+    }
+
+    private func rowWithMenu(_ summary: ConversationSummary) -> some View {
+        conversationRow(summary)
+            .tag(summary.id)
+            .contextMenu {
+                Button(pinnedIDs.contains(summary.id) ? "取消置顶" : "置顶对话") {
+                    if pinnedIDs.contains(summary.id) { pinnedIDs.remove(summary.id) }
+                    else { pinnedIDs.insert(summary.id) }
+                }
+                Button("重命名对话") {
+                    renameTarget = summary
+                    proposedTitle = summary.title
+                    showsRename = true
+                }
+                Button("在访达中显示工作区") {
+                    do { try mediaBridge.revealWorkspace?(summary.id) }
+                    catch { revealError = error.localizedDescription }
+                }
+                .disabled(!canReveal(summary))
+                Divider()
+                Button("删除对话", role: .destructive) {
+                    onDeleteConversation(summary.id)
+                }
+                .disabled(store.isLiveNonEnded)
+            }
     }
 
     private func conversationRow(_ summary: ConversationSummary) -> some View {
@@ -262,35 +288,77 @@ public struct ConversationSidebarView: View {
         }
         let help = memoryStatusHelp(reading: reading, fit: fit, helperBytes: helperBytes)
 
-        return HStack(spacing: 4) {
+        return HStack(spacing: 8) {
             Button {
-                onOpenPerformanceMonitor?()
+                showsResourcePopover.toggle()
             } label: {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 5) {
                         Image(systemName: resident ? "checkmark.circle.fill" : "circle")
-                            .font(.caption)
+                            .font(.caption2)
                             .foregroundStyle(resident ? theme.jade : .secondary)
                         Text(store.selectedModel.shortName)
                             .font(.caption.weight(.medium))
+                            .foregroundStyle(theme.ink)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(reading)
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(theme.ink2)
                             .lineLimit(1)
                     }
-                    Text(reading).font(.caption2.monospacedDigit()).foregroundStyle(theme.ink2)
                     GeometryReader { proxy in
                         ZStack(alignment: .leading) {
                             Capsule().fill(theme.line.opacity(0.55))
                             if let fill, fill.fraction > 0 {
-                                Capsule().fill(fill.color).frame(width: proxy.size.width * fill.fraction)
+                                Capsule().fill(fill.color).frame(width: max(4, proxy.size.width * fill.fraction))
                             }
                         }
                     }
-                    .frame(height: 4)
+                    .frame(height: 3.5)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(onOpenPerformanceMonitor == nil)
             .help(help)
+            .popover(isPresented: $showsResourcePopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(store.selectedModel.displayName)
+                        .font(.callout.weight(.semibold))
+                    Text(help)
+                        .font(.caption2)
+                        .foregroundStyle(theme.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    SidebandHairline()
+                    HStack(spacing: 6) {
+                        if let onOpenModelLibrary {
+                            Button("模型库") {
+                                showsResourcePopover = false
+                                onOpenModelLibrary()
+                            }
+                            .minicpmSecondaryPill()
+                        }
+                        if store.canModifyLoadedModel {
+                            Button("释放内存") {
+                                showsResourcePopover = false
+                                Task { try? await store.unloadModel() }
+                            }
+                            .minicpmSecondaryPill()
+                        }
+                        if let onOpenPerformanceMonitor {
+                            Button("诊断") {
+                                showsResourcePopover = false
+                                onOpenPerformanceMonitor()
+                            }
+                            .minicpmSecondaryPill()
+                        }
+                    }
+                    .controlSize(.small)
+                }
+                .padding(12)
+                .frame(width: 248)
+            }
 
             if let onOpenSettings {
                 Button(action: onOpenSettings) {
@@ -321,7 +389,7 @@ public struct ConversationSidebarView: View {
             lines.append("Helper \(store.runtime is SimulationRuntime ? "模拟" : "实测") \(InstrumentText.memory(helperBytes))")
         }
         if let appBytes = store.footprint.appBytes { lines.append("App 实测 \(InstrumentText.memory(appBytes))") }
-        if onOpenPerformanceMonitor != nil { lines.append("打开诊断与性能窗（⌥⌘P）") }
+        lines.append("点击可直达模型库、释放内存或打开诊断窗")
         return lines.joined(separator: "\n")
     }
 }

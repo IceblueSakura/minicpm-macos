@@ -9,7 +9,6 @@ struct GeneralSettingsPage: View {
 
     private static let shortcuts: [(scope: String, key: String, label: String)] = [
         ("全局（默认）", "⇧⌘L", "唤起桌面伴侣"),
-        ("全局（未绑定）", "未绑定", "附现场 / 回录提问"),
         ("窗内", "⌘N", "新建对话"),
         ("窗内 / 浮条", "⌘K", "切换模型"),
         ("应用内", "⌥⌘P", "诊断与性能"),
@@ -41,10 +40,12 @@ struct GeneralSettingsPage: View {
 
             Section {
                 Toggle("显示技术信息", isOn: $store.showsTechInfo)
+                Toggle("输入框显示上下文占用小圆环（Codex 风格）", isOn: $prefs.showsContextRing)
+                Toggle("输入框底部显示极细负载色线", isOn: $prefs.showsLoadHairline)
             } header: {
-                Text("信息显示")
+                Text("信息显示与微提示")
             } footer: {
-                Text("开启时在回答末尾、独立诊断窗与模型列表显示底层参数名、量化规格与精确计时。")
+                Text("默认主界面不显示跳动数字；两项轻量状态提示均默认关闭，按需独立开启。")
             }
 
             Section {
@@ -58,10 +59,17 @@ struct GeneralSettingsPage: View {
                         Text(item.scope)
                     }
                 }
+
+                Picker("附现场唤起 HUD（全局可选）", selection: $prefs.customContextShortcut) {
+                    Text("未绑定（默认）").tag("")
+                    Text("⌥⌘L").tag("⌥⌘L")
+                    Text("⌃⇧L").tag("⌃⇧L")
+                    Text("⌥Space").tag("⌥Space")
+                }
             } header: {
                 Text("防冲突快捷键体系")
             } footer: {
-                Text("仅「唤起桌面伴侣」默认全局绑定 ⇧⌘L，避免与其他软件冲突。")
+                Text("仅「唤起桌面伴侣」默认全局绑定 ⇧⌘L；其余全局快捷键默认留空，避免与其他软件冲突。")
             }
 
             Section("系统快捷服务（待实测）") {
@@ -114,8 +122,8 @@ struct AppearanceSettingsPage: View {
                 }
             }
 
-            Section("主题（纸与器）") {
-                ThemeSwatchGrid(selection: $prefs.themeID)
+            Section("表面与模型强调色") {
+                ThemeSwatchGrid(surfaceID: $prefs.surfaceID, accentID: $prefs.accentID)
             }
         }
         .formStyle(.grouped)

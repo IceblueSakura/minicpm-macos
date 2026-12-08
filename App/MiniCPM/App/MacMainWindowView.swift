@@ -8,9 +8,15 @@ import SwiftUI
 struct MacMainWindowView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.minicpmTheme) private var theme
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
+    @State private var displayMode: WorkspaceDisplayMode = .conversation
+    @State private var showsModelSwitcher = false
+    @State private var showsPrivacyPopover = false
+    @State private var showsOnboarding = false
+    @State private var showsPermissionPreview = false
     @State private var actionErrorMessage: String?
-    @State private var isPerformingVoiceAction = false
+
     let launch: LaunchArguments
     @Bindable var prefs: AppPreferences
     let store: DuplexSessionStore
@@ -18,103 +24,191 @@ struct MacMainWindowView: View {
     let companion: MacCompanionPanelController
     @Bindable var workspace: MacWorkspaceController
     let settingsRouter: SettingsNavigationRouter
+    @Bindable var showcase: ReviewShowcaseState
+
+    private var hasFlowHistory: Bool { !store.timeline.isEmpty || !store.recordings.isEmpty }
+
+    private var privacyTitle: String {
+        if prefs.offlineMode { return "离线模式 · 仅本机处理" }
+        if prefs.iCloudSyncEnabled { return "本机处理 · 同步到你的 iCloud" }
+        return "只在这台设备上处理"
+    }
+
+    private var privacyDetail: String {
+        if prefs.offlineMode {
+            return "离线模式已开启，已硬阻断全部外部网络请求；所有推理、语音与本机能力照常可用。"
+        }
+        if prefs.iCloudSyncEnabled {
+            let scopeLabel = prefs.iCloudSyncScope == "withMedia" ? "正文、偏好、人设及归档媒体音频" : "正文、偏好与场景人设"
+            return "所有推理与理解仍 100% 在这台 Mac 完成；你已开启 iCloud 私有同步（范围：\(scopeLabel)），存在你自己的 iCloud，开发者看不到。"
+        }
+        return "所有推理、语音、视觉与上下文均在这台 Mac 本机完成，内容不会离开设备。"
+    }
 
     var body: some View {
         let isSim = workspace.isSimulation
 
-        NavigationSplitView(columnVisibility: $columnVisibility) {
-            ConversationSidebarView(
-                store: store,
-                onOpenPerformanceMonitor: openPerformanceMonitor,
-                onOpenSettings: {
-                    settingsRouter.requestedPage = .general
-                    openSettings()
-                    NSApp.activate()
-                },
-                onNewConversation: { isTemporary in
-                    try? store.createNewConversation(
-                        isTemporary: (isTemporary || prefs.defaultTemporary) && !store.isLiveNonEnded
-                    )
-                },
-                onDeleteConversation: deleteConversation,
-                mediaBridge: workspace.mediaBridge
-            )
-            .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 280)
-        } detail: {
-            LiveWorkspaceView(
-                store: store,
-                onChooseModelDirectory: {
-                    Task {
-                        if let message = await MacDesktopActions.pickModelDirectory(store: store, savedStore: savedModels) {
-                            actionErrorMessage = message
+        ZStack {
+            NavigationSplitView(columnVisibility: $columnVisibility) {
+                ConversationSidebarView(
+                    store: store,
+                    pinnedIDs: $prefs.pinnedConversationIDs,
+                    onOpenPerformanceMonitor: openPerformanceMonitor,
+                    onOpenModelLibrary: { openSettingsPage(.models) },
+                    onOpenSettings: { openSettingsPage(.general) },
+                    onNewConversation: { isTemporary in
+                        try? store.createNewConversation(
+                            isTemporary: (isTemporary || prefs.defaultTemporary) && !store.isLiveNonEnded
+                        )
+                    },
+                    onDeleteConversation: deleteConversation,
+                    mediaBridge: workspace.mediaBridge
+                )
+                .navigationSplitViewColumnWidth(min: 208, ideal: 236, max: 280)
+            } detail: {
+                LiveWorkspaceView(
+                    store: store,
+                    displayMode: $displayMode,
+                    showsModelSwitcher: $showsModelSwitcher,
+                    onChooseModelDirectory: {
+                        Task {
+                            if let message = await MacDesktopActions.pickModelDirectory(store: store, savedStore: savedModels) {
+                                actionErrorMessage = message
+                            }
                         }
-                    }
-                },
-                onToggleCompanionHUD: toggleCompanion,
-                onOpenModelLibrary: { openSettingsPage(.models) },
-                onOpenPerformanceMonitor: openPerformanceMonitor,
-                onOpenPrivacySettings: { openSettingsPage(.privacySecurity) },
-                onOpenLocalRedaction: openLocalRedactionWindow,
-                onCaptureHDScreenFrame: {
-                    try await MacDesktopActions.captureHDScreenFrame(isSimulation: isSim)
-                },
-                onChooseHDImageFrame: {
-                    try await MacDesktopActions.chooseHDImageFrame()
-                },
-                replyFont: prefs.replyFont,
-                customReplyFontFamily: prefs.customReplyFontName.isEmpty ? nil : prefs.customReplyFontName,
-                isDeepThinking: $prefs.defaultDeepThinking,
-                activePersonaTitle: prefs.activePersonaTitle,
-                availablePersonaTitles: prefs.personaPresets.map(\.title),
-                onSelectPersona: { title in prefs.applyPersonaByTitle(title) },
-                iCloudSyncEnabled: prefs.iCloudSyncEnabled,
-                savedModelFolderName: isSim ? nil : savedModels.savedInfo?.folderName,
-                onLoadSavedModel: {
-                    Task {
-                        if let message = await MacDesktopActions.loadSavedDirectory(store: store, savedStore: savedModels) {
-                            actionErrorMessage = message
+                    },
+                    onToggleCompanionHUD: toggleCompanion,
+                    onOpenModelLibrary: { openSettingsPage(.models) },
+                    onOpenLocalRedaction: openLocalRedactionWindow,
+                    onCaptureHDScreenFrame: {
+                        try await MacDesktopActions.captureHDScreenFrame(isSimulation: isSim)
+                    },
+                    onChooseHDImageFrame: {
+                        try await MacDesktopActions.chooseHDImageFrame()
+                    },
+                    replyFont: prefs.replyFont,
+                    customReplyFontFamily: prefs.customReplyFontName.isEmpty ? nil : prefs.customReplyFontName,
+                    isDeepThinking: $prefs.defaultDeepThinking,
+                    activePersonaTitle: prefs.activePersonaTitle,
+                    availablePersonaTitles: prefs.personaPresets.map(\.title),
+                    onSelectPersona: { title in prefs.applyPersonaByTitle(title) },
+                    savedModelFolderName: isSim ? nil : savedModels.savedInfo?.folderName,
+                    onLoadSavedModel: {
+                        Task {
+                            if let message = await MacDesktopActions.loadSavedDirectory(store: store, savedStore: savedModels) {
+                                actionErrorMessage = message
+                            }
                         }
-                    }
-                },
-                onReloadModel: {
-                    Task {
-                        if let message = await MacDesktopActions.reloadCurrentDirectory(store: store, savedStore: savedModels) {
-                            actionErrorMessage = message
+                    },
+                    onReloadModel: {
+                        Task {
+                            if let message = await MacDesktopActions.reloadCurrentDirectory(store: store, savedStore: savedModels) {
+                                actionErrorMessage = message
+                            }
                         }
-                    }
-                },
-                replayProgress: workspace.progress,
-                mediaBridge: workspace.mediaBridge,
-                replayBridge: workspace.replayBridge { actionErrorMessage = $0 },
-                modelSwitcherDirectories: modelSwitcherDirectories
-            )
+                    },
+                    replayProgress: workspace.progress,
+                    mediaBridge: workspace.mediaBridge,
+                    replayBridge: workspace.replayBridge { actionErrorMessage = $0 },
+                    modelSwitcherDirectories: modelSwitcherDirectories,
+                    showsContextRing: prefs.showsContextRing,
+                    showsLoadHairline: prefs.showsLoadHairline,
+                    retainUserMicAudio: prefs.retainUserMicAudio,
+                    retainModelVoiceAudio: prefs.retainModelVoiceAudio,
+                    retainSystemCoListenAudio: prefs.retainSystemCoListenAudio,
+                    showcase: showcase
+                )
+            }
+            .accessibilityHidden(prefs.isAppLocked)
+            .allowsHitTesting(!prefs.isAppLocked)
+
+            if prefs.isAppLocked {
+                AppLockOverlayView {
+                    prefs.isAppLocked = false
+                }
+            }
         }
-        .frame(minWidth: 780, minHeight: 520)
+        .frame(minWidth: 820, minHeight: 540)
         .background(MainWindowVisibilityObserver { visible in
             companion.setMainWindowVisible(visible)
         })
+        // Single native macOS 26 Toolbar (zero duplicate New/Temp/Redaction buttons; no secondary quietBar).
         .toolbar {
-            ToolbarItemGroup {
-                Button("新建对话", systemImage: "square.and.pencil") {
-                    try? store.createNewConversation(
-                        isTemporary: prefs.defaultTemporary && !store.isLiveNonEnded
-                    )
+            ToolbarItem(placement: .principal) {
+                HStack(spacing: 10) {
+                    ModelInlinePill(store: store) {
+                        guard !store.isLiveNonEnded else { return }
+                        showsModelSwitcher = true
+                    }
+                    if hasFlowHistory {
+                        Picker("工作区视图", selection: $displayMode) {
+                            Text("对话").tag(WorkspaceDisplayMode.conversation)
+                            Text("流图").tag(WorkspaceDisplayMode.flow)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .fixedSize()
+                    }
                 }
-                .disabled(store.isGeneratingTurn)
-                .help("新建对话 (⌘N)")
+            }
 
-                Button("临时对话", systemImage: "eye.slash") {
-                    if !store.isLiveNonEnded { store.isTemporary.toggle() }
+            ToolbarItemGroup(placement: .primaryAction) {
+                if isSim {
+                    reviewShowcaseMenu
                 }
-                .symbolVariant(store.isTemporary ? .fill : .none)
-                .disabled(store.isLiveNonEnded)
-                .help("临时对话（不留记录，不读偏好）")
+
+                Button {
+                    showsPrivacyPopover.toggle()
+                } label: {
+                    Label(privacyTitle, systemImage: prefs.offlineMode ? "wifi.slash" : "checkmark.shield")
+                        .labelStyle(.iconOnly)
+                }
+                .help(privacyTitle)
+                .popover(isPresented: $showsPrivacyPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label(privacyTitle, systemImage: prefs.offlineMode ? "wifi.slash" : "checkmark.shield.fill")
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(prefs.offlineMode ? theme.amber : theme.jade)
+                        Text(privacyDetail)
+                            .font(.caption)
+                            .foregroundStyle(theme.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 8) {
+                            Button("隐私脱敏") {
+                                showsPrivacyPopover = false
+                                openLocalRedactionWindow()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+
+                            Button("隐私设置") {
+                                showsPrivacyPopover = false
+                                openSettingsPage(.privacySecurity)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                    .padding(14)
+                    .frame(width: 300)
+                }
 
                 Button(companion.isVisible ? "隐藏伴侣" : "桌面伴侣", systemImage: "macwindow.on.rectangle", action: toggleCompanion)
                     .help("桌面伴侣 (⇧⌘L)")
 
-                Button("隐私脱敏", systemImage: "checkmark.shield", action: openLocalRedactionWindow)
-                    .help("隐私脱敏")
+                Button(action: openPerformanceMonitor) {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "chart.xyaxis.line")
+                        if store.currentPressure != .nominal {
+                            Circle()
+                                .fill(store.currentPressure == .critical ? theme.cinnabar : theme.amber)
+                                .frame(width: 6, height: 6)
+                                .offset(x: 2, y: -2)
+                        }
+                    }
+                }
+                .help("诊断与性能 (⌥⌘P)")
+                .accessibilityLabel("诊断与性能")
             }
         }
         .alert("操作未完成", isPresented: Binding(
@@ -124,6 +218,26 @@ struct MacMainWindowView: View {
             Button("好", role: .cancel) {}
         } message: { message in
             Text(message)
+        }
+        .sheet(isPresented: $showsOnboarding) {
+            WelcomeOnboardingSheet(
+                store: store,
+                hasSimulatedICloudBackup: isSim,
+                onChooseModelDirectory: {
+                    Task {
+                        if let message = await MacDesktopActions.pickModelDirectory(store: store, savedStore: savedModels) {
+                            actionErrorMessage = message
+                        }
+                    }
+                },
+                onComplete: {
+                    prefs.hasCompletedOnboarding = true
+                    showsOnboarding = false
+                }
+            )
+        }
+        .sheet(isPresented: $showsPermissionPreview) {
+            PermissionPrePromptSheet()
         }
         .onChange(of: store.isLiveNonEnded) { _, _ in
             companion.syncAutoPresence()
@@ -144,6 +258,9 @@ struct MacMainWindowView: View {
         .task {
             workspace.reconcileActiveTranscriptionState()
             configureCompanion()
+            if !prefs.isAppLocked, launch.contains("-onboarding") || (!isSim && !prefs.hasCompletedOnboarding) {
+                showsOnboarding = true
+            }
             if launch.contains("-perf") { openPerformanceMonitor() }
             if let mode = launch.flagValue("-companion") {
                 if mode == "collapsed" { companion.show(expanded: false, summonedByUser: true) }
@@ -159,6 +276,47 @@ struct MacMainWindowView: View {
                 }
             }
         }
+    }
+
+    /// Shown ONLY under `-sim` to give team reviewers 1-click access to all journeys, states, and themes.
+    private var reviewShowcaseMenu: some View {
+        Menu {
+            Section("评审演示场景") {
+                Toggle("展示 6 类对话流差异化卡片", isOn: $showcase.showsDifferentiatedCards)
+                Toggle("输入框上下文占用小圆环（Codex）", isOn: $prefs.showsContextRing)
+                Toggle("输入框底部负载色线（Flyme）", isOn: $prefs.showsLoadHairline)
+                Button("预览首次欢迎引导流") { showsOnboarding = true }
+                Button("预览应用隐私锁（I8）") { prefs.isAppLocked = true }
+                Button("预览权限前置白话说明") { showsPermissionPreview = true }
+                Button("打开独立脱敏轻浮窗") { openLocalRedactionWindow() }
+            }
+            Section("11 级全序状态横幅演示") {
+                ForEach(ReviewShowcaseState.BannerDemo.allCases) { item in
+                    Button {
+                        showcase.activeBannerDemo = item
+                    } label: {
+                        HStack {
+                            Text(item.title)
+                            if showcase.activeBannerDemo == item { Image(systemName: "checkmark") }
+                        }
+                    }
+                }
+            }
+            Section("外观快速切换") {
+                Picker("表面", selection: $prefs.surfaceID) {
+                    ForEach(SurfaceCatalog.all) { s in Text(s.name).tag(s.id) }
+                }
+                Picker("模型强调色", selection: $prefs.accentID) {
+                    ForEach(ModelAccentCatalog.all) { a in Text(a.name).tag(a.id) }
+                }
+                Picker("深浅外观", selection: $prefs.appearance) {
+                    ForEach(AppAppearance.allCases) { mode in Text(mode.label).tag(mode) }
+                }
+            }
+        } label: {
+            Label("评审剧本", systemImage: "sparkles.rectangle.stack")
+        }
+        .help("仅 -sim 演示模式可见：一键演示全部产品旅程、11 级横幅与外观组合")
     }
 
     private var modelSwitcherDirectories: ModelSwitcherDirectoryAccess {
@@ -211,14 +369,19 @@ struct MacMainWindowView: View {
                 NSApp.activate()
             },
             onOpenLocalRedaction: openLocalRedactionWindow,
+            onOpenModelLibrary: { openSettingsPage(.models) },
+            onChooseModelDirectory: {
+                Task {
+                    if let message = await MacDesktopActions.pickModelDirectory(store: store, savedStore: savedModels) {
+                        actionErrorMessage = message
+                    }
+                }
+            },
             onQuickScreenshot: {
                 Task {
-                    do {
-                        try await workspace.captureCompanionFrame()
-                    } catch is CancellationError {
-                    } catch {
-                        actionErrorMessage = error.localizedDescription
-                    }
+                    do { try await workspace.captureCompanionFrame() }
+                    catch is CancellationError {}
+                    catch { actionErrorMessage = error.localizedDescription }
                 }
             }
         )

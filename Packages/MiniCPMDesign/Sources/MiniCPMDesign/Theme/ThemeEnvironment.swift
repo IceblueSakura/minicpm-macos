@@ -28,54 +28,97 @@ public enum AccentPreference: String, CaseIterable, Identifiable, Codable, Senda
     public var id: String { rawValue }
 }
 
-/// Colors for one "纸与器" theme read from this package's synced Asset Catalog.
-/// Model-role visuals always read from here rather than `.tint`, keeping signal colors strictly separated.
+/// Orthogonal "3 Surfaces × 4 Model Accents" palette read from synced Asset Catalog.
+/// Model colors (`jade` / `jadeFill`) stay decoupled from system `.tint` so L1 cinnabar never collides.
 public struct MiniCPMThemePalette: Sendable, Equatable {
     public static func == (lhs: MiniCPMThemePalette, rhs: MiniCPMThemePalette) -> Bool {
-        lhs.theme.id == rhs.theme.id
+        lhs.surfaceTheme.id == rhs.surfaceTheme.id && lhs.modelAccent.id == rhs.modelAccent.id
     }
 
-    private static let cachedByID: [String: MiniCPMThemePalette] = Dictionary(
-        uniqueKeysWithValues: ThemeCatalog.all.map { ($0.id, MiniCPMThemePalette(theme: $0)) }
-    )
-
-    public static func palette(for themeID: String?) -> MiniCPMThemePalette {
-        let resolved = ThemeCatalog.resolve(themeID)
-        return cachedByID[resolved.id] ?? MiniCPMThemePalette(theme: resolved)
+    private struct CacheKey: Hashable {
+        let surfaceID: String
+        let accentID: String
     }
-    public let theme: Theme
+
+    private static let cachedPalettes: [CacheKey: MiniCPMThemePalette] = {
+        var map: [CacheKey: MiniCPMThemePalette] = [:]
+        for surface in SurfaceCatalog.all {
+            for accent in ModelAccentCatalog.all {
+                map[CacheKey(surfaceID: surface.id, accentID: accent.id)] = MiniCPMThemePalette(
+                    surfaceTheme: surface,
+                    modelAccent: accent
+                )
+            }
+        }
+        return map
+    }()
+
+    public static func palette(surfaceID: String?, accentID: String?) -> MiniCPMThemePalette {
+        let resolvedSurface = SurfaceCatalog.resolve(surfaceID)
+        let resolvedAccent = ModelAccentCatalog.resolve(accentID)
+        return cachedPalettes[CacheKey(surfaceID: resolvedSurface.id, accentID: resolvedAccent.id)]
+            ?? MiniCPMThemePalette(surfaceTheme: resolvedSurface, modelAccent: resolvedAccent)
+    }
+
+    public let surfaceTheme: SurfaceTheme
+    public let modelAccent: ModelAccent
     public let chrome, surface, raised, sunken: Color
     public let line, line2, control: Color
     public let ink, ink2, ink3, youWave: Color
-    public let jade, jadeWave, jadeSoft, onJade: Color
     public let userBubble: Color
-    public let cinnabar, cinnabarSoft, onCinnabar, amber, amberSoft, overlap: Color
+    public let jade, jadeFill, jadeWave, jadeSoft, onJade: Color
+    public let cinnabar, cinnabarFill, cinnabarSoft, onCinnabar, amber, amberSoft, overlap: Color
     public let chartBlue, chartViolet, chartSage, chartSlate: Color
 
-    public var usesThemePaper: Bool { theme.surfaces == .theme }
+    public var usesThemePaper: Bool { surfaceTheme.surfaces == .theme }
 
-    public init(theme: Theme) {
-        func color(_ role: ThemeRole) -> Color { Color(theme.assetName(role), bundle: .module) }
+    public init(surfaceTheme: SurfaceTheme, modelAccent: ModelAccent) {
+        func surfaceColor(_ role: SurfaceRole) -> Color { Color(surfaceTheme.assetName(role), bundle: .module) }
+        func accentColor(_ role: AccentRole) -> Color { Color(modelAccent.assetName(role), bundle: .module) }
         func signal(_ name: String) -> Color { Color(name, bundle: .module) }
-        self.theme = theme
-        chrome = color(.chrome); surface = color(.surface); raised = color(.raised); sunken = color(.sunken)
-        line = color(.line); line2 = color(.line2); control = color(.control)
-        ink = color(.ink); ink2 = color(.ink2); ink3 = color(.ink3); youWave = color(.youWave)
-        jade = color(.jade); jadeWave = color(.jadeWave); jadeSoft = color(.jadeSoft); onJade = color(.onJade)
-        userBubble = color(.userBubble)
-        cinnabar = signal("Cinnabar"); cinnabarSoft = signal("CinnabarSoft"); onCinnabar = signal("OnCinnabar")
-        amber = signal("Amber"); amberSoft = signal("AmberSoft"); overlap = signal("Overlap")
-        chartBlue = signal("ChartBlue"); chartViolet = signal("ChartViolet")
-        chartSage = signal("ChartSage"); chartSlate = signal("ChartSlate")
+
+        self.surfaceTheme = surfaceTheme
+        self.modelAccent = modelAccent
+        chrome = surfaceColor(.chrome)
+        surface = surfaceColor(.surface)
+        raised = surfaceColor(.raised)
+        sunken = surfaceColor(.sunken)
+        line = surfaceColor(.line)
+        line2 = surfaceColor(.line2)
+        control = surfaceColor(.control)
+        ink = surfaceColor(.ink)
+        ink2 = surfaceColor(.ink2)
+        ink3 = surfaceColor(.ink3)
+        youWave = surfaceColor(.youWave)
+        userBubble = surfaceColor(.userBubble)
+
+        jade = accentColor(.jade)
+        jadeFill = accentColor(.jadeFill)
+        jadeWave = accentColor(.jadeWave)
+        jadeSoft = accentColor(.jadeSoft)
+        onJade = accentColor(.onJade)
+
+        cinnabar = signal("Cinnabar")
+        cinnabarFill = signal("CinnabarFill")
+        cinnabarSoft = signal("CinnabarSoft")
+        onCinnabar = signal("OnCinnabar")
+        amber = signal("Amber")
+        amberSoft = signal("AmberSoft")
+        overlap = signal("Overlap")
+        chartBlue = signal("ChartBlue")
+        chartViolet = signal("ChartViolet")
+        chartSage = signal("ChartSage")
+        chartSlate = signal("ChartSlate")
     }
 }
 
 extension EnvironmentValues {
-    @Entry public var minicpmTheme = MiniCPMThemePalette.palette(for: nil)
+    @Entry public var minicpmTheme = MiniCPMThemePalette.palette(surfaceID: nil, accentID: nil)
 }
 
 private struct ThemeModifier: ViewModifier {
-    let themeID: String
+    let surfaceID: String
+    let accentID: String
     let appearance: AppAppearance
     let accentPreference: AccentPreference
     @State private var isMulticolor = UserDefaults.standard.object(forKey: "AppleAccentColor") == nil
@@ -93,11 +136,11 @@ private struct ThemeModifier: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let palette = MiniCPMThemePalette.palette(for: themeID)
+        let palette = MiniCPMThemePalette.palette(surfaceID: surfaceID, accentID: accentID)
         content
             .environment(\.minicpmTheme, palette)
             .preferredColorScheme(scheme)
-            .tint(usesThemeTint ? palette.jade : nil)
+            .tint(usesThemeTint ? palette.jadeFill : nil)
             .onReceive(NotificationCenter.default.publisher(for: NSColor.systemColorsDidChangeNotification)) { _ in
                 isMulticolor = UserDefaults.standard.object(forKey: "AppleAccentColor") == nil
             }
@@ -109,44 +152,92 @@ private struct PaperBackground: ViewModifier {
 
     func body(content: Content) -> some View {
         content.background {
-            if theme.usesThemePaper { theme.surface.ignoresSafeArea() }
+            if theme.usesThemePaper {
+                theme.surface.ignoresSafeArea()
+            } else {
+                Color(nsColor: .textBackgroundColor).ignoresSafeArea()
+            }
         }
     }
 }
 
-/// Keeps prominent model-color buttons readable in both active AND inactive macOS windows (fixing the
-/// macOS dark-mode inactive-window contrast drop observed with `.borderedProminent` + dark `onJade`).
+private func pillMetrics(for controlSize: ControlSize) -> (height: CGFloat, horizontalPadding: CGFloat, font: Font) {
+    switch controlSize {
+    case .mini: (18, 8, .caption2.weight(.medium))
+    case .small: (22, 10, .caption.weight(.medium))
+    case .large: (32, 16, .callout.weight(.semibold))
+    case .extraLarge: (36, 18, .body.weight(.semibold))
+    default: (26, 12, .callout.weight(.medium))
+    }
+}
+
+/// Control-size-aligned prominent capsule button using dedicated saturated solid fill (`jadeFill` / `cinnabarFill`)
+/// paired with crisp white text so active and inactive macOS windows stay visually consistent with native `.bordered`.
 private struct ProminentPillButtonStyle: ButtonStyle {
     @Environment(\.minicpmTheme) private var theme
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.controlSize) private var controlSize
+    @Environment(\.displayScale) private var displayScale
     let fills: Color?
     let labelColor: Color?
 
     func makeBody(configuration: Configuration) -> some View {
-        let bg = isEnabled ? (fills ?? theme.jade) : theme.raised
-        let fg = isEnabled ? (labelColor ?? theme.onJade) : theme.ink2
+        let metrics = pillMetrics(for: controlSize)
+        let bg = isEnabled ? (fills ?? theme.jadeFill) : theme.raised
+        let fg = isEnabled ? (labelColor ?? theme.onJade) : theme.ink3
         configuration.label
+            .font(metrics.font)
             .foregroundStyle(fg)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(bg.opacity(configuration.isPressed ? 0.82 : 1.0), in: .capsule)
+            .padding(.horizontal, metrics.horizontalPadding)
+            .frame(minHeight: metrics.height)
+            .background(bg.opacity(configuration.isPressed ? 0.84 : 1.0), in: .capsule)
             .overlay {
                 if !isEnabled {
                     Capsule()
-                        .strokeBorder(theme.line, lineWidth: 1)
+                        .strokeBorder(theme.line, lineWidth: 1 / max(displayScale, 1))
                         .allowsHitTesting(false)
                 }
             }
+            .contentShape(.capsule)
+    }
+}
+
+/// Control-size-aligned quiet secondary capsule button matching `ProminentPillButtonStyle` heights.
+private struct SecondaryPillButtonStyle: ButtonStyle {
+    @Environment(\.minicpmTheme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.controlSize) private var controlSize
+    @Environment(\.displayScale) private var displayScale
+    let highlighted: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let metrics = pillMetrics(for: controlSize)
+        let bg = highlighted ? theme.jadeSoft : Color.primary.opacity(configuration.isPressed ? 0.12 : 0.06)
+        let fg = !isEnabled ? theme.ink3 : (highlighted ? theme.jade : theme.ink)
+        configuration.label
+            .font(metrics.font)
+            .foregroundStyle(fg)
+            .padding(.horizontal, metrics.horizontalPadding)
+            .frame(minHeight: metrics.height)
+            .background(bg, in: .capsule)
+            .overlay {
+                Capsule()
+                    .strokeBorder(highlighted ? theme.jade.opacity(0.35) : theme.line.opacity(0.8),
+                                  lineWidth: 1 / max(displayScale, 1))
+                    .allowsHitTesting(false)
+            }
+            .contentShape(.capsule)
     }
 }
 
 extension View {
     public func minicpmTheme(
-        themeID: String,
+        surfaceID: String,
+        accentID: String,
         appearance: AppAppearance,
         accentPreference: AccentPreference = .system
     ) -> some View {
-        modifier(ThemeModifier(themeID: themeID, appearance: appearance, accentPreference: accentPreference))
+        modifier(ThemeModifier(surfaceID: surfaceID, accentID: accentID, appearance: appearance, accentPreference: accentPreference))
     }
 
     public func minicpmPaperBackground() -> some View {
@@ -155,5 +246,21 @@ extension View {
 
     public func minicpmProminentPill(background: Color? = nil, foreground: Color? = nil) -> some View {
         buttonStyle(ProminentPillButtonStyle(fills: background, labelColor: foreground))
+    }
+
+    public func minicpmDangerPill() -> some View {
+        modifier(DangerPillModifier())
+    }
+
+    public func minicpmSecondaryPill(highlighted: Bool = false) -> some View {
+        buttonStyle(SecondaryPillButtonStyle(highlighted: highlighted))
+    }
+}
+
+private struct DangerPillModifier: ViewModifier {
+    @Environment(\.minicpmTheme) private var theme
+
+    func body(content: Content) -> some View {
+        content.minicpmProminentPill(background: theme.cinnabarFill, foreground: theme.onCinnabar)
     }
 }

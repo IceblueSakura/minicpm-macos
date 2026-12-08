@@ -94,6 +94,7 @@ public struct DualTrackWaveformView: View {
                     }
                 }
                 .focusable()
+                .focusEffectDisabled()
                 .onKeyPress(.leftArrow) { onSeek(max(0, progress * duration - 5)); return .handled }
                 .onKeyPress(.rightArrow) { onSeek(min(duration, progress * duration + 5)); return .handled }
         } else {

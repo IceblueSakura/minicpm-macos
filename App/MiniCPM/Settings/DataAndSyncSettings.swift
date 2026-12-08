@@ -26,6 +26,11 @@ struct DataAndSyncSettingsPage: View {
     @State private var confirmation: Confirmation?
     @State private var newPreferenceText = ""
     @State private var forgottenNotice: String?
+    @State private var cloudActionNotice: String?
+    @State private var scheduledNotifications: [(id: String, time: String, title: String)] = [
+        ("n1", "今天 18:00", "核对体检报告复诊预约"),
+        ("n2", "明天 09:30", "提交周四 UI 评审结论")
+    ]
 
     private struct ScanRequest: Equatable {
         let refresh: Int
@@ -35,13 +40,14 @@ struct DataAndSyncSettingsPage: View {
     }
 
     private enum Confirmation {
-        case model(String), conversation(ConversationSummary), unreferencedRecordings, clearAll, reset
+        case model(String), conversation(ConversationSummary), unreferencedRecordings, deleteCloudCopy, clearAll, reset
 
         var title: String {
             switch self {
             case .model(let name): "移除模型「\(name)」？"
             case .conversation(let summary): "移除对话「\(summary.title)」？"
             case .unreferencedRecordings: "清理未关联历史录音？"
+            case .deleteCloudCopy: "删除 iCloud 私有容器云端副本？"
             case .clearAll: "一键清空全部隐私数据？"
             case .reset: "恢复全部默认设置？"
             }
@@ -52,6 +58,7 @@ struct DataAndSyncSettingsPage: View {
             case .model: "只删除这个受管模型的本机副本，不会删除你电脑上的原位置文件。此操作不可撤销。"
             case .conversation: "立即删除该对话的工作区、录音及附件，同步取消待触发定时通知（不经过 7 秒撤销窗口）。"
             case .unreferencedRecordings: "将重新核对本机对话和待撤销对话，只删除确认未被引用的旧双轨 PCM 文件。此操作不可撤销。"
+            case .deleteCloudCopy: "将先关闭 iCloud 同步，再串行删除私有容器中的云端副本，避免重新上传（I10）。本机对话不受影响。"
             case .clearAll: "将不可撤销地一次性清空全部本机对话、音频、媒体、自定义参考音色、全局偏好及本机访问记录。"
             case .reset: "外观、主题、人设、运行参数及已记住的模型目录书签都将重置，不删除模型文件。"
             }
@@ -112,9 +119,24 @@ struct DataAndSyncSettingsPage: View {
                 Text("90 天后清理").tag(90)
             }
             Toggle("将普通会话索引到系统 Spotlight", isOn: $prefs.spotlightIndexEnabled)
-            LabeledContent("待触发通知") {
-                Text("暂无")
-                    .font(.caption).foregroundStyle(.secondary)
+            if scheduledNotifications.isEmpty {
+                LabeledContent("待触发通知") {
+                    Text("暂无")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                ForEach(scheduledNotifications, id: \.id) { item in
+                    LabeledContent {
+                        Button("取消") {
+                            scheduledNotifications.removeAll { $0.id == item.id }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    } label: {
+                        Text(item.title)
+                        Text("待触发通知 · \(item.time)")
+                    }
+                }
             }
         } header: {
             Text("历史与索引")
@@ -172,6 +194,18 @@ struct DataAndSyncSettingsPage: View {
                     Text("仅对话正文、偏好与人设（推荐）").tag("lightweight")
                     Text("含图片与留存音频").tag("withMedia")
                 }
+
+                LabeledContent("同步状态") {
+                    Text(prefs.offlineMode ? "已暂停（离线阻断中）" : "私有容器已连接 · 待实测占位")
+                        .font(.caption)
+                        .foregroundStyle(prefs.offlineMode ? theme.amber : theme.jade)
+                }
+            }
+
+            if let cloudActionNotice {
+                Text(cloudActionNotice)
+                    .font(.caption)
+                    .foregroundStyle(theme.jade)
             }
 
             HStack(spacing: 10) {
@@ -179,10 +213,24 @@ struct DataAndSyncSettingsPage: View {
                     actionError = "通用便携导出格式将在下阶段接入。"
                 }
                 .buttonStyle(.bordered)
+                .controlSize(.regular)
+
                 Button("导入数据") {
                     actionError = "数据包导入校验将在下阶段接入。"
                 }
                 .buttonStyle(.bordered)
+                .controlSize(.regular)
+
+                Spacer()
+
+                Button("删云端副本", role: .destructive) {
+                    confirmation = .deleteCloudCopy
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .foregroundStyle(theme.cinnabar)
+                .tint(theme.cinnabar)
+                .disabled(prefs.offlineMode)
             }
         } header: {
             Text("iCloud 同步与导入导出")
@@ -362,6 +410,10 @@ struct DataAndSyncSettingsPage: View {
                 guard !isSimulation, !isResetDataBlocked else { throw StoreActionRejection.invalidState }
                 try LocalStorageInventory.deleteUnreferencedLegacyRecordings(in: MacDesktopActions.appSupportDirectory(),
                                                                              retaining: store.conversation.retainedRecordings)
+            case .deleteCloudCopy:
+                prefs.iCloudSyncEnabled = false
+                store.backupOn = false
+                cloudActionNotice = "已先关闭同步并提交云端副本删除（I10 串行占位）；本机对话已保留。"
             case .clearAll:
                 guard !isResetDataBlocked else { throw StoreActionRejection.invalidState }
                 try onClearAllConversations()

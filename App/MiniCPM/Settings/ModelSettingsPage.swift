@@ -9,6 +9,9 @@ struct ModelSettingsPage: View {
     @State private var switchingID: String?
     @State private var savedDirectorySize: DirectorySize = .estimating
     @State private var showAdvancedParams = false
+    @State private var simulatedDownloadProgress: [String: Double] = [:]
+    @State private var simulatedPausedIDs: Set<String> = []
+    @State private var simulatedVerifiedIDs: Set<String> = []
 
     @Bindable var prefs: AppPreferences
     @Bindable var store: DuplexSessionStore
@@ -142,13 +145,17 @@ struct ModelSettingsPage: View {
                 Text("从不释放").tag(0)
             }
             Toggle("未接电源时切至省电档", isOn: $prefs.batteryPowerSaveOnUnplugged)
+            Picker("外部模型导入方式", selection: $prefs.externalImportCopiesToManaged) {
+                Text("复制到托管目录（推荐，同卷 APFS 克隆）").tag(true)
+                Text("仅原地只读关联（不复制）").tag(false)
+            }
             if !isSimulation {
                 Toggle("启动时自动载入上次模型", isOn: $prefs.autoLoadLastModelOnLaunch)
             }
         } header: {
-            Text("内存释放与供电")
+            Text("内存释放、导入与供电")
         } footer: {
-            Text("超过设定时间无活跃会话时自动释放内存；离电省电默认关闭。")
+            Text("超过设定时间无活跃会话时自动释放内存；离电省电默认关闭；外部导入默认同卷克隆至托管目录，绝不修改原文件。")
         }
     }
 
@@ -223,6 +230,9 @@ struct ModelSettingsPage: View {
         let fit = store.memoryFit(for: profile)
         let selected = store.selectedModel.id == profile.id
         let resident = store.residentModelIDs.contains(profile.id)
+        let needsSimulatedDownload = isSimulation && available && profile.family == .ocrDocs && !simulatedVerifiedIDs.contains(profile.id) && !selected
+        let progress = simulatedDownloadProgress[profile.id]
+        let isPaused = simulatedPausedIDs.contains(profile.id)
 
         HStack(spacing: 10) {
             Image(systemName: profile.family.symbolName)
@@ -251,11 +261,25 @@ struct ModelSettingsPage: View {
                         Text("已驻留")
                             .font(.caption2)
                             .foregroundStyle(theme.jade)
+                    } else if simulatedVerifiedIDs.contains(profile.id) {
+                        Text("已校验")
+                            .font(.caption2)
+                            .foregroundStyle(theme.jade)
                     }
                 }
                 Text(profile.summary)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if let progress {
+                    HStack(spacing: 8) {
+                        ProgressView(value: progress)
+                            .frame(maxWidth: 140)
+                        Text(isPaused ? "已暂停 · \(Int(progress * 100))%" : "下载中 · \(Int(progress * 100))%（占位）")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(isPaused ? theme.amber : theme.ink2)
+                    }
+                    .padding(.top, 2)
+                }
                 if store.showsTechInfo {
                     Text("\(profile.family.roleTitle) · \(profile.parameterLabel) · \(profile.quantizationLabel)")
                         .font(.caption2.monospacedDigit())
@@ -279,6 +303,35 @@ struct ModelSettingsPage: View {
                     } else if selected {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundStyle(theme.jade)
+                    } else if needsSimulatedDownload {
+                        if progress != nil {
+                            HStack(spacing: 4) {
+                                Button(isPaused ? "继续" : "暂停") {
+                                    if isPaused {
+                                        simulatedPausedIDs.remove(profile.id)
+                                        simulatedDownloadProgress[profile.id] = min(0.92, (simulatedDownloadProgress[profile.id] ?? 0.62) + 0.25)
+                                    } else {
+                                        simulatedPausedIDs.insert(profile.id)
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+
+                                Button("校验") {
+                                    simulatedDownloadProgress.removeValue(forKey: profile.id)
+                                    simulatedPausedIDs.remove(profile.id)
+                                    simulatedVerifiedIDs.insert(profile.id)
+                                }
+                                .minicpmProminentPill()
+                                .controlSize(.small)
+                            }
+                        } else {
+                            Button("下载") {
+                                simulatedDownloadProgress[profile.id] = 0.62
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
                     } else {
                         Button("切换") {
                             switchModel(profile)
@@ -291,7 +344,7 @@ struct ModelSettingsPage: View {
                     Color.clear.frame(height: 1)
                 }
             }
-            .frame(width: 56, alignment: .trailing)
+            .frame(minWidth: 56, alignment: .trailing)
         }
         .opacity(available ? 1 : 0.68)
     }

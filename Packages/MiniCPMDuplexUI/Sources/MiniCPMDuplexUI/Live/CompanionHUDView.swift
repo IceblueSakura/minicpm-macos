@@ -2,16 +2,22 @@ import MiniCPMDesign
 import MiniCPMDuplexCore
 import SwiftUI
 
-/// Desktop Companion HUD (functional layer: `.ultraThinMaterial`, zero performance numbers, strict L1 cinnabar border).
-/// Supports two explicit modes:
-/// 1) Fresh quick-chat when no live session is non-ended (prevents polluting main window context);
-/// 2) Live-bound companion controls whenever any conversation has an active/paused live session (`L1` / `L4`).
+/// Raycast-style compact Desktop Companion HUD (functional layer: `.ultraThinMaterial`, zero performance numbers).
+/// Strict macOS 26+ Liquid Glass rule: never draws an outer hard cinnabar border around the floating material;
+/// L1 hardware capture is shown via interior `L1CapturePill` + solid cinnabar End button.
 public struct CompanionHUDView: View {
     private struct HUDChip: Identifiable, Equatable {
         let id = UUID()
         let symbolName: String
         let title: String
+        let detail: String
         let isScreenSnapshot: Bool
+    }
+
+    private enum QuickChatMode: String, CaseIterable {
+        case fresh = "干净新速问"
+        case temporary = "临时速问"
+        case append = "追加当前对话"
     }
 
     @Environment(\.minicpmTheme) private var theme
@@ -21,13 +27,11 @@ public struct CompanionHUDView: View {
     @State private var lastQuickPrompt = ""
     @State private var isSendingQuickText = false
     @State private var hudNotice: String?
-
-    // Fresh quick-chat state (no automatic capture until explicitly attached).
-    @State private var isTemporaryQuickChat = false
-    @State private var appendToCurrentConversation = false
+    @State private var quickMode: QuickChatMode = .fresh
     @State private var quickChips: [HUDChip] = []
     @State private var quickReplyPreview: String?
     @State private var showsAnnotateSheet = false
+    @State private var showsModelSwitcher = false
 
     private let onOpenMainWindow: () -> Void
     private let onCloseHUD: (() -> Void)?
@@ -36,10 +40,9 @@ public struct CompanionHUDView: View {
     private let onOpenLocalRedaction: (() -> Void)?
     private let onExpandDraftToMain: ((String, Bool) -> Void)?
     private let onAppendDraftToCurrent: ((String) -> Void)?
-    private let rollingReplayEnabled: Bool
-    private let rollingReplayWindowSec: Int
-    private let onTriggerRollingReplay: (() -> Void)?
     private let onEndLiveAndNewQuickChat: (() -> Void)?
+    private let onChooseModelDirectory: (() -> Void)?
+    private let onOpenModelLibrary: (() -> Void)?
     private let iCloudSyncEnabled: Bool
 
     public init(
@@ -52,10 +55,9 @@ public struct CompanionHUDView: View {
         onOpenLocalRedaction: (() -> Void)? = nil,
         onExpandDraftToMain: ((String, Bool) -> Void)? = nil,
         onAppendDraftToCurrent: ((String) -> Void)? = nil,
-        rollingReplayEnabled: Bool = false,
-        rollingReplayWindowSec: Int = 30,
-        onTriggerRollingReplay: (() -> Void)? = nil,
         onEndLiveAndNewQuickChat: (() -> Void)? = nil,
+        onChooseModelDirectory: (() -> Void)? = nil,
+        onOpenModelLibrary: (() -> Void)? = nil,
         iCloudSyncEnabled: Bool = false
     ) {
         self.store = store
@@ -67,15 +69,19 @@ public struct CompanionHUDView: View {
         self.onOpenLocalRedaction = onOpenLocalRedaction
         self.onExpandDraftToMain = onExpandDraftToMain
         self.onAppendDraftToCurrent = onAppendDraftToCurrent
-        self.rollingReplayEnabled = rollingReplayEnabled
-        self.rollingReplayWindowSec = rollingReplayWindowSec
-        self.onTriggerRollingReplay = onTriggerRollingReplay
         self.onEndLiveAndNewQuickChat = onEndLiveAndNewQuickChat
+        self.onChooseModelDirectory = onChooseModelDirectory
+        self.onOpenModelLibrary = onOpenModelLibrary
         self.iCloudSyncEnabled = iCloudSyncEnabled
     }
 
-    private var hasCinnabarSignal: Bool {
-        store.isActivelyCapturing || (rollingReplayEnabled && !store.isLiveNonEnded)
+    private var activeLiveChannels: [String] {
+        guard store.isLiveNonEnded, store.lifecycle == .active else { return [] }
+        var channels: [String] = []
+        if store.hardwareCapture.micCapturing { channels.append("麦") }
+        if store.hardwareCapture.cameraSending { channels.append("镜头") }
+        if store.hardwareCapture.screenSending || store.l1VisionStatus?.isModelSeeingFrames == true { channels.append("看屏") }
+        return channels
     }
 
     private var latestSubtitle: String {
@@ -83,41 +89,21 @@ public struct CompanionHUDView: View {
             if case .model(let text, _) = entry.kind { return text }
         }
         if !store.isModelLoaded && !store.isLiveNonEnded {
-            return "可先写问题或附现场预览，需要回答时请先在主窗或 ⌘K 载入本机模型。"
+            return "可先写问题或附现场预览，需要回答时请先载入本机模型。"
         }
         return "随时可以开口，或展开进主对话窗继续。"
     }
 
-    private var channelStatusLine: String {
-        let placePrefix: String = if store.offlineMode {
-            "离线模式"
-        } else if iCloudSyncEnabled {
-            "本机处理 · iCloud"
-        } else {
-            "本机处理"
-        }
-        if !store.isLiveNonEnded {
-            if rollingReplayEnabled {
-                return "\(placePrefix) · 回录待命 \(rollingReplayWindowSec)s"
-            }
-            return "\(placePrefix) · 干净新速问"
-        }
-        var channels: [String] = []
-        if store.hardwareCapture.micCapturing && store.lifecycle == .active { channels.append("听声音") }
-        if store.l1VisionStatus?.isModelSeeingFrames == true { channels.append("看画面") }
-        if channels.isEmpty {
-            if store.lifecycle == .paused { return "已暂停 · 没有在听" }
-            return "\(placePrefix) · 实时待命"
-        }
-        return "\(placePrefix) · \(channels.joined(separator: " · "))"
+    private var privacyLine: String {
+        if store.offlineMode { return "离线模式 · 仅本机处理" }
+        if iCloudSyncEnabled { return "本机处理 · 同步到你的 iCloud" }
+        return "只在这台设备上处理"
     }
 
     public var body: some View {
         Group {
             if isExpanded { expandedPanel } else { collapsedCapsule }
         }
-        .animation(.snappy(duration: 0.2), value: isExpanded)
-        .animation(.easeInOut(duration: 0.16), value: hasCinnabarSignal)
         .onChange(of: store.lifecycle) { _, _ in
             hudNotice = nil
             onIntrinsicSizeChanged?()
@@ -133,42 +119,34 @@ public struct CompanionHUDView: View {
                 }
             }
         }
+        .sheet(isPresented: $showsModelSwitcher) {
+            ModelSwitcherSheet(
+                store: store,
+                onChooseModelDirectory: { onChooseModelDirectory?() },
+                onOpenModelLibrary: onOpenModelLibrary
+            )
+        }
     }
 
     private var collapsedCapsule: some View {
         HStack(spacing: 10) {
-            if !store.isLiveNonEnded && rollingReplayEnabled {
-                Circle().fill(theme.cinnabar).frame(width: 7, height: 7)
-                Text("回录待命 \(rollingReplayWindowSec)s")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.primary)
-            } else {
-                LiveTurnBadge(store: store)
-                LiveWaveformStrip(store: store, style: .compact)
-                    .frame(width: 82)
+            LiveTurnBadge(store: store, showsCaptureDot: activeLiveChannels.isEmpty)
+            if !activeLiveChannels.isEmpty {
+                L1CapturePill(channels: activeLiveChannels)
             }
-            if store.isActivelyCapturing {
-                HStack(spacing: 5) {
-                    if store.hardwareCapture.micCapturing {
-                        Image(systemName: "mic.fill").accessibilityLabel("正在听声音")
-                    }
-                    if store.hardwareCapture.screenSending || store.l1VisionStatus?.isModelSeeingFrames == true {
-                        Image(systemName: "rectangle.inset.filled.and.person.filled").accessibilityLabel("正在看屏幕")
-                    }
-                    if store.hardwareCapture.cameraSending {
-                        Image(systemName: "video.fill").accessibilityLabel("正在看摄像头")
-                    }
-                }
-                .font(.caption.weight(.medium))
-                .foregroundStyle(theme.cinnabar)
-            }
+            LiveWaveformStrip(store: store, style: .compact)
+                .frame(width: 78)
             Button { isExpanded = true } label: {
-                Image(systemName: "chevron.down").font(.caption.weight(.semibold)).frame(width: 22, height: 22)
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .frame(width: 22, height: 22)
             }
             .buttonStyle(.plain)
             .help("展开桌面伴侣")
             Button(action: onOpenMainWindow) {
-                Image(systemName: "arrow.up.left.and.arrow.down.right").font(.caption.weight(.semibold)).frame(width: 22, height: 22)
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.caption.weight(.semibold))
+                    .frame(width: 22, height: 22)
             }
             .buttonStyle(.plain)
             .help("打开主对话窗")
@@ -178,7 +156,7 @@ public struct CompanionHUDView: View {
         .background(.ultraThinMaterial, in: .capsule)
         .overlay {
             Capsule()
-                .strokeBorder(borderColor, lineWidth: borderWidth)
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
                 .allowsHitTesting(false)
         }
         .fixedSize(horizontal: true, vertical: true)
@@ -188,7 +166,6 @@ public struct CompanionHUDView: View {
         VStack(alignment: .leading, spacing: 10) {
             if store.isLiveNonEnded {
                 liveBoundHeader
-                channelStatusHeader.padding(.bottom, -2)
                 LiveWaveformStrip(store: store, style: .regular)
                 if store.lifecycle == .paused {
                     LivePauseBanner(store: store, compact: true) { hudNotice = $0 }
@@ -198,10 +175,6 @@ public struct CompanionHUDView: View {
                 liveQuickInputRow
             } else {
                 quickChatHeader
-                channelStatusHeader.padding(.bottom, -2)
-                if rollingReplayEnabled {
-                    rollingReplayStandbyBar
-                }
                 if !quickChips.isEmpty {
                     quickChipStrip
                 }
@@ -213,20 +186,30 @@ public struct CompanionHUDView: View {
             }
             hudNoticeRow
         }
-        .padding(14)
-        .frame(width: 404)
-        .background(.ultraThinMaterial, in: .rect(cornerRadius: 22))
+        .controlSize(.small)
+        .padding(12)
+        .frame(width: 412)
+        .background(.ultraThinMaterial, in: .rect(cornerRadius: 20, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 22)
-                .strokeBorder(borderColor, style: borderStrokeStyle)
-                .allowsHitTesting(false)
+            if !store.isLiveNonEnded && quickMode == .temporary {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(theme.amber.opacity(0.75), style: StrokeStyle(lineWidth: 1, dash: [6, 4]))
+                    .allowsHitTesting(false)
+            } else {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+                    .allowsHitTesting(false)
+            }
         }
     }
 
     private var liveBoundHeader: some View {
         HStack(spacing: 8) {
-            LiveTurnBadge(store: store)
-            Spacer(minLength: 8)
+            LiveTurnBadge(store: store, showsCaptureDot: activeLiveChannels.isEmpty)
+            if !activeLiveChannels.isEmpty {
+                L1CapturePill(channels: activeLiveChannels)
+            }
+            Spacer(minLength: 4)
             Button("结束并新速问") {
                 if let onEndLiveAndNewQuickChat {
                     onEndLiveAndNewQuickChat()
@@ -234,15 +217,13 @@ public struct CompanionHUDView: View {
                     Task { await store.endLiveSession() }
                 }
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .minicpmSecondaryPill()
             .help("先结束当前实时通话并新建干净速问")
 
             Button(action: onOpenMainWindow) {
-                Label("主窗", systemImage: "macwindow").font(.caption.weight(.medium))
+                Label("主窗", systemImage: "macwindow")
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .minicpmSecondaryPill()
 
             Button { isExpanded = false } label: {
                 Image(systemName: "chevron.up").font(.caption.weight(.semibold)).frame(width: 22, height: 22)
@@ -262,60 +243,76 @@ public struct CompanionHUDView: View {
 
     private var quickChatHeader: some View {
         HStack(spacing: 6) {
-            Text(appendToCurrentConversation ? "追加当前对话" : "干净新速问")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(theme.ink)
-
             Button {
-                isTemporaryQuickChat.toggle()
+                showsModelSwitcher = true
             } label: {
-                Label(isTemporaryQuickChat ? "临时速问" : "转临时", systemImage: isTemporaryQuickChat ? "eye.slash.fill" : "eye.slash")
-                    .font(.caption2.weight(.medium))
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(store.isModelLoaded ? theme.jade : theme.ink3)
+                        .frame(width: 6, height: 6)
+                    Text(store.selectedModel.shortName)
+                        .lineLimit(1)
+                    Text("⌘K")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                }
             }
-            .buttonStyle(.bordered)
-            .controlSize(.mini)
-            .tint(isTemporaryQuickChat ? theme.amber : nil)
-            .help("临时对话零落盘、隔离个人偏好")
+            .minicpmSecondaryPill(highlighted: false)
+            .keyboardShortcut("k", modifiers: .command)
+            .help("快速切换模型 (⌘K)")
 
-            Button {
-                appendToCurrentConversation.toggle()
-                if appendToCurrentConversation { isTemporaryQuickChat = false }
+            Menu {
+                ForEach(QuickChatMode.allCases, id: \.self) { mode in
+                    Button {
+                        quickMode = mode
+                    } label: {
+                        HStack {
+                            Text(mode.rawValue)
+                            if quickMode == mode { Image(systemName: "checkmark") }
+                        }
+                    }
+                }
             } label: {
-                Image(systemName: appendToCurrentConversation ? "arrow.turn.down.right" : "plus.bubble")
-                    .font(.caption2)
+                HStack(spacing: 4) {
+                    if quickMode == .temporary {
+                        Image(systemName: "eye.slash.fill").foregroundStyle(theme.amber)
+                    }
+                    Text(quickMode.rawValue)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(quickMode == .temporary ? theme.amber : theme.ink2)
+                }
             }
-            .buttonStyle(.bordered)
-            .controlSize(.mini)
-            .help(appendToCurrentConversation ? "当前将追加到主窗活跃对话（点此恢复干净新速问）" : "默认起干净新速问，点此可改为追加到主窗当前对话")
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help(privacyLine)
 
             Spacer(minLength: 4)
 
             Button {
                 let draft = quickText.trimmingCharacters(in: .whitespacesAndNewlines)
-                if appendToCurrentConversation, let onAppendDraftToCurrent, !draft.isEmpty {
+                if quickMode == .append, let onAppendDraftToCurrent, !draft.isEmpty {
                     onAppendDraftToCurrent(draft)
                     quickText = ""
                 } else if let onExpandDraftToMain {
-                    onExpandDraftToMain(draft, isTemporaryQuickChat)
+                    onExpandDraftToMain(draft, quickMode == .temporary)
                     quickText = ""
                 } else {
                     onOpenMainWindow()
                 }
             } label: {
-                Label("展开进主窗", systemImage: "macwindow").font(.caption2.weight(.medium))
+                Label("展开主窗", systemImage: "macwindow")
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .minicpmSecondaryPill()
 
             Button { isExpanded = false } label: {
-                Image(systemName: "chevron.up").font(.caption.weight(.semibold)).frame(width: 20, height: 20)
+                Image(systemName: "chevron.up").font(.caption.weight(.semibold)).frame(width: 22, height: 22)
             }
             .buttonStyle(.plain)
             .help("收起为胶囊")
 
             if let closeHUD = onCloseHUD {
                 Button(action: closeHUD) {
-                    Image(systemName: "xmark").font(.caption.weight(.semibold)).frame(width: 20, height: 20)
+                    Image(systemName: "xmark").font(.caption.weight(.semibold)).frame(width: 22, height: 22)
                 }
                 .buttonStyle(.plain)
                 .help("隐藏桌面伴侣")
@@ -323,56 +320,22 @@ public struct CompanionHUDView: View {
         }
     }
 
-    private var channelStatusHeader: some View {
-        HStack(spacing: 6) {
-            Image(systemName: store.offlineMode ? "wifi.slash" : "shield")
-                .foregroundStyle(theme.jade)
-            Text(channelStatusLine)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Spacer(minLength: 4)
-        }
-        .font(.caption2)
-    }
-
-    private var rollingReplayStandbyBar: some View {
-        HStack(spacing: 8) {
-            Circle().fill(theme.cinnabar).frame(width: 6, height: 6)
-            Text("音频回录待命 · 最近 \(rollingReplayWindowSec) 秒（仅内存）")
-                .font(.caption2)
-                .foregroundStyle(theme.ink)
-                .lineLimit(1)
-            Spacer()
-            Button("截取刚才那段") {
-                quickChips.append(HUDChip(symbolName: "waveform.badge.magnifyingglass",
-                                          title: "音频片段（\(rollingReplayWindowSec)s）",
-                                          isScreenSnapshot: false))
-                onTriggerRollingReplay?()
-                hudNotice = "已截取内存音频片段预览芯片（真实 Process Taps 录制待实测接入）。"
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.mini)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(theme.cinnabarSoft.opacity(0.6), in: .rect(cornerRadius: 8))
-    }
-
     private var quickChipStrip: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 6) {
                 ForEach(quickChips) { chip in
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         Button {
                             if chip.isScreenSnapshot { showsAnnotateSheet = true }
                         } label: {
                             HStack(spacing: 4) {
-                                Image(systemName: chip.symbolName)
+                                Image(systemName: chip.symbolName).foregroundStyle(theme.jade)
                                 Text(chip.title).lineLimit(1)
                             }
                             .font(.caption2)
                         }
                         .buttonStyle(.plain)
+                        .help(chip.detail)
 
                         Button {
                             quickChips.removeAll { $0.id == chip.id }
@@ -396,21 +359,20 @@ public struct CompanionHUDView: View {
     private func quickReplyCard(_ reply: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Sideband · 速问")
+                Text("Sideband · \(store.selectedModel.shortName)")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(theme.jade)
                 Spacer()
                 Button("展开进主窗") {
                     let typed = quickText.trimmingCharacters(in: .whitespacesAndNewlines)
                     let payload = typed.isEmpty ? lastQuickPrompt : typed
-                    onExpandDraftToMain?(payload, isTemporaryQuickChat)
+                    onExpandDraftToMain?(payload, quickMode == .temporary)
                     quickText = ""
                     lastQuickPrompt = ""
                     quickReplyPreview = nil
                 }
+                .minicpmTextAction(theme.jade)
                 .font(.caption2)
-                .buttonStyle(.plain)
-                .foregroundStyle(theme.jade)
             }
             Text(reply)
                 .font(.callout)
@@ -419,7 +381,7 @@ public struct CompanionHUDView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(.primary.opacity(0.05), in: .rect(cornerRadius: 10))
+        .background(.primary.opacity(0.05), in: .rect(cornerRadius: SidebandGeometry.innerRadius(outer: 20, padding: 12), style: .continuous))
     }
 
     private var subtitleSlot: some View {
@@ -434,36 +396,43 @@ public struct CompanionHUDView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(.primary.opacity(0.05), in: .rect(cornerRadius: 10))
+        .background(.primary.opacity(0.05), in: .rect(cornerRadius: 8, style: .continuous))
     }
 
     private var liveControlsRow: some View {
         HStack(spacing: 6) {
-            hudPill("停下", systemName: "hand.raised.fill", highlighted: false) {
-                runHUDAction { try await store.interruptResponse() }
+            Button { runHUDAction { try await store.interruptResponse() } } label: {
+                Label("停下", systemImage: "hand.raised.fill")
             }
+            .minicpmSecondaryPill()
             .disabled(store.lifecycle != .active)
-            hudPill("先听我说", systemName: "ear.fill", highlighted: store.forceListen) {
-                runHUDAction { try await store.setForceListen(!store.forceListen) }
+
+            Button { runHUDAction { try await store.setForceListen(!store.forceListen) } } label: {
+                Label("先听我说", systemImage: "ear.fill")
             }
+            .minicpmSecondaryPill(highlighted: store.forceListen)
             .disabled(store.lifecycle != .active)
-            hudPill(store.micOn ? "静音麦" : "取消静音", systemName: store.micOn ? "mic.fill" : "mic.slash.fill", highlighted: false) {
-                store.setMicMuted(store.micOn)
+
+            Button { store.setMicMuted(store.micOn) } label: {
+                Label(store.micOn ? "静音麦" : "取消静音", systemImage: store.micOn ? "mic.fill" : "mic.slash.fill")
             }
+            .minicpmSecondaryPill()
+
             Spacer(minLength: 4)
+
             Button {
                 hudNotice = nil
                 Task { await store.endLiveSession() }
             } label: {
-                Label("结束", systemImage: "xmark").font(.caption.weight(.semibold))
+                Label("结束", systemImage: "xmark")
             }
-            .minicpmProminentPill(background: theme.cinnabar, foreground: theme.onCinnabar)
+            .minicpmDangerPill()
         }
     }
 
     private var freshQuickChatInputRow: some View {
         HStack(spacing: 6) {
-            TextField("输入问题…", text: $quickText)
+            TextField(quickMode == .temporary ? "临时速问（零落盘、不读偏好）…" : "问点什么，或开口说话…", text: $quickText)
                 .textFieldStyle(.plain)
                 .font(.callout)
                 .onSubmit(submitFreshQuickQuestion)
@@ -471,7 +440,7 @@ public struct CompanionHUDView: View {
                 Button(action: submitFreshQuickQuestion) {
                     Image(systemName: "arrow.up.circle.fill")
                         .font(.title3)
-                        .foregroundStyle(theme.jade)
+                        .foregroundStyle(theme.jadeFill)
                 }
                 .buttonStyle(.plain)
                 .help("发送速问")
@@ -483,39 +452,67 @@ public struct CompanionHUDView: View {
         .disabled(isSendingQuickText)
     }
 
+    /// Raycast-style clean footer: strictly 2 tool triggers (Attach Context + More Tools menu) + Live primary pill.
     private var freshQuickChatToolsRow: some View {
-        HStack(spacing: 6) {
-            hudPill("附现场", systemName: "macwindow.badge.plus", highlighted: !quickChips.isEmpty) {
+        HStack(spacing: 8) {
+            Button {
                 if !quickChips.contains(where: { $0.isScreenSnapshot }) {
-                    quickChips.append(HUDChip(symbolName: "rectangle.dashed.badge.record", title: "屏幕预览（点此圈注）", isScreenSnapshot: true))
-                    quickChips.append(HUDChip(symbolName: "doc.on.clipboard", title: "剪贴板文本", isScreenSnapshot: false))
-                    hudNotice = "已附预览芯片，点 × 可移除，发送前不写盘。"
+                    quickChips.append(HUDChip(
+                        symbolName: "rectangle.dashed.badge.record",
+                        title: "当前窗口画面",
+                        detail: "仅本机内存预览，点击可圈注局部，发送后才会交给模型",
+                        isScreenSnapshot: true
+                    ))
+                    quickChips.append(HUDChip(
+                        symbolName: "doc.on.clipboard",
+                        title: "剪贴板文本",
+                        detail: "已自动跳过密码管理器敏感剪贴板，点 × 可移除",
+                        isScreenSnapshot: false
+                    ))
+                    hudNotice = "已附本机预览芯片，点 × 可移除，发送前绝不送模与落盘。"
                 } else {
                     quickChips.removeAll()
                     hudNotice = nil
                 }
+            } label: {
+                Label(quickChips.isEmpty ? "附现场" : "已附 \(quickChips.count) 项", systemImage: "macwindow.badge.plus")
             }
+            .minicpmSecondaryPill(highlighted: !quickChips.isEmpty)
 
-            hudPill("圈注", systemName: "pencil.tip.crop.circle", highlighted: false) {
-                showsAnnotateSheet = true
-            }
-
-            if let onOpenLocalRedaction {
-                hudPill("脱敏", systemName: "checkmark.shield", highlighted: false) {
-                    onOpenLocalRedaction()
+            Menu {
+                Button("框选圈注当前画面…", systemImage: "pencil.tip.crop.circle") {
+                    showsAnnotateSheet = true
                 }
+                Button("OCR 局部取字（待接入）", systemImage: "doc.text.viewfinder") {
+                    hudNotice = "OCR 局部取字将在 MiniCPM-OCR Helper 接入后开放。"
+                }
+                if let onOpenLocalRedaction {
+                    Divider()
+                    Button("独立浮窗隐私脱敏…", systemImage: "checkmark.shield", action: onOpenLocalRedaction)
+                }
+            } label: {
+                Label("工具", systemImage: "ellipsis.circle")
             }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .tint(theme.ink)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 22)
+            .background(Color.primary.opacity(0.07), in: .capsule)
+            .fixedSize()
+            .help("圈注、OCR 取字或独立隐私脱敏")
 
-            hudPill("OCR", systemName: "doc.text.viewfinder", highlighted: false) {
-                hudNotice = "OCR 提取待接入。"
-            }
+            Spacer(minLength: 4)
 
-            Spacer(minLength: 2)
+            Text(privacyLine)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
 
             Button {
                 runHUDAction { try await store.startLiveSession() }
             } label: {
-                Label("实时", systemImage: "waveform").font(.caption.weight(.semibold))
+                Label("实时", systemImage: "waveform")
             }
             .minicpmProminentPill()
             .disabled(!store.capabilities.allows(.liveVoice) || !store.isModelLoaded)
@@ -534,7 +531,7 @@ public struct CompanionHUDView: View {
                     } label: {
                         Image(systemName: "viewfinder.rectangular")
                             .font(.callout)
-                            .frame(width: 28, height: 28)
+                            .frame(width: 26, height: 26)
                             .background(.primary.opacity(0.06), in: .circle)
                     }
                     .buttonStyle(.plain)
@@ -551,14 +548,14 @@ public struct CompanionHUDView: View {
                             Button(action: submitQuickText) {
                                 Image(systemName: "arrow.up.circle.fill")
                                     .font(.callout)
-                                    .foregroundStyle(theme.jade)
+                                    .foregroundStyle(theme.jadeFill)
                             }
                             .buttonStyle(.plain)
                             .help("发送文字补充")
                         }
                     }
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 5)
                     .background(.primary.opacity(0.06), in: .capsule)
                     .disabled(store.lifecycle != .active || isSendingQuickText)
                 }
@@ -593,7 +590,7 @@ public struct CompanionHUDView: View {
     private func submitFreshQuickQuestion() {
         let trimmed = quickText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        if appendToCurrentConversation, let onAppendDraftToCurrent {
+        if quickMode == .append, let onAppendDraftToCurrent {
             onAppendDraftToCurrent(trimmed)
             quickText = ""
             hudNotice = "已追加到主窗当前对话。"
@@ -601,11 +598,11 @@ public struct CompanionHUDView: View {
         }
         let chipSummary = quickChips.isEmpty ? "" : "（已附 \(quickChips.count) 项预览）"
         if !store.isModelLoaded {
-            quickReplyPreview = "未载入本地模型；问题已暂存：\(trimmed)\(chipSummary)。载入后或展开主窗即可回答。"
+            quickReplyPreview = "未载入本地模型；问题已暂存：\(trimmed)\(chipSummary)。按 ⌘K 载入或展开主窗即可回答。"
         } else if store.runtime is SimulationRuntime {
             quickReplyPreview = "模拟速答（\(store.selectedModel.shortName)）：已收到「\(trimmed)」\(chipSummary)。"
         } else {
-            quickReplyPreview = "当前版本 HUD 单工直连正在接入，请点「展开进主窗」由 \(store.selectedModel.displayName) 处理。"
+            quickReplyPreview = "当前版本 HUD 单工直连正在接入，请点「展开主窗」由 \(store.selectedModel.displayName) 处理。"
         }
         quickText = ""
         lastQuickPrompt = trimmed
@@ -633,43 +630,9 @@ public struct CompanionHUDView: View {
     private func runHUDAction(_ action: @escaping @MainActor () async throws -> Void) {
         hudNotice = nil
         Task {
-            do {
-                try await action()
-            } catch is CancellationError {
-            } catch {
-                hudNotice = error.localizedDescription
-            }
+            do { try await action() }
+            catch is CancellationError {}
+            catch { hudNotice = error.localizedDescription }
         }
-    }
-
-    private var borderColor: Color {
-        if hasCinnabarSignal { return theme.cinnabar.opacity(0.7) }
-        if store.lifecycle == .paused || (!store.isLiveNonEnded && isTemporaryQuickChat) {
-            return theme.amber.opacity(0.75)
-        }
-        return Color.primary.opacity(0.12)
-    }
-
-    private var borderWidth: CGFloat {
-        (hasCinnabarSignal || store.lifecycle == .paused || (!store.isLiveNonEnded && isTemporaryQuickChat)) ? 1.25 : 0.75
-    }
-
-    private var borderStrokeStyle: StrokeStyle {
-        if !store.isLiveNonEnded && isTemporaryQuickChat {
-            return StrokeStyle(lineWidth: borderWidth, dash: [6, 4])
-        }
-        return StrokeStyle(lineWidth: borderWidth)
-    }
-
-    private func hudPill(_ title: String, systemName: String, highlighted: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: systemName)
-                .font(.caption.weight(.medium))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(highlighted ? theme.jadeSoft : Color.primary.opacity(0.08), in: .capsule)
-                .foregroundStyle(highlighted ? theme.jade : Color.primary)
-        }
-        .buttonStyle(.plain)
     }
 }

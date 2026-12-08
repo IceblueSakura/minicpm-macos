@@ -7,9 +7,11 @@ import SwiftUI
 struct LiveConversationTimeline: View {
     @Environment(\.minicpmTheme) private var theme
     let store: DuplexSessionStore
+    @Bindable var showcase: ReviewShowcaseState
     let onChooseModelDirectory: () -> Void
     let onToggleCompanionHUD: () -> Void
     let onOpenModelSwitcher: () -> Void
+    let onQuoteText: (String) -> Void
     var replyFont: ReplyFont = .system
     var customReplyFontFamily: String? = nil
     var activePersonaTitle: String = "日常伴侣"
@@ -22,6 +24,8 @@ struct LiveConversationTimeline: View {
     let showImage: (MediaAssetRef) -> Void
     let onFailure: (String) -> Void
 
+    @State private var alternateReplies: [UUID: (modelName: String, text: String, showingAlternate: Bool)] = [:]
+
     var body: some View {
         let bySession = Dictionary(store.recordings.map { ($0.liveSessionID, $0) }, uniquingKeysWith: { _, newer in newer })
         let highlightedID = highlightedEntryID()
@@ -29,22 +33,53 @@ struct LiveConversationTimeline: View {
             if case .liveSessionCard(let recording) = item { return recording.id }
             return nil
         })
+
         return LazyVStack(alignment: .leading, spacing: 16) {
             if store.timeline.isEmpty, !store.isLiveNonEnded { modelStatusHero }
-            ForEach(store.timeline) { item in
+            ForEach(Array(store.timeline.enumerated()), id: \.element.id) { index, item in
                 Group {
                     switch item {
-                    case .turnMessage(let message): messageRow(message)
+                    case .turnMessage(let message):
+                        VStack(alignment: .leading, spacing: 10) {
+                            if message.role == .assistant, index == 1, showcase.showsDifferentiatedCards {
+                                ActionTraceGroupView(
+                                    summary: "已查看附带图表 · 已参考已记住的偏好 · 已回看较早对话",
+                                    steps: [
+                                        ("photo", "已读取图表与附页", "周四分组截图 + 指标附页（纯本机处理）"),
+                                        ("bookmark", "已参考个人偏好", "结论优先、简体中文输出"),
+                                        ("clock.arrow.circlepath", "已回看较早对话", "定位到上周同类复盘口径")
+                                    ]
+                                )
+                            }
+                            messageRow(message)
+                            if message.role == .assistant, index == 1, showcase.showsDifferentiatedCards {
+                                PreferenceInlineStrip(
+                                    preferenceText: $showcase.rememberedPreference,
+                                    isForgotten: $showcase.rememberedPreferenceForgotten
+                                )
+                                OCRConfidenceCallout()
+                                PersonalActionProposalCard(
+                                    selectedKind: $showcase.selectedProposalKind,
+                                    appliedUndoable: $showcase.proposalAppliedUndoable
+                                )
+                                WebSearchConfirmationCard(
+                                    query: "Apple Silicon macOS 26 Process Taps 功耗说明",
+                                    isOffline: store.offlineMode,
+                                    state: $showcase.webSearchState
+                                )
+                            }
+                        }
                     case .liveEntry(let entry):
                         transcriptRow(entry, recording: entry.sessionID.flatMap { bySession[$0] }, isHighlighted: highlightedID == entry.id)
-                    case .liveSessionCard(let recording): replayCard(recording)
-                    case .modelSwitch(let event): modelSwitch(event)
+                    case .liveSessionCard(let recording):
+                        replayCard(recording)
+                    case .modelSwitch(let event):
+                        modelSwitch(event)
                     }
                 }
                 .id(item.id)
             }
-            // Old documents may have a recording but no card or session IDs. Do not
-            // invent an anchor among their transcript rows.
+
             ForEach(store.recordings.filter { !cardIDs.contains($0.id) }) { recording in
                 replayCard(recording).id(recording.id)
             }
@@ -61,7 +96,7 @@ struct LiveConversationTimeline: View {
                     Text(RuntimeCopy.faultReason(reason, technical: store.showsTechInfo))
                         .font(.callout).foregroundStyle(theme.cinnabar)
                 } else {
-                    Text("模型就绪后即可开始。").font(.callout).foregroundStyle(theme.ink2)
+                    Text("模型就绪后即可开始。所有理解只在这台设备完成。").font(.callout).foregroundStyle(theme.ink2)
                 }
                 modelLoadButtons
             case .loading(let stage, let progress):
@@ -84,22 +119,13 @@ struct LiveConversationTimeline: View {
                         HStack(spacing: 6) {
                             ForEach(availablePersonaTitles, id: \.self) { title in
                                 let selected = activePersonaTitle == title
-                                Button(title) {
-                                    onSelectPersona(title)
-                                }
-                                .font(.caption)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(selected ? theme.jadeSoft : theme.raised, in: .capsule)
-                                .overlay {
-                                    Capsule().strokeBorder(selected ? theme.jade.opacity(0.4) : theme.line, lineWidth: 1)
-                                }
-                                .foregroundStyle(selected ? theme.jade : theme.ink2)
-                                .buttonStyle(.plain)
+                                Button(title) { onSelectPersona(title) }
+                                    .minicpmSecondaryPill(highlighted: selected)
+                                    .controlSize(.small)
                             }
                         }
                         if store.isTemporary {
-                            Text("不保存记录，不读取个人偏好")
+                            Text("零落盘、物理旁路录音、不读取也不写入全局偏好")
                                 .font(.caption2).foregroundStyle(theme.ink3)
                         }
                     }
@@ -108,10 +134,18 @@ struct LiveConversationTimeline: View {
                 if store.capabilities.allows(.liveVoice) {
                     Button("打开桌面伴侣", systemImage: "macwindow.on.rectangle", action: onToggleCompanionHUD)
                         .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .padding(.top, 2)
                 }
             }
+            Text("你在和 AI 模型对话，它可能出错，重要信息请核实。")
+                .font(.caption)
+                .foregroundStyle(theme.ink3)
+                .padding(.top, 6)
         }
-        .foregroundStyle(theme.ink).frame(maxWidth: .infinity).padding(.vertical, 32)
+        .foregroundStyle(theme.ink)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 32)
     }
 
     @ViewBuilder
@@ -121,33 +155,40 @@ struct LiveConversationTimeline: View {
         if importsOmni, let folder = savedModelFolderName, let loadSaved = onLoadSavedModel {
             HStack(spacing: 10) {
                 Button("载入上次模型（\(folder)）", action: loadSaved)
-                    .font(.callout.weight(.semibold)).minicpmProminentPill()
+                    .minicpmProminentPill()
                     .disabled(!store.canReloadOrStartModel || store.isGeneratingTurn)
                 Button("更换目录", action: onChooseModelDirectory)
                     .buttonStyle(.bordered)
                     .disabled(!store.canReloadOrStartModel || store.isGeneratingTurn)
             }
+            .controlSize(.regular)
         } else {
             Button(importsOmni ? "选择模型目录" : "选择模型",
                    action: importsOmni ? onChooseModelDirectory : onOpenModelSwitcher)
-                .font(.callout.weight(.semibold)).minicpmProminentPill()
+                .minicpmProminentPill()
+                .controlSize(.regular)
                 .disabled(!store.canReloadOrStartModel || store.isGeneratingTurn)
         }
     }
 
     private func replayCard(_ recording: DualTrackRecordingRef) -> some View {
-        WorkspaceReplayCard(recording: recording, conversationID: media.scope.conversationID,
-                            replay: replay, isLive: store.isLiveNonEnded,
-                            showsTechInfo: store.showsTechInfo, isSimulation: store.runtime is SimulationRuntime)
+        WorkspaceReplayCard(
+            recording: recording,
+            conversationID: media.scope.conversationID,
+            replay: replay,
+            isLive: store.isLiveNonEnded,
+            showsTechInfo: store.showsTechInfo,
+            isSimulation: store.runtime is SimulationRuntime
+        )
     }
 
     private func modelSwitch(_ event: ModelSwitchEvent) -> some View {
         HStack(spacing: 8) {
-            InstrumentHairline()
+            SidebandHairline()
             Text("已切换至 \(event.toModelName)")
                 .font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
                 .padding(.horizontal, 9).padding(.vertical, 4).background(theme.sunken, in: .capsule)
-            InstrumentHairline()
+            SidebandHairline()
         }
     }
 
@@ -169,63 +210,105 @@ struct LiveConversationTimeline: View {
     @ViewBuilder
     private func messageRow(_ message: TurnMessage) -> some View {
         if message.role == .user {
-            VStack(alignment: .trailing, spacing: 8) {
-                if !message.text.isEmpty { Text(message.text).textSelection(.enabled) }
-                attachments(message.attachments)
+            VStack(alignment: .trailing, spacing: 6) {
+                VStack(alignment: .trailing, spacing: 8) {
+                    if !message.text.isEmpty { Text(message.text).textSelection(.enabled) }
+                    attachments(message.attachments)
+                }
+                .font(.callout).foregroundStyle(theme.ink).padding(12)
+                .background(theme.userBubble, in: .rect(cornerRadius: 14, style: .continuous))
+
+                if !message.text.isEmpty, !store.isGeneratingTurn {
+                    Button {
+                        store.draftText = message.text
+                    } label: {
+                        Label("编辑重问", systemImage: "pencil")
+                            .font(.caption2)
+                            .foregroundStyle(theme.ink3)
+                    }
+                    .buttonStyle(.plain)
+                    .help("把原问题放回输入框修改后重发")
+                }
             }
-            .font(.callout).foregroundStyle(theme.ink).padding(12)
-            .background(theme.userBubble, in: .rect(cornerRadius: 14))
             .padding(.leading, 48).frame(maxWidth: .infinity, alignment: .trailing)
         } else {
+            let alt = alternateReplies[message.id]
+            let shownText = (alt?.showingAlternate == true) ? (alt?.text ?? message.text) : message.text
+            let shownModel = (alt?.showingAlternate == true) ? (alt?.modelName ?? message.modelShortName) : message.modelShortName
+
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    Text(message.modelShortName).font(.caption.weight(.semibold)).foregroundStyle(theme.jade)
+                    Text(shownModel).font(.caption.weight(.semibold)).foregroundStyle(theme.jade)
+                    if let alt {
+                        Button(alt.showingAlternate ? "对照 2/2 · 切回原回答" : "对照 1/2 · 看换模重答") {
+                            alternateReplies[message.id]?.showingAlternate.toggle()
+                        }
+                        .minicpmTextAction(theme.jade)
+                        .font(.caption2)
+                    }
                     if message.wasCancelled { Text("已停止").font(.caption2).foregroundStyle(theme.ink2) }
                     else if message.isStreaming { ProgressView().controlSize(.mini) }
                 }
                 if let thinking = message.thinkingText, !thinking.isEmpty {
-                    DisclosureGroup("思考过程") {
-                        MarkdownView(text: thinking, replyFont: replyFont, customReplyFontFamily: customReplyFontFamily, isStreaming: message.isStreaming).padding(.top, 4)
+                    DisclosureGroup("已思考") {
+                        MarkdownView(text: thinking, replyFont: replyFont, customReplyFontFamily: customReplyFontFamily, isStreaming: message.isStreaming)
+                            .padding(.leading, 10)
+                            .overlay(alignment: .leading) {
+                                Rectangle().fill(theme.line2).frame(width: 2)
+                            }
+                            .padding(.top, 4)
                     }
                     .font(.caption).foregroundStyle(theme.ink2)
                 }
-                MarkdownView(text: message.text, replyFont: replyFont, customReplyFontFamily: customReplyFontFamily, isStreaming: message.isStreaming)
+                MarkdownView(text: shownText, replyFont: replyFont, customReplyFontFamily: customReplyFontFamily, isStreaming: message.isStreaming)
+                    .accessibilityLabel("AI 回答：\(shownText)")
+
                 HStack(spacing: 10) {
-                    if !message.isStreaming, !message.text.isEmpty {
-                        CopyReplyButton(text: message.text)
-                        Button {
-                            let modeHint = (store.selectedModel.family == .omniDuplex && store.isModelLoaded)
-                                ? "将复用当前已驻留 MiniCPM-o 参考音色离线朗读（真实播放链路待接入）。"
-                                : "当前驻留为非语音专才，单工朗读将直接调用系统离线 AVSpeechSynthesizer（不隐式冷启语音大模型）。"
-                            onFailure(modeHint)
-                        } label: {
-                            Label("朗读", systemImage: "speaker.wave.2")
-                                .font(.caption2)
-                                .foregroundStyle(theme.ink3)
-                        }
-                        .buttonStyle(.plain)
-                        .help("离线朗读这条回答")
+                    if !message.isStreaming, !shownText.isEmpty {
+                        CopyReplyButton(text: shownText)
 
                         Button {
-                            onOpenModelSwitcher()
+                            onQuoteText(String(shownText.prefix(64)))
                         } label: {
-                            Label("换模型重答", systemImage: "arrow.triangle.2.circlepath")
-                                .font(.caption2)
-                                .foregroundStyle(theme.ink3)
+                            Label("引用追问", systemImage: "quote.opening").font(.caption2).foregroundStyle(theme.ink3)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            if store.runtime is SimulationRuntime {
+                                let other = store.availableModels.first { $0.shortName != message.modelShortName } ?? ModelCatalog.text15B
+                                alternateReplies[message.id] = (
+                                    modelName: other.shortName,
+                                    text: "【\(other.displayName) 对照重答】已按同一上下文复核：建议将周四异常波动拆成“首次唤起”与“多图复核”两组分别观测，并附带原图对比。",
+                                    showingAlternate: true
+                                )
+                            } else {
+                                onOpenModelSwitcher()
+                            }
+                        } label: {
+                            Label("换模型重答", systemImage: "arrow.triangle.2.circlepath").font(.caption2).foregroundStyle(theme.ink3)
                         }
                         .buttonStyle(.plain)
                         .disabled(store.isLiveNonEnded)
 
                         Button {
+                            let modeHint = (store.selectedModel.family == .omniDuplex && store.isModelLoaded)
+                                ? "将复用已驻留 MiniCPM-o 参考音色离线朗读（真实播放链路待接入）。"
+                                : "当前驻留为非语音专才，单工朗读直接调用系统离线 AVSpeechSynthesizer（不冷启语音大模型）。"
+                            onFailure(modeHint)
+                        } label: {
+                            Label("朗读", systemImage: "speaker.wave.2").font(.caption2).foregroundStyle(theme.ink3)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
                             let panel = NSSavePanel()
                             panel.nameFieldStringValue = "sideband-reply.md"
                             if panel.runModal() == .OK, let url = panel.url {
-                                try? message.text.write(to: url, atomically: true, encoding: .utf8)
+                                try? shownText.write(to: url, atomically: true, encoding: .utf8)
                             }
                         } label: {
-                            Label("保存", systemImage: "square.and.arrow.down")
-                                .font(.caption2)
-                                .foregroundStyle(theme.ink3)
+                            Label("保存", systemImage: "square.and.arrow.down").font(.caption2).foregroundStyle(theme.ink3)
                         }
                         .buttonStyle(.plain)
                     }
@@ -265,16 +348,16 @@ struct LiveConversationTimeline: View {
             .padding(5).frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 if isHighlighted {
-                    RoundedRectangle(cornerRadius: 10).fill(theme.jadeSoft)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.jadeSoft)
                         .strokeBorder(theme.jade.opacity(0.35), lineWidth: 0.5)
                 }
             }
         case .gap(let reason, let seconds):
             HStack(spacing: 8) {
-                InstrumentHairline()
+                SidebandHairline()
                 Text("\(pauseLabel(reason)) · 暂停了 \(seconds) 秒").font(.caption).monospacedDigit()
                     .foregroundStyle(theme.ink2).fixedSize()
-                InstrumentHairline()
+                SidebandHairline()
             }
         case .userNote(let label, let text, let hasSnapshot, let asset):
             userEntry(text, timestamp: timestamp(entry, recording: recording), isHighlighted: isHighlighted) {
@@ -336,9 +419,9 @@ struct LiveConversationTimeline: View {
         }
         .padding(10)
         .background {
-            let bubble = RoundedRectangle(cornerRadius: 10)
+            let bubble = RoundedRectangle(cornerRadius: 10, style: .continuous)
             bubble.fill(theme.userBubble)
-            if isHighlighted { bubble.fill(theme.jadeSoft.opacity(0.7)).strokeBorder(theme.jade, lineWidth: 1.25) }
+            if isHighlighted { bubble.fill(theme.jadeSoft.opacity(0.45)).strokeBorder(theme.jade.opacity(0.42), lineWidth: 0.75) }
         }
         .padding(4).frame(maxWidth: .infinity, alignment: .trailing)
     }
@@ -382,7 +465,7 @@ private struct CopyReplyButton: View {
             .minicpmHoverHighlight(cornerRadius: 5)
         }
         .buttonStyle(.plain)
-        .opacity(isHovered || copied ? 1 : 0.8)
+        .opacity(isHovered || copied ? 1 : 0.85)
         .onHover { isHovered = $0 }
         .accessibilityLabel("复制这条消息")
         .help("复制这条消息")
