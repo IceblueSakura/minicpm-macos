@@ -176,7 +176,7 @@ public struct ModelSwitcherSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if !supportedModels.isEmpty {
-                        sectionHeader("当前引擎可用")
+                        sectionHeader("可用模型")
                         ForEach(supportedModels) { profile in
                             InstrumentHairline()
                             modelRow(profile, available: true).id(profile.id)
@@ -184,7 +184,7 @@ public struct ModelSwitcherSheet: View {
                         InstrumentHairline()
                     }
                     if !unavailableModels.isEmpty {
-                        sectionHeader("暂未接入当前引擎")
+                        sectionHeader("暂不可用")
                             .padding(.top, supportedModels.isEmpty ? 0 : 14)
                         ForEach(unavailableModels) { profile in
                             InstrumentHairline()
@@ -260,11 +260,11 @@ public struct ModelSwitcherSheet: View {
     }
 
     private func fileStatus(_ profile: ModelProfile, available: Bool) -> String {
-        if isSimulation { return "模拟权重 · 不读取磁盘" }
+        if isSimulation { return "演示数据 · 不读取磁盘" }
         switch localFiles[profile.id] {
-        case .remembered(let folder, _): return "本机已备妥 · \(folder)"
+        case .remembered(let folder, _): return "已就绪 · \(folder)"
         case .downloaded: return "已下载"
-        case nil: return profile.availabilityNote ?? (available ? "未选择目录" : "暂未接入")
+        case nil: return profile.availabilityNote ?? (available ? "未选择目录" : "暂不可用")
         }
     }
 
@@ -274,7 +274,7 @@ public struct ModelSwitcherSheet: View {
             if case .loading = store.bundleState { return "载入中" }
             if case .unloading = store.bundleState { return "释放中" }
         }
-        return resident ? "已驻留" : "未加载"
+        return resident ? "运行中" : "未加载"
     }
 
     @ViewBuilder private func modelRow(_ profile: ModelProfile, available: Bool) -> some View {
@@ -320,7 +320,7 @@ public struct ModelSwitcherSheet: View {
                     .accessibilityAddTraits(highlighted ? .isSelected : [])
             } else {
                 rowContent.opacity(0.66).accessibilityElement(children: .combine)
-                    .accessibilityHint(profile.availabilityNote ?? "当前引擎暂未接入此模型；可通过 -sim 启动参数预览")
+                    .accessibilityHint(profile.availabilityNote ?? "当前暂不可用")
             }
         }
         .onHover { hovering in
@@ -418,7 +418,7 @@ private struct ModelBudgetRuler: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .help("\(profile.displayName) · \(previewLabel) · \(fit.badgeLabel)\n细线为安全上限，浅玉色底层为当前驻留实测水位。")
+        .help("\(profile.displayName) · \(previewLabel) · \(fit.badgeLabel)\n细线表示建议上限，浅色底条表示当前已占用的内存。")
     }
 
     private func waterColor(_ level: MemoryFitLevel) -> Color {

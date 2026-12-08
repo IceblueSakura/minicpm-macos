@@ -118,7 +118,7 @@ private struct InspectorContextSection: View {
             inspectorReading(isLive ? "已用 / 总容量" : "最近已用 / 总容量",
                              "\(kv.used.formatted()) / \(kv.capacity.formatted()) (\(pct)%)", theme: theme)
             InstrumentStackChart(title: showsTechInfo ? "KV 上下文分配" : "对话记忆分配",
-                                 unit: showsTechInfo ? "token" : "记忆槽位", segments: segments)
+                                 unit: showsTechInfo ? "token" : "字数容量", segments: segments)
             if kv.droppedTurns > 0 {
                 Label("已丢弃 \(kv.droppedTurns.formatted()) 轮上下文", systemImage: "exclamationmark.circle")
                     .font(.caption.monospacedDigit()).foregroundStyle(theme.amber)
@@ -135,7 +135,7 @@ struct InspectorVisionSection: View {
 
     var body: some View {
         if let status = store.l1VisionStatus {
-            inspectorReading("本地画面预览", status.isPreviewActive ? "开启" : "关闭", numeric: false, theme: theme)
+            inspectorReading("画面预览", status.isPreviewActive ? "开启" : "关闭", numeric: false, theme: theme)
             inspectorReading("模型实际收看", status.isModelSeeingFrames ? "已收到画面" : "未发送画面", numeric: false, theme: theme)
         }
         if let slices = store.latestMetrics?.visionSlices {

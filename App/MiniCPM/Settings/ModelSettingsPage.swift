@@ -36,14 +36,14 @@ struct ModelSettingsPage: View {
     }
 
     private static let auditedCapabilities: [(capability: RuntimeCapability, label: String)] = [
-        (.liveVoice, "全双工实时语音"),
+        (.liveVoice, "实时语音通话"),
         (.visionStillFrame, "实时视觉画面与高清图片"),
         (.screenSharing, "看屏幕"),
         (.duplexTextInject, "通话中插入文字"),
         (.voiceCloning, "参考音色"),
-        (.localDirectoryImport, "本地模型目录导入"),
-        (.turnBasedText, "文字与长文专才"),
-        (.turnBasedVisionDocs, "单工看图与文档")
+        (.localDirectoryImport, "导入模型文件夹"),
+        (.turnBasedText, "文字与长文处理"),
+        (.turnBasedVisionDocs, "图片与文档理解")
     ]
 
     private var isSimulation: Bool { store.runtime is SimulationRuntime }
@@ -97,7 +97,7 @@ struct ModelSettingsPage: View {
                 Text(store.selectedModel.family.roleTitle)
                     .foregroundStyle(.secondary)
             }
-            LabeledContent("槽位状态") {
+            LabeledContent("模型状态") {
                 Text(bundleStatusText)
                     .foregroundStyle(store.isModelLoaded ? theme.jade : .secondary)
             }
@@ -131,8 +131,8 @@ struct ModelSettingsPage: View {
             Text("当前模型")
         } footer: {
             Text(store.isLiveNonEnded
-                 ? "实时通话中槽位已锁定，结束后可切换或释放。"
-                 : "外部模型默认复制到托管目录（同卷 APFS 克隆，跨卷校验空间），不修改原文件。")
+                 ? "实时通话中无法切换或释放模型，结束后可再操作。"
+                 : "导入外部模型时默认复制到应用管理目录（同磁盘秒速克隆，不占双份空间），不会改动原文件。")
         }
     }
 
@@ -145,17 +145,17 @@ struct ModelSettingsPage: View {
                 Text("从不释放").tag(0)
             }
             Toggle("未接电源时切至省电档", isOn: $prefs.batteryPowerSaveOnUnplugged)
-            Picker("外部模型导入方式", selection: $prefs.externalImportCopiesToManaged) {
-                Text("复制到托管目录（推荐，同卷 APFS 克隆）").tag(true)
-                Text("仅原地只读关联（不复制）").tag(false)
+            Picker("导入方式", selection: $prefs.externalImportCopiesToManaged) {
+                Text("复制到应用目录（推荐，不改动原文件）").tag(true)
+                Text("仅关联原文件夹（只读）").tag(false)
             }
             if !isSimulation {
                 Toggle("启动时自动载入上次模型", isOn: $prefs.autoLoadLastModelOnLaunch)
             }
         } header: {
-            Text("内存释放、导入与供电")
+            Text("内存、导入与供电")
         } footer: {
-            Text("超过设定时间无活跃会话时自动释放内存；离电省电默认关闭；外部导入默认同卷克隆至托管目录，绝不修改原文件。")
+            Text("无活跃对话达到设定时间后自动释放内存；不接电源时的省电模式默认关闭。")
         }
     }
 
@@ -221,7 +221,7 @@ struct ModelSettingsPage: View {
         } header: {
             Text("模型库")
         } footer: {
-            Text("按设备内存评估可运行性；标记「待引擎支持后开放」的模型将在底层就绪后开放。")
+            Text("已根据这台 Mac 的内存自动评估可运行性，未开放的模型将在后续版本提供。")
         }
     }
 
@@ -251,14 +251,14 @@ struct ModelSettingsPage: View {
                             .padding(.vertical, 2)
                             .background(theme.amberSoft, in: .capsule)
                     } else if !available {
-                        Text("待接入")
+                        Text("暂不可用")
                             .font(.caption2)
                             .foregroundStyle(theme.ink2)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(theme.sunken, in: .capsule)
                     } else if resident {
-                        Text("已驻留")
+                        Text("运行中")
                             .font(.caption2)
                             .foregroundStyle(theme.jade)
                     } else if simulatedVerifiedIDs.contains(profile.id) {
@@ -274,7 +274,7 @@ struct ModelSettingsPage: View {
                     HStack(spacing: 8) {
                         ProgressView(value: progress)
                             .frame(maxWidth: 140)
-                        Text(isPaused ? "已暂停 · \(Int(progress * 100))%" : "下载中 · \(Int(progress * 100))%（占位）")
+                        Text(isPaused ? "已暂停 · \(Int(progress * 100))%" : "下载中 · \(Int(progress * 100))%")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(isPaused ? theme.amber : theme.ink2)
                     }
@@ -401,7 +401,7 @@ struct ModelSettingsPage: View {
         let fit = store.memoryFit(for: store.selectedModel)
 
         return Section("高级参数") {
-            DisclosureGroup("展开高级参数（含实时 / 下次会话 / 需重载项）", isExpanded: $showAdvancedParams) {
+            DisclosureGroup("展开高级参数", isExpanded: $showAdvancedParams) {
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
@@ -481,12 +481,12 @@ struct ModelSettingsPage: View {
 
                     Divider()
 
-                    Picker(tech ? "需排空重载 · 对话记忆范围 (n_ctx)" : "需排空重载 · 对话记忆范围", selection: Binding(
+                    Picker(tech ? "需重新载入 · 对话记忆长度 (n_ctx)" : "需重新载入 · 对话记忆长度", selection: Binding(
                         get: { store.params.nCtx },
                         set: { store.updateContextLength($0) }
                     )) {
                         ForEach(contextLengths, id: \.self) { length in
-                            Text(tech ? "\(length.formatted()) token" : "\(length.formatted()) 记忆槽位").tag(length)
+                            Text(tech ? "\(length.formatted()) token" : "\(length.formatted()) 字容量").tag(length)
                         }
                     }
 
@@ -495,7 +495,7 @@ struct ModelSettingsPage: View {
                         Text(fit.summaryText).font(.caption).foregroundStyle(.secondary)
                     }
 
-                    LabeledContent(tech ? "需排空重载 · GPU 加速层数 (n_gpu_layers)" : "需排空重载 · GPU 加速层数") {
+                    LabeledContent(tech ? "需重新载入 · GPU 加速层数 (n_gpu_layers)" : "需重新载入 · GPU 加速层数") {
                         HStack(spacing: 8) {
                             Text("\(store.params.nGpuLayers)").monospacedDigit().foregroundStyle(.secondary)
                             Stepper("", value: Binding(
@@ -518,14 +518,14 @@ struct ModelSettingsPage: View {
 
                     Divider()
 
-                    LabeledContent("当前运行时") {
-                        Text(store.runtime is SimulationRuntime ? "SimulationRuntime（仿真演示）" : "OmniDuplexAdapter（原生推理）")
+                    LabeledContent("运行模式") {
+                        Text(store.runtime is SimulationRuntime ? "演示模式" : "标准模式")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     ForEach(Self.auditedCapabilities, id: \.capability) { item in
                         let ready = store.capabilities.allows(item.capability)
                         LabeledContent(item.label) {
-                            Text(ready ? "已就绪" : "待接入")
+                            Text(ready ? "已就绪" : "暂未开放")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(ready ? theme.jade : theme.ink3)
                         }
@@ -568,7 +568,7 @@ struct ModelSettingsPage: View {
         }
         if profile.family == .omniDuplex, !store.capabilities.engine.contains(.turnBasedText),
            !store.residentModelIDs.contains(profile.id) {
-            onReportError("请先通过“选择本地模型目录…”导入模型文件。")
+            onReportError("请先点击「选择模型目录」导入模型文件。")
             return
         }
         switchingID = profile.id

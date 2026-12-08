@@ -565,7 +565,7 @@ struct MiniCPMApp: App {
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
 
-        Window("本地隐私脱敏", id: "local-redaction") {
+        Window("隐私脱敏", id: "local-redaction") {
             LocalRedactionStandaloneHost(isTemporary: store.isTemporary)
                 .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
         }
@@ -667,7 +667,7 @@ private struct MiniCPMCommands: Commands {
             }
             .keyboardShortcut("p", modifiers: [.command, .option])
 
-            Button("本地隐私脱敏…") {
+            Button("隐私脱敏…") {
                 openWindow(id: "local-redaction")
                 NSApp.activate()
             }

@@ -25,29 +25,29 @@ struct PrivacyAndSecuritySettingsPage: View {
     }
 
     private static let accessHistoryPreview: [(time: String, event: String)] = [
-        ("今天 10:14", "查看当前窗口结构（本机处理，用户触发）"),
-        ("昨天 19:32", "执行本地隐私脱敏核对（映射表已随离开清零）")
+        ("今天 10:14", "查看当前窗口文字（由你触发）"),
+        ("昨天 19:32", "完成一次隐私脱敏（对照表已清空）")
     ]
 
     private var trustHeadline: String {
         if prefs.offlineMode {
-            return "离线模式已开启，已阻断外部网络"
+            return "离线模式已开启，已阻断联网"
         }
         if prefs.iCloudSyncEnabled {
-            return "只在这台设备上处理，记录同步到你的 iCloud"
+            return "在 Mac 上处理，记录同步到你的 iCloud"
         }
-        return "只在这台设备上处理，内容不会离开"
+        return "只在这台 Mac 上处理，内容不会离开"
     }
 
     private var trustSubtitle: String {
         if prefs.offlineMode {
-            return "推理、语音与视觉均在本机运行，无远端回退；已阻断全部外部网络与 iCloud 同步。"
+            return "对话、语音和画面理解都在这台 Mac 上完成，已阻断全部外部网络与 iCloud 同步。"
         }
         if prefs.iCloudSyncEnabled {
-            let scopeText = prefs.iCloudSyncScope == "withMedia" ? "普通对话正文、偏好、人设、图片与留存音频" : "仅普通对话正文、偏好与人设"
-            return "推理、语音与视觉仍 100% 在本机运行；\(scopeText)同步到你的 iCloud 私有容器，不含模型权重、自定义音色与脱敏对照表。"
+            let scopeText = prefs.iCloudSyncScope == "withMedia" ? "普通对话内容、偏好、人设、图片与留存音频" : "普通对话内容、偏好与人设"
+            return "对话、语音和画面理解都在这台 Mac 上完成；\(scopeText)同步到你自己的 iCloud，不含模型文件、自定义音色与脱敏对照表。"
         }
-        return "推理、语音与视觉均在本机运行，无远端回退；iCloud 私有同步当前处于关闭状态。"
+        return "对话、语音和画面理解都在这台 Mac 上完成，不会上传服务器；iCloud 同步当前关闭。"
     }
 
     private var trustSymbol: String {
@@ -76,7 +76,7 @@ struct PrivacyAndSecuritySettingsPage: View {
 
                 Toggle("离线模式（阻断外部网络）", isOn: $prefs.offlineMode)
             } header: {
-                Text("本机处理与离线模式")
+                Text("隐私与离线模式")
             }
 
             Section {
@@ -92,10 +92,10 @@ struct PrivacyAndSecuritySettingsPage: View {
                     Toggle("新建对话默认使用临时对话", isOn: $prefs.defaultTemporary)
                 }
                 HStack {
-                    Text("隐私遮蔽演练（I8）")
+                    Text("锁屏遮蔽预览")
                         .font(.callout)
                     Spacer()
-                    Button("立即锁定测试") {
+                    Button("立即锁定") {
                         prefs.isAppLocked = true
                     }
                     .buttonStyle(.bordered)
@@ -104,7 +104,7 @@ struct PrivacyAndSecuritySettingsPage: View {
             } header: {
                 Text("访问锁与临时对话")
             } footer: {
-                Text("锁定后立即隐藏正文并清空内存还原对照表。")
+                Text("锁定后会立即隐藏对话内容，并清空隐私脱敏对照表。")
             }
 
             Section {
@@ -118,13 +118,13 @@ struct PrivacyAndSecuritySettingsPage: View {
             }
 
             Section {
-                permissionRow(title: "麦克风", detail: "用于实时语音会话。", status: .granted, anchor: "Privacy_Microphone", previewKind: nil)
-                permissionRow(title: "屏幕与系统音频录制", detail: "用于选区看屏、圈注与系统音频共听。", status: .granted, anchor: "Privacy_ScreenCapture", previewKind: .screenRecording)
-                permissionRow(title: "摄像头与 Continuity Camera", detail: "用于实时镜头识别。", status: .notRequested, anchor: "Privacy_Camera", previewKind: nil)
-                permissionRow(title: "语音识别", detail: "仅使用系统离线识别。", status: .notRequested, anchor: "Privacy_SpeechRecognition", previewKind: nil)
-                permissionRow(title: "辅助功能（AXUIElement）", detail: "仅按需读取普通窗口文本，跳过密码框。", status: .denied, anchor: "Privacy_Accessibility", previewKind: .accessibility)
-                permissionRow(title: "照片图库（PhotoKit）", detail: "仅本机检索与截图整理预览。", status: .notRequested, anchor: "Privacy_Photos", previewKind: .photos)
-                permissionRow(title: "日历与提醒事项（EventKit）", detail: "仅在你确认后创建或修改日程。", status: .notRequested, anchor: "Privacy_Calendars", previewKind: .calendarReminders)
+                permissionRow(title: "麦克风", detail: "用于实时语音通话。", status: .granted, anchor: "Privacy_Microphone", previewKind: nil)
+                permissionRow(title: "屏幕与系统音频录制", detail: "用于看屏、圈注和一起听系统声音。", status: .granted, anchor: "Privacy_ScreenCapture", previewKind: .screenRecording)
+                permissionRow(title: "摄像头", detail: "用于实时画面识别，支持 iPhone 相机。", status: .notRequested, anchor: "Privacy_Camera", previewKind: nil)
+                permissionRow(title: "语音识别", detail: "用于系统离线语音转文字。", status: .notRequested, anchor: "Privacy_SpeechRecognition", previewKind: nil)
+                permissionRow(title: "辅助功能", detail: "仅在你触发时读取普通窗口文字，自动跳过密码框。", status: .denied, anchor: "Privacy_Accessibility", previewKind: .accessibility)
+                permissionRow(title: "照片", detail: "用于找图与相册整理预览，照片不会上传。", status: .notRequested, anchor: "Privacy_Photos", previewKind: .photos)
+                permissionRow(title: "日历与提醒事项", detail: "仅在你确认后创建或修改日程与待办。", status: .notRequested, anchor: "Privacy_Calendars", previewKind: .calendarReminders)
             } header: {
                 HStack {
                     Text("系统权限")

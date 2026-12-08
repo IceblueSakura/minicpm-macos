@@ -14,7 +14,7 @@ enum MacDesktopActions {
             switch self {
             case .invalidImage: "无法读取或转换这张图片。"
             case .invalidVoiceFile: "无法读取参考音色，请选择可读取的 WAV 文件。"
-            case .temporaryVoiceCache: "临时对话禁止写入本地音色缓存，请先关闭临时对话模式。"
+            case .temporaryVoiceCache: "临时对话下无法保存自定义音色，请先切换到普通对话。"
             }
         }
     }
@@ -138,7 +138,7 @@ enum MacDesktopActions {
     @MainActor
     static func pickModelDirectory(store: DuplexSessionStore, savedStore: SavedModelDirectoryStore? = nil) async -> String? {
         let panel = NSOpenPanel()
-        panel.title = "选择本地模型目录"
+        panel.title = "选择模型文件夹"
         panel.prompt = "导入"
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -183,7 +183,7 @@ enum MacDesktopActions {
             }
         } else {
             directory.stopAccessingSecurityScopedResource()
-            return "当前推理引擎不支持导入本地模型。"
+            return "当前版本暂不支持导入此模型。"
         }
     }
 
@@ -198,7 +198,7 @@ enum MacDesktopActions {
             }
         }
         guard store.runtime is OmniDuplexAdapter else {
-            return "当前推理引擎不支持载入已保存目录。"
+            return "当前版本暂不支持载入已保存目录。"
         }
         let directory: URL
         do {
@@ -275,8 +275,8 @@ enum MacDesktopActions {
     @MainActor
     static func loadManagedModel(_ profile: ModelProfile, store: DuplexSessionStore) async -> String? {
         guard store.runtime is OmniDuplexAdapter, store.place == .local, profile.id == ModelCatalog.omni45.id,
-              store.selectedModel.id == profile.id, !store.isModelLoaded else { return "当前推理槽位无法载入此托管模型。" }
-        guard let directory = managedModelDirectory(for: profile) else { return "找不到已下载的模型目录，请重新选择本机目录。" }
+              store.selectedModel.id == profile.id, !store.isModelLoaded else { return "当前无法载入此模型。" }
+        guard let directory = managedModelDirectory(for: profile) else { return "找不到已下载的模型文件夹，请重新选择。" }
         do {
             let validated = try OmniDuplexAdapter.validateOmniDirectory(directory)
             try await store.loadModel(.init(directoryURL: directory, modelFilename: validated.modelFilename,

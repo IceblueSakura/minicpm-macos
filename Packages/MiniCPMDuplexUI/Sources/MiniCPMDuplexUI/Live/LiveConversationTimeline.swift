@@ -43,11 +43,11 @@ struct LiveConversationTimeline: View {
                         VStack(alignment: .leading, spacing: 10) {
                             if message.role == .assistant, index == 1, showcase.showsDifferentiatedCards {
                                 ActionTraceGroupView(
-                                    summary: "已查看附带图表 · 已参考已记住的偏好 · 已回看较早对话",
+                                    summary: "已查看图表 · 已参考个人偏好 · 已查阅较早对话",
                                     steps: [
-                                        ("photo", "已读取图表与附页", "周四分组截图 + 指标附页（纯本机处理）"),
+                                        ("photo", "已读取图表与附页", "周四分组截图 + 指标附页"),
                                         ("bookmark", "已参考个人偏好", "结论优先、简体中文输出"),
-                                        ("clock.arrow.circlepath", "已回看较早对话", "定位到上周同类复盘口径")
+                                        ("clock.arrow.circlepath", "已查阅较早对话", "参考了上周的同类复盘")
                                     ]
                                 )
                             }
@@ -91,12 +91,12 @@ struct LiveConversationTimeline: View {
             BrandMark().frame(width: 44, height: 44)
             switch store.bundleState {
             case .unloaded, .failed:
-                Text("载入本机模型").font(.title3.weight(.semibold))
+                Text("载入模型").font(.title3.weight(.semibold))
                 if case .failed(let reason) = store.bundleState {
                     Text(RuntimeCopy.faultReason(reason, technical: store.showsTechInfo))
                         .font(.callout).foregroundStyle(theme.cinnabar)
                 } else {
-                    Text("模型就绪后即可开始。所有理解只在这台设备完成。").font(.callout).foregroundStyle(theme.ink2)
+                    Text("载入模型后即可开始对话。").font(.callout).foregroundStyle(theme.ink2)
                 }
                 modelLoadButtons
             case .loading(let stage, let progress):
@@ -107,8 +107,8 @@ struct LiveConversationTimeline: View {
                 ProgressView("正在释放模型内存…")
             case .quarantined(let reason, let waiting):
                 Text(waiting
-                     ? "后台推理服务正在重置（\(RuntimeCopy.faultReason(reason, technical: store.showsTechInfo))）…"
-                     : "后台推理服务已重置，请重新载入模型。")
+                     ? "模型服务正在重启（\(RuntimeCopy.faultReason(reason, technical: store.showsTechInfo))）…"
+                     : "模型服务已重启，请重新载入模型。")
                     .font(.callout).foregroundStyle(theme.cinnabar)
                 if !waiting { modelLoadButtons }
             case .loaded:
@@ -125,7 +125,7 @@ struct LiveConversationTimeline: View {
                             }
                         }
                         if store.isTemporary {
-                            Text("零落盘、物理旁路录音、不读取也不写入全局偏好")
+                            Text("不保存记录和录音，也不使用你的个人偏好")
                                 .font(.caption2).foregroundStyle(theme.ink3)
                         }
                     }
@@ -293,8 +293,8 @@ struct LiveConversationTimeline: View {
 
                         Button {
                             let modeHint = (store.selectedModel.family == .omniDuplex && store.isModelLoaded)
-                                ? "将复用已驻留 MiniCPM-o 参考音色离线朗读（真实播放链路待接入）。"
-                                : "当前驻留为非语音专才，单工朗读直接调用系统离线 AVSpeechSynthesizer（不冷启语音大模型）。"
+                                ? "语音朗读暂未开放。"
+                                : "系统朗读暂未开放。"
                             onFailure(modeHint)
                         } label: {
                             Label("朗读", systemImage: "speaker.wave.2").font(.caption2).foregroundStyle(theme.ink3)

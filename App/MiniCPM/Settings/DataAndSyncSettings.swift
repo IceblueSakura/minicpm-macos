@@ -55,12 +55,12 @@ struct DataAndSyncSettingsPage: View {
 
         var detail: String {
             switch self {
-            case .model: "只删除这个受管模型的本机副本，不会删除你电脑上的原位置文件。此操作不可撤销。"
-            case .conversation: "立即删除该对话的工作区、录音及附件，同步取消待触发定时通知（不经过 7 秒撤销窗口）。"
-            case .unreferencedRecordings: "将重新核对本机对话和待撤销对话，只删除确认未被引用的旧双轨 PCM 文件。此操作不可撤销。"
-            case .deleteCloudCopy: "将先关闭 iCloud 同步，再串行删除私有容器中的云端副本，避免重新上传（I10）。本机对话不受影响。"
-            case .clearAll: "将不可撤销地一次性清空全部本机对话、音频、媒体、自定义参考音色、全局偏好及本机访问记录。"
-            case .reset: "外观、主题、人设、运行参数及已记住的模型目录书签都将重置，不删除模型文件。"
+            case .model: "只删除应用内的模型副本，不会删除你电脑上的原文件。此操作不可撤销。"
+            case .conversation: "立即删除这条对话的记录、录音和附件，并取消相关提醒。"
+            case .unreferencedRecordings: "将清理确认不再关联任何对话的旧录音文件。此操作不可撤销。"
+            case .deleteCloudCopy: "将先关闭 iCloud 同步，再删除云端副本，防止自动重新上传。设备上的记录会保留。"
+            case .clearAll: "将不可撤销地清空全部对话、录音、附件、自定义音色、个人偏好和访问记录。"
+            case .reset: "外观、主题、人设、运行参数及已记住的模型文件夹都将重置，不删除模型文件。"
             }
         }
     }
@@ -81,7 +81,7 @@ struct DataAndSyncSettingsPage: View {
             conversationWorkspaces
 
             Section {
-                Button("在访达中显示本机数据目录", action: revealAppSupportDirectory).disabled(isSimulation)
+                Button("在访达中显示数据文件夹", action: revealAppSupportDirectory).disabled(isSimulation)
                 Button("一键清空全部隐私数据", role: .destructive) { confirmation = .clearAll }
                     .foregroundStyle(isResetDataBlocked ? AnyShapeStyle(.secondary) : AnyShapeStyle(theme.cinnabar))
                     .tint(theme.cinnabar)
@@ -161,7 +161,7 @@ struct DataAndSyncSettingsPage: View {
                     Spacer()
                     Button("忘掉这条") {
                         prefs.globalPreferences.remove(at: index)
-                        forgottenNotice = "已忘掉这条（本机不留原文）"
+                        forgottenNotice = "已删除，不再记住这条偏好"
                     }
                     .buttonStyle(.borderless)
                     .foregroundStyle(theme.cinnabar)
@@ -186,17 +186,17 @@ struct DataAndSyncSettingsPage: View {
 
     private var iCloudAndPortableSection: some View {
         Section {
-            Toggle("开启 iCloud 私有同步（CloudKit · 待实测）", isOn: $prefs.iCloudSyncEnabled)
+            Toggle("开启 iCloud 同步", isOn: $prefs.iCloudSyncEnabled)
                 .disabled(prefs.offlineMode)
 
             if prefs.iCloudSyncEnabled {
                 Picker("同步范围", selection: $prefs.iCloudSyncScope) {
-                    Text("仅对话正文、偏好与人设（推荐）").tag("lightweight")
+                    Text("仅对话内容、偏好与人设（推荐）").tag("lightweight")
                     Text("含图片与留存音频").tag("withMedia")
                 }
 
                 LabeledContent("同步状态") {
-                    Text(prefs.offlineMode ? "已暂停（离线阻断中）" : "私有容器已连接 · 待实测占位")
+                    Text(prefs.offlineMode ? "已暂停（离线模式）" : "同步已开启")
                         .font(.caption)
                         .foregroundStyle(prefs.offlineMode ? theme.amber : theme.jade)
                 }
@@ -210,13 +210,13 @@ struct DataAndSyncSettingsPage: View {
 
             HStack(spacing: 10) {
                 Button("导出数据") {
-                    actionError = "通用便携导出格式将在下阶段接入。"
+                    actionError = "数据导出暂未开放。"
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
 
                 Button("导入数据") {
-                    actionError = "数据包导入校验将在下阶段接入。"
+                    actionError = "数据导入暂未开放。"
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
@@ -236,14 +236,14 @@ struct DataAndSyncSettingsPage: View {
             Text("iCloud 同步与导入导出")
         } footer: {
             Text(prefs.offlineMode
-                 ? "离线模式下已阻断 iCloud 同步；模型权重、自定义音色与脱敏对照表均不同步。"
-                 : "仅存入你的 iCloud 私有容器，默认关闭；模型权重、自定义音色与脱敏对照表均不同步。")
+                 ? "离线模式下已暂停 iCloud 同步；模型文件、自定义音色与脱敏对照表均不同步。"
+                 : "存在你自己的 iCloud，开发者看不到；模型文件、自定义音色与脱敏对照表均不同步。")
         }
     }
 
     private var storageOverview: some View {
         Section("存储总览") {
-            LabeledContent("本机总占用") {
+            LabeledContent("应用总占用") {
                 HStack(spacing: 8) {
                     if scanning { ProgressView().controlSize(.small).accessibilityLabel("正在统计") }
                     size(snapshot?.totalBytes)
@@ -251,9 +251,9 @@ struct DataAndSyncSettingsPage: View {
                         .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(scanning).help("刷新存储占用")
                 }
             }
-            LabeledContent("托管模型目录") { size(snapshot?.managedModelsBytes) }
-            LabeledContent("会话工作区") { size(snapshot?.conversationsBytes) }
-            LabeledContent("其他本机缓存") { size(snapshot?.otherCacheBytes) }
+            LabeledContent("模型文件") { size(snapshot?.managedModelsBytes) }
+            LabeledContent("对话与附件") { size(snapshot?.conversationsBytes) }
+            LabeledContent("其他缓存") { size(snapshot?.otherCacheBytes) }
             if let scanError { Text(scanError).font(.caption).foregroundStyle(.secondary) }
             if isSimulation { Text("演示模式 · 仅使用内存，不扫描真实数据目录。").font(.caption).foregroundStyle(.secondary) }
             if let saved = savedModels.savedInfo {
@@ -311,7 +311,7 @@ struct DataAndSyncSettingsPage: View {
                 }
             }
             if let snapshot, rows.isEmpty {
-                Text(snapshot.conversations.isEmpty ? "没有已落盘的会话工作区。" : "没有可从对话列表管理的工作区。")
+                Text(snapshot.conversations.isEmpty ? "暂无已保存的对话记录。" : "暂无可管理的对话记录。")
                     .font(.callout).foregroundStyle(.secondary)
             }
             if let snapshot {
@@ -336,7 +336,7 @@ struct DataAndSyncSettingsPage: View {
     }
 
     private var pendingInventory: some View {
-        Text(scanning ? "正在统计本机占用…" : "暂无存储统计，可在总览中刷新。")
+        Text(scanning ? "正在统计占用空间…" : "暂无存储统计，可在总览中刷新。")
             .font(.callout).foregroundStyle(.secondary)
     }
 
@@ -413,7 +413,7 @@ struct DataAndSyncSettingsPage: View {
             case .deleteCloudCopy:
                 prefs.iCloudSyncEnabled = false
                 store.backupOn = false
-                cloudActionNotice = "已先关闭同步并提交云端副本删除（I10 串行占位）；本机对话已保留。"
+                cloudActionNotice = "已关闭同步并清除云端副本，设备上的记录已保留。"
             case .clearAll:
                 guard !isResetDataBlocked else { throw StoreActionRejection.invalidState }
                 try onClearAllConversations()
@@ -427,7 +427,7 @@ struct DataAndSyncSettingsPage: View {
 
     private func revealAppSupportDirectory() {
         guard !isSimulation, NSWorkspace.shared.open(MacDesktopActions.appSupportDirectory()) else {
-            actionError = "本机数据目录尚未创建或不可访问。"
+            actionError = "数据文件夹尚未创建或无法访问。"
             return
         }
     }

@@ -17,7 +17,7 @@ public final class OmniDuplexAdapter: AssistantRuntime {
 
         public var errorDescription: String? {
             switch self {
-            case .missingHelperExecutable: "应用缺少本机推理组件，请重新安装完整应用。"
+            case .missingHelperExecutable: "应用缺少模型服务组件，请重新安装完整应用。"
             case .missingReferenceAudio: "应用缺少默认参考音色文件，请重新安装完整应用。"
             case .invalidTuning: "模型或会话参数超出支持范围，请恢复默认参数。"
             case .invalidModelDirectory(let reason): "无法导入模型目录：\(reason)"
@@ -72,7 +72,7 @@ public final class OmniDuplexAdapter: AssistantRuntime {
                 && manager.isReadableFile(atPath: file.path)
         }
         guard url.isFileURL, let files = try? manager.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) else {
-            throw AdapterError.invalidModelDirectory("请选择可读取的本地模型目录。")
+            throw AdapterError.invalidModelDirectory("请选择可读取的模型文件夹。")
         }
         let models = files.filter { $0.lastPathComponent.hasPrefix("MiniCPM-o-4_5-") && $0.pathExtension == "gguf" && isReadableFile($0) }
         guard models.count == 1, let model = models.first else {
@@ -216,7 +216,7 @@ public final class OmniDuplexAdapter: AssistantRuntime {
         pendingLoad = nil
         pendingHasVisionWeights = nil
         loadedHasVisionWeights = nil
-        failAllPendingContinuations("推理组件已终止。")
+        failAllPendingContinuations("模型服务已停止。")
         host.terminate()
     }
 
@@ -251,7 +251,7 @@ public final class OmniDuplexAdapter: AssistantRuntime {
             pendingHasVisionWeights = nil
             loadedHasVisionWeights = nil
             acceptsSessionControls = false
-            failAllPendingContinuations(reason ?? "推理组件已退出。")
+            failAllPendingContinuations(reason ?? "模型服务意外退出。")
             if !clean { onEvent?(.faulted(quarantined: false, reason: reason ?? "helper_exited")) }
             onEvent?(.processReaped)
         case .unresponsive(let reason):

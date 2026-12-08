@@ -21,7 +21,7 @@ struct LiveSessionSettingsPage: View {
         Form {
             Section("音频与摄像头") {
                 LabeledContent("音频输入（麦克风）") {
-                    Text("跟随系统默认（VoiceProcessingIO AEC）")
+                    Text("跟随系统默认（自动消除回声）")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 LabeledContent("音频输出") {
@@ -29,7 +29,7 @@ struct LiveSessionSettingsPage: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 LabeledContent("视频来源") {
-                    Text("内置摄像头 · Continuity Camera [待实测]")
+                    Text("内置摄像头 · iPhone 连续互通相机")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -37,7 +37,7 @@ struct LiveSessionSettingsPage: View {
             Section {
                 Picker("打断方式", selection: $prefs.interruptionMode) {
                     Text("手动打断 / 先听我说（稳健）").tag("manual")
-                    Text("支持自动语音插话（随模型能力与因果回滚启用）").tag("auto")
+                    Text("允许随时插话（边说边打断）").tag("auto")
                 }
 
                 let unitLabel = store.showsTechInfo ? "单元" : "秒"
@@ -82,14 +82,14 @@ struct LiveSessionSettingsPage: View {
             }
 
             Section {
-                Picker("默认共听来源", selection: $prefs.systemAudioCoListenMode) {
-                    Text("指定应用音频").tag("app")
-                    Text("系统输出（排除自身）").tag("systemExcludingSelf")
+                Picker("默认收听来源", selection: $prefs.systemAudioCoListenMode) {
+                    Text("指定应用声音").tag("app")
+                    Text("系统全部声音（排除 Sideband）").tag("systemExcludingSelf")
                 }
             } header: {
-                Text("系统音频共听（待实测）")
+                Text("一起听系统声音")
             } footer: {
-                Text("仅在实时会话中主动点击后开启，不会后台监听。")
+                Text("仅在实时通话中主动开启，不会后台监听。")
             }
 
             Section {

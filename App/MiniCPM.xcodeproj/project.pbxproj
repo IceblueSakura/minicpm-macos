@@ -217,7 +217,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = MiniCPM;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "用于本机全双工实时语音对话，声音只在这台设备上处理。";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "用于实时语音对话，声音只在这台 Mac 上处理。";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -251,7 +251,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = MiniCPM;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "用于本机全双工实时语音对话，声音只在这台设备上处理。";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "用于实时语音对话，声音只在这台 Mac 上处理。";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",

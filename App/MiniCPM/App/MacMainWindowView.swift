@@ -29,20 +29,20 @@ struct MacMainWindowView: View {
     private var hasFlowHistory: Bool { !store.timeline.isEmpty || !store.recordings.isEmpty }
 
     private var privacyTitle: String {
-        if prefs.offlineMode { return "离线模式 · 仅本机处理" }
-        if prefs.iCloudSyncEnabled { return "本机处理 · 同步到你的 iCloud" }
-        return "只在这台设备上处理"
+        if prefs.offlineMode { return "离线模式 · 已阻断联网" }
+        if prefs.iCloudSyncEnabled { return "在 Mac 处理 · 同步到你的 iCloud" }
+        return "只在这台 Mac 上处理"
     }
 
     private var privacyDetail: String {
         if prefs.offlineMode {
-            return "离线模式已开启，已硬阻断全部外部网络请求；所有推理、语音与本机能力照常可用。"
+            return "已阻断全部外部网络请求，对话、语音和画面理解照常在这台 Mac 上运行。"
         }
         if prefs.iCloudSyncEnabled {
-            let scopeLabel = prefs.iCloudSyncScope == "withMedia" ? "正文、偏好、人设及归档媒体音频" : "正文、偏好与场景人设"
-            return "所有推理与理解仍 100% 在这台 Mac 完成；你已开启 iCloud 私有同步（范围：\(scopeLabel)），存在你自己的 iCloud，开发者看不到。"
+            let scopeLabel = prefs.iCloudSyncScope == "withMedia" ? "对话内容、偏好、人设及附件音频" : "对话内容、偏好与人设"
+            return "对话、语音和画面理解都在这台 Mac 上完成；\(scopeLabel)会同步到你自己的 iCloud，开发者看不到。"
         }
-        return "所有推理、语音、视觉与上下文均在这台 Mac 本机完成，内容不会离开设备。"
+        return "对话、语音和画面理解都在这台 Mac 上完成，内容不会上传服务器。"
     }
 
     var body: some View {
@@ -282,15 +282,15 @@ struct MacMainWindowView: View {
     private var reviewShowcaseMenu: some View {
         Menu {
             Section("评审演示场景") {
-                Toggle("展示 6 类对话流差异化卡片", isOn: $showcase.showsDifferentiatedCards)
-                Toggle("输入框上下文占用小圆环（Codex）", isOn: $prefs.showsContextRing)
-                Toggle("输入框底部负载色线（Flyme）", isOn: $prefs.showsLoadHairline)
-                Button("预览首次欢迎引导流") { showsOnboarding = true }
-                Button("预览应用隐私锁（I8）") { prefs.isAppLocked = true }
-                Button("预览权限前置白话说明") { showsPermissionPreview = true }
-                Button("打开独立脱敏轻浮窗") { openLocalRedactionWindow() }
+                Toggle("展示 6 类对话流卡片", isOn: $showcase.showsDifferentiatedCards)
+                Toggle("输入框显示对话容量圆环", isOn: $prefs.showsContextRing)
+                Toggle("输入框底部显示负载细线", isOn: $prefs.showsLoadHairline)
+                Button("预览首次欢迎引导") { showsOnboarding = true }
+                Button("预览应用隐私锁") { prefs.isAppLocked = true }
+                Button("预览首次权限说明") { showsPermissionPreview = true }
+                Button("打开隐私脱敏窗口") { openLocalRedactionWindow() }
             }
-            Section("11 级全序状态横幅演示") {
+            Section("状态横幅演示") {
                 ForEach(ReviewShowcaseState.BannerDemo.allCases) { item in
                     Button {
                         showcase.activeBannerDemo = item
@@ -316,7 +316,7 @@ struct MacMainWindowView: View {
         } label: {
             Label("评审剧本", systemImage: "sparkles.rectangle.stack")
         }
-        .help("仅 -sim 演示模式可见：一键演示全部产品旅程、11 级横幅与外观组合")
+        .help("仅演示模式可见：切换各类卡片、状态横幅与外观主题")
     }
 
     private var modelSwitcherDirectories: ModelSwitcherDirectoryAccess {

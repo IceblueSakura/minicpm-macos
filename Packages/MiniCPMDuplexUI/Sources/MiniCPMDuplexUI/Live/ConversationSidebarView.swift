@@ -104,7 +104,7 @@ public struct ConversationSidebarView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(store.isGeneratingTurn || store.isLiveNonEnded)
-                    .help("新建临时对话（零落盘、隔离偏好）")
+                    .help("新建临时对话（不保存记录，也不用个人偏好）")
                     .accessibilityLabel("新建临时对话")
                 }
             }

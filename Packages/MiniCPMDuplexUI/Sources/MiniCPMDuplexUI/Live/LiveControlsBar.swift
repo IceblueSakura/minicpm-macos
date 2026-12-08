@@ -85,7 +85,7 @@ struct LiveControlsBar: View {
             if showsCoListenNotice {
                 HStack(spacing: 8) {
                     Image(systemName: "ear.badge.checkmark").foregroundStyle(theme.cinnabar)
-                    Text("系统音频共听预览（\(coListenSource.rawValue)）：请确认各方知情同意（待实测接入）。")
+                    Text("正在一起听系统声音（\(coListenSource.rawValue)），共听会议或通话时请确认各方知情同意。")
                         .font(.caption2).foregroundStyle(theme.ink)
                     Spacer()
                     Button("知道了") { showsCoListenNotice = false }
@@ -183,7 +183,7 @@ struct LiveControlsBar: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(showcase.simulatesSensitiveMask ? "检测到密码或敏感窗口，已自动遮蔽画面（I8）" : "本机处理 · 每秒看 1 帧（可定格圈注）")
+                Text(showcase.simulatesSensitiveMask ? "检测到敏感窗口，已自动遮蔽画面" : "每秒看 1 帧 · 可定格圈注")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(showcase.simulatesSensitiveMask ? theme.amber : theme.ink)
                 HStack(spacing: 8) {
@@ -252,18 +252,18 @@ struct LiveControlsBar: View {
                     Button("截取当前屏幕（待发预览）", systemImage: "macwindow") { acquireFrame("屏幕截图.jpg", using: captureScreen) }
                 }
                 if let onOpenAnnotate {
-                    Button("定格并极简圈注…", systemImage: "pencil.tip.crop.circle", action: onOpenAnnotate)
+                    Button("定格并圈注…", systemImage: "pencil.tip.crop.circle", action: onOpenAnnotate)
                 }
                 if let onChooseHDImageFrame {
-                    Button("选取本地图片", systemImage: "photo") { acquireFrame("高清图片.jpg", using: onChooseHDImageFrame) }
+                    Button("选取图片", systemImage: "photo") { acquireFrame("高清图片.jpg", using: onChooseHDImageFrame) }
                 }
                 Divider()
                 Button(showcase.showsLiveViewfinderPreview ? "停止看屏预览" : "窗口/区域持续看屏预览",
                        systemImage: "rectangle.inset.filled.and.person.filled") {
                     showcase.showsLiveViewfinderPreview.toggle()
                 }
-                Button("iPhone Continuity Camera（待实测）", systemImage: "iphone.rear.camera") {
-                    onFailure("Continuity Camera 一键切流将在目标 Apple Silicon 真机实测后启用。")
+                Button("使用 iPhone 相机", systemImage: "iphone.rear.camera") {
+                    onFailure("iPhone 相机暂未开放，请先使用 Mac 内置摄像头。")
                 }
             }
             .fixedSize().disabled(!canPrepareFrame).help("也可按 ⌘V 粘贴图片并先预览或圈注")
@@ -274,11 +274,11 @@ struct LiveControlsBar: View {
                 coListenSource = .off
                 showsCoListenNotice = false
             }
-            Button("仅听指定应用（演示）") {
+            Button("仅听指定应用") {
                 coListenSource = .singleApp
                 showsCoListenNotice = true
             }
-            Button("系统全部输出（排除 Sideband）") {
+            Button("系统全部声音（排除 Sideband）") {
                 coListenSource = .systemOutput
                 showsCoListenNotice = true
             }
@@ -289,7 +289,7 @@ struct LiveControlsBar: View {
         }
         .fixedSize()
         .disabled(!store.isLiveNonEnded)
-        .help("用户主动发起的系统音频共听（仅本机实时处理，[待实测]）")
+        .help("开启后可一起听选定应用或系统的声音")
     }
 
     private var endLiveButton: some View {
@@ -389,6 +389,6 @@ struct LiveControlsBar: View {
 
     private enum LiveImageFailure: LocalizedError {
         case preparationUnavailable
-        var errorDescription: String? { "当前未接入剪贴板图片转换。可改用「选取本地图片」。" }
+        var errorDescription: String? { "暂时无法直接转换剪贴板图片，请改用「选取图片」。" }
     }
 }

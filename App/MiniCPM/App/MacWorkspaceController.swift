@@ -305,7 +305,7 @@ final class MacWorkspaceController {
         case mediaUnavailable, openFailed
         var errorDescription: String? {
             switch self {
-            case .mediaUnavailable: "当前会话的本机媒体不可用。"
+            case .mediaUnavailable: "当前对话的附件无法读取。"
             case .openFailed: "无法打开此文件或工作区。"
             }
         }

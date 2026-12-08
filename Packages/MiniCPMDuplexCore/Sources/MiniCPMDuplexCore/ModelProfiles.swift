@@ -96,7 +96,7 @@ public enum ModelCatalog {
         parameterLabel: "9B 混合注意力", quantizationLabel: "Q4_K_M",
         estimatedWeightBytes: 5_800_000_000, estimatedVisionEncoderBytes: 0, contextLengthMax: 262144,
         capabilities: [.turnBasedText, .localDirectoryImport],
-        availabilityNote: "待引擎支持后开放"
+        availabilityNote: "后续版本开放"
     )
     public static let all = [omni45, text15B, ocr10, sala9B, vision1B, vision35B]
     public static let allCapabilities: Set<RuntimeCapability> = Set(all.flatMap(\.capabilities))

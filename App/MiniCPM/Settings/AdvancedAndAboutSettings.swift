@@ -16,17 +16,12 @@ struct AboutSettingsPage: View {
                     BrandMark()
                         .frame(width: 40, height: 40)
                     VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text("Sideband")
-                                .font(.title2.weight(.semibold))
-                            Text("暂定名")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
+                        Text("Sideband")
+                            .font(.title2.weight(.semibold))
                         Text("版本 \(versionString)")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
-                        Text("由 OpenBMB 模型驱动的本地 Apple 桌面伴侣。")
+                        Text("由 OpenBMB 模型驱动的 Mac 智能桌面伴侣。")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -35,7 +30,7 @@ struct AboutSettingsPage: View {
             }
 
             Section("AI 使用告知") {
-                Text("内容由本地 AI 模型生成，可能存在错误或遗漏；重要医疗、法律与财务决策请结合专业意见核对。")
+                Text("内容由 AI 模型生成，可能出错或遗漏；重要医疗、法律和财务决策请核实专业意见。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -54,7 +49,7 @@ struct AboutSettingsPage: View {
                 Text("政策与支持")
             } footer: {
                 if AppLinks.isPlaceholder {
-                    Text("当前为开发期内部占位配置，公开发布前将替换为正式链接与联系地址。")
+                    Text("当前链接为测试地址，正式发布前会更新。")
                 }
             }
 
@@ -64,7 +59,7 @@ struct AboutSettingsPage: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                LabeledContent("推理基础库") {
+                LabeledContent("底层计算库") {
                     Text("llama.cpp (MIT License)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -80,14 +75,6 @@ struct AboutSettingsPage: View {
     }
 
     private func linkRow(_ title: String, destination: URL) -> some View {
-        HStack {
-            Link(title, destination: destination)
-            Spacer()
-            if AppLinks.isPlaceholder {
-                Text("开发期占位")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-            }
-        }
+        Link(title, destination: destination)
     }
 }

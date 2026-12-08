@@ -37,7 +37,7 @@ public struct PerformanceMonitorView: View {
                     switch activeTab {
                     case .overview:
                         InstrumentSection(title: "Apple Silicon 统一内存预算地图") { PerformanceMemoryMapSection(store: store) }
-                        InstrumentSection(title: "进程与组件占用（活动监视器视图）") { ActivityProcessTable(store: store) }
+                        InstrumentSection(title: "内存占用明细") { ActivityProcessTable(store: store) }
                         if store.isModelLoaded || InspectorSubsystemSection.hasVision(store.selectedModel.capabilities) {
                             InstrumentSection(title: "子模块与上下文水位") { InspectorSubsystemSection(store: store) }
                         }
@@ -108,7 +108,7 @@ public struct PerformanceMonitorView: View {
                         .background(theme.amberSoft, in: .capsule)
                 }
                 Spacer()
-                SimulationMemoryPicker(store: store, actualLabel: "本机实际")
+                SimulationMemoryPicker(store: store, actualLabel: "当前设备")
                     .controlSize(.small)
                     .frame(maxWidth: 210)
             }
@@ -142,7 +142,7 @@ public struct PerformanceMonitorView: View {
         let pressure = store.currentPressure
 
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
-            kpiTile(title: helperBytes == nil ? "模型内存预估" : "推理进程占用", value: memValue, accent: theme.jade)
+            kpiTile(title: helperBytes == nil ? "模型内存预估" : "模型内存占用", value: memValue, accent: theme.jade)
             kpiTile(title: "最近吞吐 / 实时倍速", value: paceValue, accent: theme.chartBlue)
             kpiTile(title: "上下文 KV 水位", value: kvValue, accent: theme.chartViolet)
             kpiTile(title: "系统热/电负载", value: pressure.instrumentLabel, accent: pressure.instrumentColor(theme))
@@ -177,14 +177,14 @@ public struct PerformanceMonitorView: View {
                     .controlSize(.small)
                     .keyboardShortcut(.cancelAction)
             }
-            Text("代码层强制剥离对话正文、剪贴板、窗口标题与用户路径；完整遥测字段清单将随底层引擎能力演进补充（[待定]）。")
+            Text("自动移除对话内容、剪贴板、窗口标题和个人路径，仅保留设备与性能统计。")
                 .font(.caption)
                 .foregroundStyle(theme.ink2)
 
             VStack(alignment: .leading, spacing: 6) {
                 diagnosticFileRow("hardware-signature.json", "Apple Silicon 型号、统一内存上限与供电状态")
-                diagnosticFileRow("runtime-timings.json", "各阶段实测耗时、KV 峰值与热降载记录")
-                diagnosticFileRow("engine-counters-sanitized.log", "已剥离用户名与本地路径的脱敏运行摘要")
+                diagnosticFileRow("runtime-timings.json", "各阶段耗时、上下文峰值与温控降频记录")
+                diagnosticFileRow("engine-counters-sanitized.log", "已移除用户名与个人路径的运行摘要")
             }
             .padding(12)
             .sidebandCard(cornerRadius: 10)
@@ -254,7 +254,7 @@ private struct ActivityProcessTable: View {
     var body: some View {
         let isSim = store.runtime is SimulationRuntime
         let appMem = store.footprint.appBytes.map(InstrumentText.memory) ?? "—"
-        let helperMem = store.footprint.helperBytes.map(InstrumentText.memory) ?? "未驻留"
+        let helperMem = store.footprint.helperBytes.map(InstrumentText.memory) ?? "未加载"
         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
             GridRow {
                 Text("进程 / 模块")
@@ -273,7 +273,7 @@ private struct ActivityProcessTable: View {
                 Text("Sideband.app").fontWeight(.medium)
                 Text("桌面界面与媒体宿主").foregroundStyle(theme.ink2)
                 Text("运行中").foregroundStyle(theme.jade)
-                Text("实测 phys_footprint").foregroundStyle(theme.ink2)
+                Text(store.showsTechInfo ? "实测 phys_footprint" : "实测").foregroundStyle(theme.ink2)
                 Text(appMem).monospaced().monospacedDigit()
             }
 
@@ -283,9 +283,9 @@ private struct ActivityProcessTable: View {
                 Text(store.selectedModel.family == .omniDuplex ? "omni-duplex-helper" : "sideband-turnbased-helper")
                     .fontWeight(.medium)
                 Text(store.selectedModel.displayName).foregroundStyle(theme.ink2)
-                Text(store.isModelLoaded ? "已驻留" : "未载入")
+                Text(store.isModelLoaded ? "运行中" : "未加载")
                     .foregroundStyle(store.isModelLoaded ? theme.jade : theme.ink3)
-                Text(isSim ? "模拟值" : "实测 phys_footprint").foregroundStyle(theme.ink2)
+                Text(isSim ? "模拟值" : (store.showsTechInfo ? "实测 phys_footprint" : "实测")).foregroundStyle(theme.ink2)
                 Text(helperMem).monospaced().monospacedDigit()
             }
         }

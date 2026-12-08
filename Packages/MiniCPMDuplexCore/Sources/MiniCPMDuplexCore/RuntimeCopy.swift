@@ -33,7 +33,7 @@ public enum RuntimeCopy {
         } else if lower.contains("audio") || lower.contains("microphone") {
             plain = "音频连接中断，请检查输入与输出设备后重试。"
         } else if lower.contains("timeout") || lower.contains("stalled") || lower.contains("exited") {
-            plain = "后台推理服务响应超时并已重置，可以重新加载模型继续使用。"
+            plain = "模型服务响应超时并已重启，可以重新载入模型继续使用。"
         } else {
             plain = trimmed
         }

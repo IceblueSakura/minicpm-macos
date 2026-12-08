@@ -89,15 +89,15 @@ public struct CompanionHUDView: View {
             if case .model(let text, _) = entry.kind { return text }
         }
         if !store.isModelLoaded && !store.isLiveNonEnded {
-            return "可先写问题或附现场预览，需要回答时请先载入本机模型。"
+            return "可先写问题或附当前画面，载入模型后即可回答。"
         }
         return "随时可以开口，或展开进主对话窗继续。"
     }
 
     private var privacyLine: String {
-        if store.offlineMode { return "离线模式 · 仅本机处理" }
-        if iCloudSyncEnabled { return "本机处理 · 同步到你的 iCloud" }
-        return "只在这台设备上处理"
+        if store.offlineMode { return "离线模式 · 已阻断联网" }
+        if iCloudSyncEnabled { return "在 Mac 处理 · 同步到你的 iCloud" }
+        return "只在这台 Mac 上处理"
     }
 
     public var body: some View {
@@ -113,9 +113,9 @@ public struct CompanionHUDView: View {
         .onChange(of: quickChips) { _, _ in onIntrinsicSizeChanged?() }
         .onChange(of: hudNotice) { _, _ in onIntrinsicSizeChanged?() }
         .sheet(isPresented: $showsAnnotateSheet) {
-            AnnotateSheetView(title: "伴侣浮条 · 圈注当前现场") { count in
+            AnnotateSheetView(title: "圈注当前画面") { count in
                 if count > 0 {
-                    hudNotice = "已在内存现场芯片标出 \(count) 处重点（仅本轮有效）。"
+                    hudNotice = "已标出 \(count) 处重点，仅用于这次提问。"
                 }
             }
         }
@@ -432,7 +432,7 @@ public struct CompanionHUDView: View {
 
     private var freshQuickChatInputRow: some View {
         HStack(spacing: 6) {
-            TextField(quickMode == .temporary ? "临时速问（零落盘、不读偏好）…" : "问点什么，或开口说话…", text: $quickText)
+            TextField(quickMode == .temporary ? "临时提问，关闭后不留记录…" : "问点什么，或开口说话…", text: $quickText)
                 .textFieldStyle(.plain)
                 .font(.callout)
                 .onSubmit(submitFreshQuickQuestion)
@@ -460,7 +460,7 @@ public struct CompanionHUDView: View {
                     quickChips.append(HUDChip(
                         symbolName: "rectangle.dashed.badge.record",
                         title: "当前窗口画面",
-                        detail: "仅本机内存预览，点击可圈注局部，发送后才会交给模型",
+                        detail: "仅作预览，点击可圈注局部，发送后才会交给模型",
                         isScreenSnapshot: true
                     ))
                     quickChips.append(HUDChip(
@@ -469,7 +469,7 @@ public struct CompanionHUDView: View {
                         detail: "已自动跳过密码管理器敏感剪贴板，点 × 可移除",
                         isScreenSnapshot: false
                     ))
-                    hudNotice = "已附本机预览芯片，点 × 可移除，发送前绝不送模与落盘。"
+                    hudNotice = "已附上当前预览，点 × 可移除，发送前不会提交。"
                 } else {
                     quickChips.removeAll()
                     hudNotice = nil
@@ -483,12 +483,12 @@ public struct CompanionHUDView: View {
                 Button("框选圈注当前画面…", systemImage: "pencil.tip.crop.circle") {
                     showsAnnotateSheet = true
                 }
-                Button("OCR 局部取字（待接入）", systemImage: "doc.text.viewfinder") {
-                    hudNotice = "OCR 局部取字将在 MiniCPM-OCR Helper 接入后开放。"
+                Button("局部识字", systemImage: "doc.text.viewfinder") {
+                    hudNotice = "局部识字暂未开放。"
                 }
                 if let onOpenLocalRedaction {
                     Divider()
-                    Button("独立浮窗隐私脱敏…", systemImage: "checkmark.shield", action: onOpenLocalRedaction)
+                    Button("隐私脱敏…", systemImage: "checkmark.shield", action: onOpenLocalRedaction)
                 }
             } label: {
                 Label("工具", systemImage: "ellipsis.circle")
@@ -516,7 +516,7 @@ public struct CompanionHUDView: View {
             }
             .minicpmProminentPill()
             .disabled(!store.capabilities.allows(.liveVoice) || !store.isModelLoaded)
-            .help(store.isModelLoaded ? "开始全双工实时通话" : "请先载入支持实时语音的模型")
+            .help(store.isModelLoaded ? "开始实时语音通话" : "请先载入支持实时语音的模型")
         }
     }
 
@@ -598,11 +598,11 @@ public struct CompanionHUDView: View {
         }
         let chipSummary = quickChips.isEmpty ? "" : "（已附 \(quickChips.count) 项预览）"
         if !store.isModelLoaded {
-            quickReplyPreview = "未载入本地模型；问题已暂存：\(trimmed)\(chipSummary)。按 ⌘K 载入或展开主窗即可回答。"
+            quickReplyPreview = "尚未载入模型，问题已保留：\(trimmed)\(chipSummary)。按 ⌘K 载入模型即可回答。"
         } else if store.runtime is SimulationRuntime {
-            quickReplyPreview = "模拟速答（\(store.selectedModel.shortName)）：已收到「\(trimmed)」\(chipSummary)。"
+            quickReplyPreview = "演示速答（\(store.selectedModel.shortName)）：已收到「\(trimmed)」\(chipSummary)。"
         } else {
-            quickReplyPreview = "当前版本 HUD 单工直连正在接入，请点「展开主窗」由 \(store.selectedModel.displayName) 处理。"
+            quickReplyPreview = "请点「展开主窗」继续这次提问。"
         }
         quickText = ""
         lastQuickPrompt = trimmed

@@ -27,17 +27,17 @@ public final class ReviewShowcaseState {
         public var title: String {
             switch self {
             case .none: "关闭横幅演示"
-            case .permissionDenied: "#1 系统权限被拒绝"
-            case .offlineBlocked: "#2 离线模式阻断外网"
-            case .engineUnresponsive: "#3 本机模型无响应"
+            case .permissionDenied: "#1 系统权限未开启"
+            case .offlineBlocked: "#2 离线模式拦截联网"
+            case .engineUnresponsive: "#3 模型无响应"
             case .modelDownloading: "#4 模型下载与校验中"
-            case .swapFailed: "#5 换模型载不下"
-            case .crashedLoading: "#6 上次载入崩溃防循环 (I6)"
-            case .preparing: "#7 正在冷启准备模型"
-            case .switchingModel: "#8 正在切换专才模型"
-            case .otherLiveOccupied: "#9 其他对话占用实时 (L4)"
-            case .unexpectedLiveEnded: "#10 上次实时意外结束 (L5)"
-            case .crashReportOptIn: "#11 发送脱敏崩溃报告询问"
+            case .swapFailed: "#5 内存不足换模型失败"
+            case .crashedLoading: "#6 上次载入异常退出"
+            case .preparing: "#7 正在准备模型"
+            case .switchingModel: "#8 正在切换模型"
+            case .otherLiveOccupied: "#9 其他对话正在实时通话"
+            case .unexpectedLiveEnded: "#10 上次实时通话意外结束"
+            case .crashReportOptIn: "#11 崩溃报告发送确认"
             }
         }
     }
@@ -153,11 +153,11 @@ public struct PreferenceInlineStrip: View {
                 Image(systemName: "checkmark.circle")
                     .font(.caption)
                     .foregroundStyle(theme.ink3)
-                Text("已忘掉这条")
+                Text("已删除，不再记住")
                     .font(.caption)
                     .foregroundStyle(theme.ink3)
                 Spacer()
-                Button("重新演示") {
+                Button("恢复示例") {
                     preferenceText = "日常讨论优先给结论，使用简体中文"
                     isForgotten = false
                 }
@@ -237,7 +237,7 @@ public struct OCRConfidenceCallout: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(theme.ink)
                 Spacer()
-                Text("2 处识别把握较低")
+                Text("2 处需核对")
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(theme.amber)
                     .padding(.horizontal, 7)
@@ -271,7 +271,7 @@ public struct OCRConfidenceCallout: View {
             }
             .font(.caption.monospacedDigit())
 
-            Text("标黄的 2 处数值识别把握较低，建议对照原图核对。仅帮助理解，不能替代医生。")
+            Text("标黄的 2 处把握较低，建议对照原图核对。仅帮助理解，不能替代医生。")
                 .font(.caption2)
                 .foregroundStyle(theme.ink3)
         }
@@ -385,7 +385,7 @@ public struct PersonalActionProposalCard: View {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.circle.fill")
                     .foregroundStyle(theme.amber)
-                Text("待你确认 · 本机个人整理提案（模拟占位）")
+                Text("待你确认 · 整理建议")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(theme.amber)
                 Spacer()
@@ -432,7 +432,7 @@ public struct PersonalActionProposalCard: View {
                     if appliedUndoable {
                         Button("撤回上一步") {
                             appliedUndoable = false
-                            statusMessage = "已撤回本次模拟整理操作。"
+                            statusMessage = "已撤回这次整理。"
                         }
                         .minicpmTextAction(theme.ink2)
                         .font(.caption)
@@ -451,7 +451,7 @@ public struct PersonalActionProposalCard: View {
 
                 Button("取消") {
                     appliedUndoable = false
-                    statusMessage = "已取消，未改动任何本地文件或照片。"
+                    statusMessage = "已取消，未做任何改动。"
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -459,8 +459,8 @@ public struct PersonalActionProposalCard: View {
                 Button(primaryActionTitle) {
                     appliedUndoable = true
                     statusMessage = selectedKind == .calendarDraft
-                        ? "已在演示态打开草稿确认（未自动发送任何邮件）。"
-                        : "已执行模拟整理（清理项仅移入废纸篓/最近删除，可撤回）。"
+                        ? "已在邮件中打开草稿，不会自动发送。"
+                        : "已整理完成，清理项仅移入废纸篓或最近删除，可随时撤回。"
                 }
                 .minicpmProminentPill()
                 .controlSize(.small)
@@ -471,7 +471,7 @@ public struct PersonalActionProposalCard: View {
         .sheet(isPresented: $showsBatchSheet) {
             BatchProposalReviewSheet(kind: selectedKind) { count in
                 appliedUndoable = true
-                statusMessage = "已按勾选微调执行 \(count) 项（模拟占位，可单步撤回）。"
+                statusMessage = "已按你的勾选整理 \(count) 项，可随时撤回。"
             }
         }
     }
@@ -606,31 +606,31 @@ public struct WebSearchConfirmationCard: View {
             HStack(spacing: 8) {
                 Image(systemName: isOffline ? "wifi.slash" : "globe")
                     .foregroundStyle(isOffline ? theme.cinnabar : theme.amber)
-                Text(isOffline ? "离线模式已阻断联网搜索（I3）" : "待你确认 · 按需联网搜索")
+                Text(isOffline ? "离线模式已暂停联网搜索" : "待你确认 · 联网搜索")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(isOffline ? theme.cinnabar : theme.amber)
                 Spacer()
                 if state != .pending {
-                    Button("重置演示") { state = .pending }
+                    Button("重置") { state = .pending }
                         .minicpmTextAction(theme.ink3)
                         .font(.caption2)
                 }
             }
 
             if isOffline {
-                Text("当前处于离线模式，已取消联网搜索，将仅根据本机知识回答（本次未写入联网记录）。")
+                Text("当前处于离线模式，已取消联网搜索，将直接根据已有知识回答。")
                     .font(.caption)
                     .foregroundStyle(theme.ink)
             } else {
                 switch state {
                 case .pending:
-                    Text("这个问题需要联网查询最新信息，将仅发送搜索词“\(query)”，不会附带对话原文与本机资料。")
+                    Text("这个问题需要联网查询最新信息，只会发送搜索词“\(query)”，不会附带对话内容和其他文件。")
                         .font(.callout)
                         .foregroundStyle(theme.ink)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 8) {
                         Spacer()
-                        Button("仅用本机回答") { state = .fallbackLocal }
+                        Button("不联网，直接回答") { state = .fallbackLocal }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
                         Button("允许这次搜索") { state = .allowed }
@@ -638,15 +638,15 @@ public struct WebSearchConfirmationCard: View {
                             .controlSize(.small)
                     }
                 case .allowed:
-                    Label("已搜索网页（经你确认）· 仅发送了“\(query)”，并已记入最近 7 天联网记录（I7）。", systemImage: "checkmark.circle")
+                    Label("已按你的确认搜索“\(query)”，本次查询已记入最近 7 天联网记录。", systemImage: "checkmark.circle")
                         .font(.caption)
                         .foregroundStyle(theme.jade)
                 case .fallbackLocal:
-                    Label("已取消出网，正在仅根据本机模型知识继续回答（未留联网记录）。", systemImage: "shield")
+                    Label("未联网，直接根据已有知识继续回答。", systemImage: "shield")
                         .font(.caption)
                         .foregroundStyle(theme.ink2)
                 case .offlineBlocked:
-                    Label("当前处于离线模式，已取消联网搜索，将仅根据本机知识回答。", systemImage: "wifi.slash")
+                    Label("当前处于离线模式，已取消联网搜索，直接根据已有知识回答。", systemImage: "wifi.slash")
                         .font(.caption)
                         .foregroundStyle(theme.cinnabar)
                 }

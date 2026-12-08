@@ -53,7 +53,7 @@ public struct WelcomeOnboardingSheet: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("欢迎使用 Sideband")
                         .font(.title2.weight(.semibold))
-                    Text("由 OpenBMB 端侧模型驱动的纯本机 Apple 桌面伴侣")
+                    Text("你的 Mac 桌面智能伴侣")
                         .font(.callout)
                         .foregroundStyle(theme.ink2)
                 }
@@ -62,18 +62,18 @@ public struct WelcomeOnboardingSheet: View {
             VStack(alignment: .leading, spacing: 10) {
                 promiseRow(
                     icon: "lock.shield",
-                    title: "所有理解只在这台设备完成",
-                    detail: "声音、画面、桌面现场、相册与本机文件均在本机处理，模型推理绝不发往外部服务器。"
+                    title: "内容只在这台 Mac 上处理",
+                    detail: "语音、画面、屏幕内容和个人文件都在这台设备上处理，不会上传到外部服务器。"
                 )
                 promiseRow(
                     icon: "wifi.slash",
-                    title: "断网也能完整使用",
-                    detail: "模型备妥后核心对话、全双工视听与本机能力不依赖网络，离线模式硬阻断一切外网。"
+                    title: "断网也能照常使用",
+                    detail: "模型就绪后，对话、实时语音和看屏都不依赖网络；开启离线模式可完全阻断联网。"
                 )
                 promiseRow(
                     icon: "slider.horizontal.3",
-                    title: "一切去向都由你决定",
-                    detail: "正在采什么、看过什么、记住什么、是否同步到你自己的 iCloud，都透明可见、随时可撤。"
+                    title: "一切去向由你掌控",
+                    detail: "正在采集什么、参考了什么、是否同步到你的 iCloud，全部清晰可见，随时可撤。"
                 )
             }
             .padding(14)
@@ -85,9 +85,9 @@ public struct WelcomeOnboardingSheet: View {
                     Image(systemName: "icloud.and.arrow.down")
                         .foregroundStyle(theme.jade)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(restoredFromICloud ? "已标记恢复私有 iCloud 对话与偏好（演示占位）" : "检测到你的私有 iCloud 同步记录")
+                        Text(restoredFromICloud ? "已选择从 iCloud 恢复记录" : "检测到你的 iCloud 同步记录")
                             .font(.callout.weight(.medium))
-                        Text("存在你自己的 iCloud，开发者看不到；模型权重与自定义音色始终仅存本机。")
+                        Text("存在你自己的 iCloud，开发者看不到；模型文件与自定义音色只留在这台 Mac 上。")
                             .font(.caption)
                             .foregroundStyle(theme.ink2)
                     }
@@ -111,9 +111,9 @@ public struct WelcomeOnboardingSheet: View {
     private var modelStep: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("选择本机模型")
+                Text("选择模型")
                     .font(.title3.weight(.semibold))
-                Text("已按当前设备 \(store.hardwareProfile.compactDescription(includesUnifiedMemoryLabel: true)) 当场评估适配结论。系统权限将在首次用到对应能力时再说明并申请。")
+                Text("已根据这台 Mac（\(store.hardwareProfile.compactDescription(includesUnifiedMemoryLabel: true))）评估可运行的模型。系统权限会在首次使用时再说明并请求。")
                     .font(.caption)
                     .foregroundStyle(theme.ink2)
             }
@@ -173,13 +173,13 @@ public struct WelcomeOnboardingSheet: View {
             }
 
             HStack(spacing: 10) {
-                Button("导入本地模型目录…") {
+                Button("导入模型文件夹…") {
                     onChooseModelDirectory()
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
 
-                Button(diskTightWarning ? "隐藏空间不足演示" : "预览空间不足提示") {
+                Button(diskTightWarning ? "隐藏空间不足提示" : "预览空间不足提示") {
                     diskTightWarning.toggle()
                 }
                 .buttonStyle(.bordered)
@@ -195,7 +195,7 @@ public struct WelcomeOnboardingSheet: View {
                 .foregroundStyle(theme.ink3)
             Spacer()
             if step == 0 {
-                Button("下一步：选本机模型") { step = 1 }
+                Button("下一步：选择模型") { step = 1 }
                     .minicpmProminentPill()
                     .controlSize(.regular)
             } else {
@@ -240,7 +240,7 @@ public struct AppLockOverlayView: View {
             BrandMark().frame(width: 48, height: 48)
             Text("Sideband 已锁定")
                 .font(.title2.weight(.semibold))
-            Text("对话正文、附件与操作摘要已遮蔽；内存中的隐私脱敏对照表已自动清空。")
+            Text("对话内容和附件已隐藏，隐私脱敏对照表也已清空。")
                 .font(.callout)
                 .foregroundStyle(theme.ink2)
                 .multilineTextAlignment(.center)
@@ -263,7 +263,7 @@ public struct AppLockOverlayView: View {
             }
             .padding(.top, 4)
 
-            Text("退至后台时已自动停止在途生成与排队。")
+            Text("锁定期间已暂停正在进行的回复。")
                 .font(.caption)
                 .foregroundStyle(theme.ink3)
         }
@@ -298,13 +298,13 @@ public struct PermissionPrePromptSheet: View {
         var explanation: String {
             switch self {
             case .accessibility:
-                "开启辅助功能后，它可以在你需要时读取当前窗口的文字与结构，自动跳过密码输入框与黑名单窗口；所有内容只在这台设备上处理。"
+                "开启后，它可以在你需要时读取当前窗口的文字，并自动跳过密码框。内容只在这台 Mac 上处理。"
             case .screenRecording:
-                "开启屏幕录制后，它可以查看你指定的窗口或屏幕区域，采集中界面会持续显示朱砂采集信号与通道组合。"
+                "开启后，它可以查看你指定的窗口或屏幕区域，采集中界面会持续亮起红点提示。"
             case .photos:
-                "开启照片权限后，你可以在本机让它帮你找图、截屏分拣或连拍择优，照片不会离开这台设备；清理仅移入系统“最近删除”。"
+                "开启后，它可以帮你找图、分拣截屏或从连拍中选出最清晰的一张。照片不会离开这台 Mac，清理仅移入“最近删除”。"
             case .calendarReminders:
-                "开启日历与提醒权限后，它可以在本机帮你查看日程或起草待办，任何改动前都会先呈现预览并等待你确认。"
+                "开启后，它可以帮你查看日程或起草待办，任何改动前都会先让你确认。"
             }
         }
 
@@ -335,7 +335,7 @@ public struct PermissionPrePromptSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("首次使用前说明 · \(kind.rawValue)")
                         .font(.headline)
-                    Text("只在这台设备上处理，拒绝后其余本机能力照常可用")
+                    Text("只在这台 Mac 上处理，暂不开启不影响其他功能")
                         .font(.caption)
                         .foregroundStyle(theme.ink2)
                 }

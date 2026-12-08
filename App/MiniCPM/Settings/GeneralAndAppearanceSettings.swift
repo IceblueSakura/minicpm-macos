@@ -31,21 +31,21 @@ struct GeneralSettingsPage: View {
 
             Section {
                 Toggle("在菜单栏保留图标", isOn: $prefs.keepInMenuBar)
-                Toggle("登录 Mac 时自启动（SMAppService · 待接入）", isOn: $prefs.launchAtLogin)
+                Toggle("登录 Mac 时自动启动", isOn: $prefs.launchAtLogin)
             } header: {
                 Text("桌面常驻与启动")
             } footer: {
-                Text("关闭主对话窗时留在菜单栏，随时按 ⇧⌘L 或点击菜单栏图标继续。")
+                Text("关闭主窗口后留在菜单栏，随时按 ⇧⌘L 或点击菜单栏图标继续。")
             }
 
             Section {
                 Toggle("显示技术信息", isOn: $store.showsTechInfo)
-                Toggle("输入框显示上下文占用小圆环（Codex 风格）", isOn: $prefs.showsContextRing)
-                Toggle("输入框底部显示极细负载色线", isOn: $prefs.showsLoadHairline)
+                Toggle("输入框显示对话容量圆环", isOn: $prefs.showsContextRing)
+                Toggle("输入框底部显示负载细线", isOn: $prefs.showsLoadHairline)
             } header: {
-                Text("信息显示与微提示")
+                Text("界面提示")
             } footer: {
-                Text("默认主界面不显示跳动数字；两项轻量状态提示均默认关闭，按需独立开启。")
+                Text("默认保持安静简洁，按需开启状态提示或技术参数。")
             }
 
             Section {
@@ -60,26 +60,26 @@ struct GeneralSettingsPage: View {
                     }
                 }
 
-                Picker("附现场唤起 HUD（全局可选）", selection: $prefs.customContextShortcut) {
+                Picker("带当前画面唤起桌面伴侣（全局可选）", selection: $prefs.customContextShortcut) {
                     Text("未绑定（默认）").tag("")
                     Text("⌥⌘L").tag("⌥⌘L")
                     Text("⌃⇧L").tag("⌃⇧L")
                     Text("⌥Space").tag("⌥Space")
                 }
             } header: {
-                Text("防冲突快捷键体系")
+                Text("快捷键")
             } footer: {
-                Text("仅「唤起桌面伴侣」默认全局绑定 ⇧⌘L；其余全局快捷键默认留空，避免与其他软件冲突。")
+                Text("仅「唤起桌面伴侣」默认全局绑定 ⇧⌘L，避免与其他软件冲突。")
             }
 
-            Section("系统快捷服务（待实测）") {
-                LabeledContent("选区 / 访达解释与 OCR 提字") {
-                    Text("待打包")
+            Section("系统快捷服务") {
+                LabeledContent("选区 / 访达解释与提字") {
+                    Text("暂未开放")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                LabeledContent("独立浮窗隐私脱敏") {
-                    Text("待打包")
+                LabeledContent("快速隐私脱敏") {
+                    Text("暂未开放")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -113,7 +113,7 @@ struct AppearanceSettingsPage: View {
                 }
 
                 if prefs.replyFont == .custom {
-                    Picker("选用本机字体", selection: $prefs.customReplyFontName) {
+                    Picker("选用已安装字体", selection: $prefs.customReplyFontName) {
                         Text("未选择（回退系统无衬线）").tag("")
                         ForEach(installedFamilies, id: \.self) { family in
                             Text(family).tag(family)

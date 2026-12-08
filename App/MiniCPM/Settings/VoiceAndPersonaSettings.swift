@@ -33,9 +33,9 @@ struct VoiceAndPersonaSettingsPage: View {
             return "请先加载支持音色参考的模型（MiniCPM-o）后再选择参考音色或离线音色包。"
         }
         if store.isTemporary && !(store.runtime is SimulationRuntime) {
-            return "临时对话禁止写入本地音色缓存，请先关闭临时对话模式。"
+            return "临时对话下无法保存自定义音色，请先切换到普通对话。"
         }
-        return "仅保存在本机，不同步云端；请确认已获声音本人授权。原始录音即时特征提取待引擎支持。"
+        return "自定义音色只留在这台 Mac 上，不同步云端。请确认已获得声音本人授权。"
     }
 
     var body: some View {
@@ -49,7 +49,7 @@ struct VoiceAndPersonaSettingsPage: View {
             } header: {
                 Text("预置音色")
             } footer: {
-                Text("MiniCPM-o 驻留时复用上述音色，否则使用系统离线朗读。")
+                Text("语音模型运行时使用上述音色，否则使用系统声音朗读。")
             }
 
             if store.capabilities.allows(.voiceCloning) {

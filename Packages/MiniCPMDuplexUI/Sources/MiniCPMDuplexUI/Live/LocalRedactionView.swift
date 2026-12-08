@@ -125,7 +125,7 @@ public struct LocalRedactionView: View {
                 if let img = NSImage(contentsOf: url) {
                     selectedImage = img
                     masks = []
-                    statusBanner = "已载入本地图片（当前仅驻留内存预览）。"
+                    statusBanner = "已载入图片，导出前不会改动原图。"
                 }
             }
         }
@@ -137,11 +137,11 @@ public struct LocalRedactionView: View {
                 .font(.title3)
                 .foregroundStyle(theme.jade)
             VStack(alignment: .leading, spacing: 2) {
-                Text("本地隐私脱敏")
+                Text("隐私脱敏")
                     .font(.headline)
                 Text(isStandaloneWindow
-                     ? "独立轻浮窗 · 复制或另存后即可关闭，不覆盖原件"
-                     : "原位核对 · 绝不覆盖原文件，绝不代发外部请求")
+                     ? "复制或另存后即可关闭，不会覆盖原文件"
+                     : "不覆盖原文件，也不会代发外部请求")
                     .font(.caption)
                     .foregroundStyle(theme.ink2)
             }
@@ -161,7 +161,7 @@ public struct LocalRedactionView: View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(theme.amber)
-            Text("自动识别可能有遗漏，分享前请人工核对。Sideband 仅生成脱敏副本，不会代发外部请求。")
+            Text("自动识别可能有遗漏，分享前请核对。这里只生成脱敏副本，不会代发外部请求。")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(theme.ink)
             Spacer()
@@ -174,7 +174,7 @@ public struct LocalRedactionView: View {
     private var textRedactionBody: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text("本地识别手机号、邮箱、证件号、IP、路径用户名与密钥")
+                Text("自动识别手机号、邮箱、证件号、IP、路径用户名和密钥")
                     .font(.caption)
                     .foregroundStyle(theme.ink2)
                 Spacer()
@@ -223,10 +223,10 @@ public struct LocalRedactionView: View {
                 }
             }
 
-            DisclosureGroup("内存还原对照与「粘贴外部回复并还原」（离开即清、绝不落盘）", isExpanded: $showMappingTable) {
+            DisclosureGroup("对照表与还原（关闭窗口即清空，不保存到硬盘）", isExpanded: $showMappingTable) {
                 VStack(alignment: .leading, spacing: 8) {
                     if mappings.isEmpty {
-                        Text("执行脱敏后在此生成仅驻留内存的「真名 ↔ 占位符」对照表。")
+                        Text("脱敏后会在这里生成临时对照表，关闭窗口自动清空。")
                             .font(.caption)
                             .foregroundStyle(theme.ink3)
                     } else {
@@ -250,7 +250,7 @@ public struct LocalRedactionView: View {
                         }
 
                         HStack(spacing: 8) {
-                            TextField("粘贴含 [手机号1] 等占位符的外部回复…", text: $externalReplyToRestore)
+                            TextField("粘贴含 [手机号1] 等脱敏标签的外部回复…", text: $externalReplyToRestore)
                                 .textFieldStyle(.roundedBorder)
                                 .font(.caption)
                             Button("粘贴并还原") {
@@ -266,14 +266,14 @@ public struct LocalRedactionView: View {
                                 mappings.removeAll()
                                 externalReplyToRestore = ""
                                 restoredPreview = nil
-                                statusBanner = "已清空内存还原对照表。"
+                                statusBanner = "已清空还原对照表。"
                             }
                             .minicpmSecondaryPill()
                         }
                         .controlSize(.small)
 
                         if let restoredPreview {
-                            Text("本机还原结果：\(restoredPreview)")
+                            Text("还原结果：\(restoredPreview)")
                                 .font(.caption)
                                 .foregroundStyle(theme.ink)
                                 .textSelection(.enabled)
@@ -477,7 +477,7 @@ public struct LocalRedactionView: View {
         mappings = generated
         redactedText = working
         restoredPreview = nil
-        statusBanner = generated.isEmpty ? "未匹配到高风险规则项，请继续人工复核。" : "已在纯内存生成 \(generated.count) 项一致匿名占位符。"
+        statusBanner = generated.isEmpty ? "未识别到敏感项，请继续人工核对。" : "已替换 \(generated.count) 处敏感信息，对照表关闭即清。"
     }
 
     private func restoreText(_ text: String) -> String {

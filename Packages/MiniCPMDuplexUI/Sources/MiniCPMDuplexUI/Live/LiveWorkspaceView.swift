@@ -221,14 +221,14 @@ public struct LiveWorkspaceView: View {
             PermissionPrePromptSheet()
         }
         .sheet(isPresented: Binding(get: { annotateTitle != nil }, set: { if !$0 { annotateTitle = nil } })) {
-            AnnotateSheetView(title: annotateTitle ?? "极简圈注指代") { count in
+            AnnotateSheetView(title: annotateTitle ?? "圈注重点") { count in
                 if count > 0 {
-                    failure = "已在预览图上标出 \(count) 处圈注重点（仅驻留当前内存）。"
+                    failure = "已标出 \(count) 处重点，发送前可随时调整。"
                 }
             }
         }
         .sheet(isPresented: Binding(get: { videoTimestampTitle != nil }, set: { if !$0 { videoTimestampTitle = nil } })) {
-            videoTimestampPreviewSheet(title: videoTimestampTitle ?? "本地视频时间戳精看")
+            videoTimestampPreviewSheet(title: videoTimestampTitle ?? "视频时间轴")
         }
         .sheet(item: $lightbox) { selection in
             MediaLightboxView(selection: selection, media: .init(bridge: mediaBridge, store: store, scope: selection.scope))
@@ -332,7 +332,7 @@ public struct LiveWorkspaceView: View {
                     .controlSize(.small)
                     .keyboardShortcut(.cancelAction)
             }
-            Text("仅归档关键帧缩略图与时间戳摘要，不拷贝原视频；临时对话全部帧仅驻内存。")
+            Text("只保存关键帧缩略图和时间摘要，不复制原视频；临时对话关闭后全部清空。")
                 .font(.caption)
                 .foregroundStyle(theme.ink2)
             VStack(alignment: .leading, spacing: 8) {
@@ -402,12 +402,12 @@ private struct WorkspaceStatusBanner: View {
                 tint: theme.jade,
                 background: theme.jadeSoft,
                 border: theme.jade.opacity(0.35),
-                text: "正在另一个对话中进行实时通话。切换或新请求专才前须先确认结束原实时会话（L4）。"
+                text: "另一个对话正在实时通话。切换模型前请先结束原通话。"
             ) {
                 Button("返回通话") { try? store.returnToLiveConversation() }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                Button("结束原实时并切模") {
+                Button("结束原通话并切换") {
                     Task { await store.endLiveSession() }
                 }
                 .minicpmDangerPill()
@@ -420,8 +420,8 @@ private struct WorkspaceStatusBanner: View {
                 background: theme.cinnabarSoft,
                 border: theme.cinnabar.opacity(0.35),
                 text: waiting
-                    ? "后台推理服务正在重置（\(RuntimeCopy.faultReason(reason, technical: store.showsTechInfo))）…"
-                    : "后台推理服务已重置，请重新载入模型。"
+                    ? "模型服务正在重启（\(RuntimeCopy.faultReason(reason, technical: store.showsTechInfo))）…"
+                    : "模型服务已重启，请重新载入模型。"
             ) {
                 if !waiting {
                     Button("重新选择目录…", action: onChooseModelDirectory)
@@ -517,65 +517,65 @@ private struct WorkspaceStatusBanner: View {
             EmptyView()
         case .permissionDenied:
             bannerRow(icon: "hand.raised.fill", tint: theme.cinnabar, background: theme.cinnabarSoft, border: theme.cinnabar.opacity(0.35),
-                      text: "#1 屏幕录制权限未开启。当前无法看屏幕，其余纯文字与语音对话照常可用。") {
+                      text: "屏幕录制权限未开启。当前无法看屏幕，文字和语音对话照常可用。") {
                 Button("查看权限说明", action: onOpenPermissionPrePrompt)
                     .minicpmProminentPill().controlSize(.small)
                 dismissButton
             }
         case .offlineBlocked:
             bannerRow(icon: "wifi.slash", tint: theme.amber, background: theme.amberSoft, border: theme.amber.opacity(0.4),
-                      text: "#2 当前处于离线模式，已阻断本次外网请求（I3）；本机推理与本地功能照常可用。") {
+                      text: "离线模式已开启，已取消本次联网请求，其他功能照常可用。") {
                 dismissButton
             }
         case .engineUnresponsive:
             bannerRow(icon: "exclamationmark.triangle", tint: theme.cinnabar, background: theme.cinnabarSoft, border: theme.cinnabar.opacity(0.35),
-                      text: "#3 连不上本机模型。它没有响应，你写的内容和附件会留在这里。") {
-                Button("重试连接") { showcase.activeBannerDemo = .none }
+                      text: "模型没有响应。你写的内容和附件会留在这里，可以重试。") {
+                Button("重试") { showcase.activeBannerDemo = .none }
                     .minicpmProminentPill().controlSize(.small)
                 dismissButton
             }
         case .modelDownloading:
             bannerRow(icon: "arrow.down.circle", tint: theme.jade, background: theme.jadeSoft, border: theme.jade.opacity(0.35),
-                      text: "#4 正在下载并校验 MiniCPM5（LES 闪存流式）· 62%（可先浏览历史对话）。") {
+                      text: "正在下载并校验 MiniCPM5（62%），期间可继续浏览历史对话。") {
                 dismissButton
             }
         case .swapFailed:
             bannerRow(icon: "exclamationmark.circle", tint: theme.cinnabar, background: theme.cinnabarSoft, border: theme.cinnabar.opacity(0.35),
-                      text: "#5 目标模型超出当前设备可用统一内存，已安全回退到 MiniCPM-o，草稿未丢失。") {
+                      text: "目标模型超出当前可用内存，已保留 MiniCPM-o，草稿未丢失。") {
                 dismissButton
             }
         case .crashedLoading:
             bannerRow(icon: "arrow.uturn.backward.circle", tint: theme.amber, background: theme.amberSoft, border: theme.amber.opacity(0.4),
-                      text: "#6 上次载入模型时应用意外退出（I6）。本次已跳过自动载入，等你决定重试或换模型。") {
+                      text: "上次载入模型时意外退出，本次已跳过自动载入，你可以重试或换个规格。") {
                 Button("换个规格") { showcase.activeBannerDemo = .none }
                     .minicpmProminentPill().controlSize(.small)
                 dismissButton
             }
         case .preparing:
             bannerRow(icon: "hourglass", tint: theme.ink2, background: theme.raised, border: theme.line,
-                      text: "#7 正在冷启动准备 MiniCPM-o（你可以继续在下方编辑问题，排队最多 1 条）。") {
+                      text: "正在准备 MiniCPM-o，你可以先在下方写好问题。") {
                 dismissButton
             }
         case .switchingModel:
             bannerRow(icon: "arrow.triangle.2.circlepath", tint: theme.jade, background: theme.jadeSoft, border: theme.jade.opacity(0.35),
-                      text: "#8 正在按智能路由切换至 MiniCPM-V 4.7（已完成 I4 排空并打包上下文交接）。") {
+                      text: "正在切换至 MiniCPM-V 4.7…") {
                 dismissButton
             }
         case .otherLiveOccupied:
             bannerRow(icon: "waveform", tint: theme.amber, background: theme.amberSoft, border: theme.amber.opacity(0.4),
-                      text: "#9 「周四复盘」正在实时通话中（L4）。切换专才前须先确认结束原实时并排空。") {
-                Button("确认结束并切模") { showcase.activeBannerDemo = .none }
+                      text: "「周四复盘」正在实时通话。切换模型前请先结束原通话。") {
+                Button("结束原通话并切换") { showcase.activeBannerDemo = .none }
                     .minicpmDangerPill().controlSize(.small)
                 dismissButton
             }
         case .unexpectedLiveEnded:
             bannerRow(icon: "waveform.badge.exclamationmark", tint: theme.amber, background: theme.amberSoft, border: theme.amber.opacity(0.4),
-                      text: "#10 上次实时会话意外结束（L5）。已保留此前转写与已存音轨，现在没有在听。") {
+                      text: "上次实时通话意外结束，已保留转写与录音，现在没有在听。") {
                 dismissButton
             }
         case .crashReportOptIn:
             bannerRow(icon: "doc.badge.gearshape", tint: theme.ink2, background: theme.raised, border: theme.line,
-                      text: "#11 上次发生异常退出。是否发送不含对话正文与本地路径的脱敏崩溃报告？") {
+                      text: "上次应用意外退出。是否发送脱敏崩溃报告（不含对话内容与个人路径）？") {
                 Button("预览并发送") { showcase.activeBannerDemo = .none }
                     .minicpmProminentPill().controlSize(.small)
                 dismissButton

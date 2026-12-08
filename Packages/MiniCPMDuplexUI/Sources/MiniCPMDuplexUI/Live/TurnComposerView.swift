@@ -150,7 +150,7 @@ struct TurnComposerView: View {
             MultilineComposerEditor(
                 text: $store.draftText,
                 placeholder: store.isTemporary
-                    ? "临时对话（不落盘、不读偏好）… 回车发送，Shift+回车换行"
+                    ? "临时对话，不保存记录和偏好… 回车发送，Shift+回车换行"
                     : "输入问题，或拖入图片 / PDF / 视频… 回车发送，Shift+回车换行",
                 isEnabled: !store.isGeneratingTurn,
                 onSubmit: send,
@@ -163,8 +163,8 @@ struct TurnComposerView: View {
             HStack(spacing: 8) {
                 Menu {
                     Button("图片或 PDF", systemImage: "photo.on.rectangle") { showsAttachmentPicker = true }
-                    Button("本地视频", systemImage: "film") { showsVideoPicker = true }
-                    Button(hasContextChips ? "移除桌面现场预览" : "附当前现场预览", systemImage: "macwindow.badge.plus") {
+                    Button("视频", systemImage: "film") { showsVideoPicker = true }
+                    Button(hasContextChips ? "移除当前窗口预览" : "附当前窗口预览", systemImage: "macwindow.badge.plus") {
                         hasContextChips.toggle()
                     }
                     if let onOpenLocalRedaction {
@@ -200,15 +200,15 @@ struct TurnComposerView: View {
                     deepThinkingBinding.wrappedValue.toggle()
                 }
                 .minicpmSecondaryPill(highlighted: deepThinkingBinding.wrappedValue)
-                .help("在快答（低延迟省电）与深思（复杂推理）间切换")
+                .help("在快答（更迅速）与深思（更细致）间切换")
 
                 Button {
-                    onFailure("离线语音转文字输入（SpeechAnalyzer）将在实机权限与管线验证后接入。")
+                    onFailure("语音输入暂未开放，请先打字或使用实时通话。")
                 } label: {
-                    Label("说话输入", systemImage: "mic").labelStyle(.iconOnly)
+                    Label("语音输入", systemImage: "mic").labelStyle(.iconOnly)
                 }
                 .minicpmSecondaryPill()
-                .help("离线说话输入（待实测接入）")
+                .help("语音输入")
 
                 if attachmentTask != nil {
                     ProgressView().controlSize(.small).accessibilityLabel("正在添加附件")
@@ -242,7 +242,7 @@ struct TurnComposerView: View {
                     Button("发送", action: send)
                         .minicpmProminentPill()
                         .disabled(!canSend)
-                        .help(store.capabilities.allows(.turnBasedText) ? "发送草稿 (↩)" : "当前推理环境不支持文字对话")
+                        .help(store.capabilities.allows(.turnBasedText) ? "发送草稿 (↩)" : "当前模型不支持文字对话")
                 }
             }
             .controlSize(.small)
@@ -428,7 +428,7 @@ struct TurnComposerView: View {
         case invalidFile, mediaUnavailable
         var errorDescription: String? {
             switch self {
-            case .invalidFile: "请选择本机常规图片或 PDF 文件。"
+            case .invalidFile: "请选择常规图片或 PDF 文件。"
             case .mediaUnavailable: "当前未接入图片处理，无法粘贴图片。"
             }
         }
