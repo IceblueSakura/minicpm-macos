@@ -15,7 +15,6 @@ public struct LiveWorkspaceView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding private var displayMode: WorkspaceDisplayMode
     @Binding private var showsModelSwitcher: Bool
-    @State private var showsLocalRedaction = false
     @State private var showsPermissionPrePrompt = false
     @State private var annotateTitle: String?
     @State private var videoTimestampTitle: String?
@@ -27,7 +26,6 @@ public struct LiveWorkspaceView: View {
     private let onChooseModelDirectory: () -> Void
     private let onToggleCompanionHUD: () -> Void
     private let onOpenModelLibrary: (() -> Void)?
-    private let onOpenLocalRedaction: (() -> Void)?
     private let onCaptureHDScreenFrame: (() async throws -> Data)?
     private let onChooseHDImageFrame: (() async throws -> Data)?
     private let replyFont: ReplyFont
@@ -58,7 +56,6 @@ public struct LiveWorkspaceView: View {
         onChooseModelDirectory: @escaping () -> Void,
         onToggleCompanionHUD: @escaping () -> Void,
         onOpenModelLibrary: (() -> Void)? = nil,
-        onOpenLocalRedaction: (() -> Void)? = nil,
         onCaptureHDScreenFrame: (() async throws -> Data)? = nil,
         onChooseHDImageFrame: (() async throws -> Data)? = nil,
         replyFont: ReplyFont = .system,
@@ -89,7 +86,6 @@ public struct LiveWorkspaceView: View {
         self.onChooseModelDirectory = onChooseModelDirectory
         self.onToggleCompanionHUD = onToggleCompanionHUD
         self.onOpenModelLibrary = onOpenModelLibrary
-        self.onOpenLocalRedaction = onOpenLocalRedaction
         self.onCaptureHDScreenFrame = onCaptureHDScreenFrame
         self.onChooseHDImageFrame = onChooseHDImageFrame
         self.replyFont = replyFont
@@ -176,14 +172,9 @@ public struct LiveWorkspaceView: View {
                         media: media,
                         showImage: { openLightbox($0, in: media) },
                         onOpenAnnotate: { attachment in annotateTitle = "圈注：\(attachment.filename)" },
-                        onOpenLocalRedaction: {
-                            if let onOpenLocalRedaction { onOpenLocalRedaction() }
-                            else { showsLocalRedaction = true }
-                        },
                         onOpenVideoPreview: { videoName in videoTimestampTitle = videoName },
                         isDeepThinking: isDeepThinking,
                         showsContextRing: showsContextRing,
-                        showsLoadHairline: showsLoadHairline,
                         quotedText: Bindable(showcase).quotedText,
                         onFailure: { failure = $0 }
                     )
@@ -197,10 +188,21 @@ public struct LiveWorkspaceView: View {
                         onFailure: { failure = $0 }
                     )
                 }
+
+                if showsLoadHairline {
+                    let load = InstrumentText.loadSummary(in: store)
+                    LoadHairlineBar(
+                        fraction: load.fraction,
+                        severity: load.severity,
+                        tooltip: load.tooltip,
+                        height: 2.5,
+                        isLoaded: load.isLoaded
+                    )
+                }
             }
             .padding(.horizontal, 24)
             .padding(.top, 6)
-            .padding(.bottom, 14)
+            .padding(.bottom, showsLoadHairline ? 8 : 14)
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
             .id(scope)
@@ -213,9 +215,6 @@ public struct LiveWorkspaceView: View {
                 onChooseModelDirectory: onChooseModelDirectory,
                 onOpenModelLibrary: onOpenModelLibrary
             )
-        }
-        .sheet(isPresented: $showsLocalRedaction) {
-            LocalRedactionView(isStandaloneWindow: false, isTemporaryContext: store.isTemporary)
         }
         .sheet(isPresented: $showsPermissionPrePrompt) {
             PermissionPrePromptSheet()
@@ -345,13 +344,6 @@ public struct LiveWorkspaceView: View {
 
             HStack(spacing: 8) {
                 Spacer()
-                Button("隐私脱敏") {
-                    videoTimestampTitle = nil
-                    if let onOpenLocalRedaction { onOpenLocalRedaction() }
-                    else { showsLocalRedaction = true }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
                 Button("圈注原帧") {
                     videoTimestampTitle = nil
                     annotateTitle = "视频原帧圈注：\(title)"

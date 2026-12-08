@@ -11,6 +11,7 @@ public struct ConversationSidebarView: View {
     private let onOpenModelLibrary: (() -> Void)?
     private let onOpenSettings: (() -> Void)?
     private let onNewConversation: ((Bool) -> Void)?
+    private let onToggleTemporary: (() -> Void)?
     private let onDeleteConversation: (UUID) -> Void
     private let mediaBridge: WorkspaceMediaBridge
     @State private var renameTarget: ConversationSummary?
@@ -26,6 +27,7 @@ public struct ConversationSidebarView: View {
         onOpenModelLibrary: (() -> Void)? = nil,
         onOpenSettings: (() -> Void)? = nil,
         onNewConversation: ((Bool) -> Void)? = nil,
+        onToggleTemporary: (() -> Void)? = nil,
         onDeleteConversation: @escaping (UUID) -> Void,
         mediaBridge: WorkspaceMediaBridge = .init()
     ) {
@@ -35,6 +37,7 @@ public struct ConversationSidebarView: View {
         self.onOpenModelLibrary = onOpenModelLibrary
         self.onOpenSettings = onOpenSettings
         self.onNewConversation = onNewConversation
+        self.onToggleTemporary = onToggleTemporary
         self.onDeleteConversation = onDeleteConversation
         self.mediaBridge = mediaBridge
     }
@@ -93,19 +96,29 @@ public struct ConversationSidebarView: View {
                     .help("新建对话 (⌘N)")
 
                     Button {
-                        onNewConversation(true)
+                        if let onToggleTemporary {
+                            onToggleTemporary()
+                        } else {
+                            try? store.toggleTemporaryConversation()
+                        }
                     } label: {
                         Image(systemName: store.isTemporary ? "eye.slash.fill" : "eye.slash")
                             .font(.callout)
                             .frame(width: 28, height: 28)
                             .background(store.isTemporary ? theme.amberSoft : Color.primary.opacity(0.06),
                                         in: .rect(cornerRadius: 8, style: .continuous))
+                            .overlay {
+                                if store.isTemporary {
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(theme.amber.opacity(0.6), lineWidth: 0.75)
+                                }
+                            }
                             .foregroundStyle(store.isTemporary ? theme.amber : .secondary)
                     }
                     .buttonStyle(.plain)
                     .disabled(store.isGeneratingTurn || store.isLiveNonEnded)
-                    .help("新建临时对话（不保存记录，也不用个人偏好）")
-                    .accessibilityLabel("新建临时对话")
+                    .help(store.isTemporary ? "退出临时对话" : "新建临时对话（不保存记录，也不用个人偏好）")
+                    .accessibilityLabel(store.isTemporary ? "退出临时对话" : "新建临时对话")
                 }
             }
 

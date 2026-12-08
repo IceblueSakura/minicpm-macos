@@ -347,4 +347,45 @@ struct ConversationWorkspaceTests {
         try store.deleteWorkspace(id: doc.id)
         #expect(try Data(contentsOf: sentinel) == untouched)
     }
+
+    @Test func toggleTemporaryConversationRestoresPreviousConversationAndClearsVault() throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = DuplexSessionStore(runtime: SimulationRuntime(), mediaHost: FakeMediaHost(), conversationsDirectory: dir)
+        let originalID = store.activeConversationID
+        store.renameConversation(originalID, title: "常规工作区")
+
+        try store.toggleTemporaryConversation()
+        #expect(store.isTemporary)
+        let tempAsset = UUID()
+        store.temporaryMedia[tempAsset] = Data([0x01])
+
+        try store.toggleTemporaryConversation()
+        #expect(!store.isTemporary)
+        #expect(store.activeConversationID == originalID)
+        #expect(store.temporaryMedia[tempAsset] == nil)
+
+        try store.createNewConversation(isTemporary: false)
+        let emptyOrdinaryID = store.activeConversationID
+        try store.toggleTemporaryConversation()
+        #expect(store.isTemporary)
+        try store.toggleTemporaryConversation()
+        #expect(!store.isTemporary)
+        #expect(store.activeConversationID != emptyOrdinaryID)
+        #expect(store.timeline.isEmpty)
+    }
+
+    @Test func deepThinkingFlagControlsThinkingOutput() async throws {
+        let runtime = SimulationRuntime()
+        let store = DuplexSessionStore(runtime: runtime, mediaHost: FakeMediaHost(), simulatedMemoryCapGiB: 32)
+        try await store.switchModel(to: ModelCatalog.omni45)
+
+        store.draftText = "直接给我结论"
+        try await store.sendDraftMessage(deepThinking: false)
+        #expect(store.messages.last?.thinkingText == nil)
+
+        store.draftText = "帮我仔细分析原因"
+        try await store.sendDraftMessage(deepThinking: true)
+        #expect(store.messages.last?.thinkingText?.isEmpty == false)
+    }
 }

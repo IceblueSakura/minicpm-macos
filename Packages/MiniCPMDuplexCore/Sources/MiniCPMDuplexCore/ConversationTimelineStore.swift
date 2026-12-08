@@ -49,8 +49,14 @@ public final class ConversationTimelineStore {
     @ObservationIgnored private var activeCreatedAt: Date = .now
     @ObservationIgnored private var activeUpdatedAt: Date = .now
     @ObservationIgnored private var activeLastSummary: LiveSessionSummary?
+    private enum TemporaryReturnTarget {
+        case conversation(UUID)
+        case freshOrdinary
+    }
+
     @ObservationIgnored private var persistedIDs: Set<UUID> = []
     @ObservationIgnored private var inMemoryDocuments: [UUID: ConversationDocument] = [:]
+    @ObservationIgnored private var temporaryReturnTarget: TemporaryReturnTarget?
 
     public init(persistenceDirectory: URL? = nil) {
         let persistence = ConversationPersistenceStore(directory: persistenceDirectory)
@@ -116,8 +122,41 @@ public final class ConversationTimelineStore {
     }
 
     public func createNewConversation(isTemporary: Bool = false) {
+        if isTemporary {
+            if !self.isTemporary {
+                let current = currentDocumentSnapshot()
+                let survives = !current.isEmptyContent || persistedIDs.contains(current.id) || liveConversationID == current.id
+                temporaryReturnTarget = survives ? .conversation(current.id) : .freshOrdinary
+            }
+        } else {
+            temporaryReturnTarget = nil
+        }
         commitCurrentBeforeSwitch()
         activateFreshConversation(isTemporary: isTemporary)
+    }
+
+    /// Exits an active temporary conversation, restoring the previous ordinary conversation (or a fresh ordinary one).
+    public func exitTemporaryConversation() {
+        guard isTemporary, liveConversationID == nil, !isGeneratingTurn else { return }
+        let target = temporaryReturnTarget
+        temporaryReturnTarget = nil
+        switch target {
+        case .conversation(let id):
+            if let doc = document(for: id) {
+                activate(doc)
+                return
+            }
+        case .freshOrdinary:
+            activateFreshConversation(isTemporary: false)
+            return
+        case nil:
+            break
+        }
+        if let first = conversations.first, let doc = document(for: first.id) {
+            activate(doc)
+        } else {
+            activateFreshConversation(isTemporary: false)
+        }
     }
 
     public func clearAllConversations(
@@ -131,6 +170,7 @@ public final class ConversationTimelineStore {
         for ref in refs where reclaimed.insert(ref.id).inserted { reclaimRecording(ref) }
 
         temporaryMedia.clear()
+        temporaryReturnTarget = nil
         pendingDeletionConversation = nil
         persistedIDs.removeAll()
         inMemoryDocuments.removeAll()
@@ -140,6 +180,7 @@ public final class ConversationTimelineStore {
 
     public func selectConversation(_ id: UUID) {
         guard id != activeConversationID, let document = document(for: id) else { return }
+        temporaryReturnTarget = nil
         commitCurrentBeforeSwitch()
         activate(document)
     }

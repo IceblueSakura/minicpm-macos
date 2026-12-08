@@ -206,6 +206,18 @@ public final class DuplexSessionStore {
         modelSlot.capabilityGapPrompt = nil
     }
 
+    /// Toggles temporary conversation mode: enters a fresh temporary chat, or cancels/exits it back to ordinary mode.
+    public func toggleTemporaryConversation() throws {
+        guard !conversation.isGeneratingTurn else { throw StoreActionRejection.invalidState }
+        guard !live.isLiveNonEnded else { throw StoreActionRejection.liveSessionBlocksGlobalSwitch }
+        if conversation.isTemporary {
+            conversation.exitTemporaryConversation()
+        } else {
+            conversation.createNewConversation(isTemporary: true)
+        }
+        modelSlot.capabilityGapPrompt = nil
+    }
+
     public func clearAllConversations(makeTemporary: Bool = false) throws {
         guard !live.isLiveNonEnded else { throw StoreActionRejection.liveSessionBlocksGlobalSwitch }
         guard !conversation.isGeneratingTurn else { throw StoreActionRejection.invalidState }
@@ -600,7 +612,7 @@ public final class DuplexSessionStore {
 
     public func dismissCapabilityGapPrompt() { modelSlot.capabilityGapPrompt = nil }
 
-    public func sendDraftMessage() async throws {
+    public func sendDraftMessage(deepThinking: Bool? = nil) async throws {
         try checkModelOperation()
         guard !conversation.isGeneratingTurn, !conversation.isViewingOtherConversationDuringLive else {
             throw StoreActionRejection.invalidState
@@ -621,7 +633,8 @@ public final class DuplexSessionStore {
         let assistant = TurnMessage(role: .assistant, modelID: modelSlot.selectedModel.id,
                                     modelShortName: modelSlot.selectedModel.shortName, text: "", isStreaming: true)
         let request = TurnMessageRequest(messageID: assistant.id, modelID: modelSlot.selectedModel.id, prompt: text,
-                                         attachments: attachments, nCtx: modelSlot.params.nCtx, history: conversation.messages)
+                                         attachments: attachments, nCtx: modelSlot.params.nCtx, history: conversation.messages,
+                                         deepThinking: deepThinking)
         conversation.appendTurnMessage(TurnMessage(role: .user, modelID: modelSlot.selectedModel.id,
                                                    modelShortName: modelSlot.selectedModel.shortName,
                                                    text: text, attachments: attachments))

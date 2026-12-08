@@ -61,14 +61,18 @@ extension View {
     }
 }
 
-/// Opt-in Codex-style static context usage ring (0 ticking numbers by default; hover shows details).
+/// Opt-in static context usage ring (0 ticking numbers by default; instant hover readout like `12K/128K(10%)`).
 public struct ContextUsageRing: View {
     @Environment(\.minicpmTheme) private var theme
+    @Environment(\.displayScale) private var displayScale
+    @State private var isHovered = false
     let fraction: Double
+    let compactLabel: String
     let tooltip: String
 
-    public init(fraction: Double, tooltip: String) {
+    public init(fraction: Double, compactLabel: String? = nil, tooltip: String) {
         self.fraction = min(1, max(0, fraction))
+        self.compactLabel = compactLabel ?? tooltip
         self.tooltip = tooltip
     }
 
@@ -88,34 +92,67 @@ public struct ContextUsageRing: View {
                 .rotationEffect(.degrees(-90))
         }
         .frame(width: 15, height: 15)
-        .padding(2)
+        .frame(width: 22, height: 22)
+        .contentShape(Circle())
+        .onHover { isHovered = $0 }
+        .overlay(alignment: .top) {
+            if isHovered {
+                Text(compactLabel)
+                    .font(.caption2.monospacedDigit().weight(.medium))
+                    .foregroundStyle(theme.ink)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(theme.raised, in: .capsule)
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(theme.line2, lineWidth: 1 / max(displayScale, 1))
+                    }
+                    .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
+                    .fixedSize()
+                    .offset(y: -28)
+                    .allowsHitTesting(false)
+                    .zIndex(20)
+            }
+        }
         .help(tooltip)
-        .accessibilityLabel("上下文占用 \(Int((fraction * 100).rounded()))%")
+        .accessibilityLabel(tooltip)
     }
 }
 
-/// Opt-in Flyme/MIUI-style ultra-thin bottom load color hairline tucked cleanly inside the composer edge.
+/// Ultra-thin full-width load color hairline placed outside the input box, with instant hover readout.
 public struct LoadHairlineBar: View {
     @Environment(\.minicpmTheme) private var theme
+    @Environment(\.displayScale) private var displayScale
+    @State private var isHovered = false
     let fraction: Double
     let severity: Severity
     let tooltip: String
+    let height: CGFloat
+    let isLoaded: Bool
 
     public enum Severity: Sendable {
         case nominal, elevated, critical
     }
 
-    public init(fraction: Double, severity: Severity, tooltip: String) {
+    public init(
+        fraction: Double,
+        severity: Severity,
+        tooltip: String,
+        height: CGFloat = 2.5,
+        isLoaded: Bool = true
+    ) {
         self.fraction = min(1, max(0.06, fraction))
         self.severity = severity
         self.tooltip = tooltip
+        self.height = height
+        self.isLoaded = isLoaded
     }
 
     private var barColor: Color {
         switch severity {
-        case .nominal: theme.jade.opacity(0.65)
-        case .elevated: theme.amber.opacity(0.85)
-        case .critical: theme.cinnabar.opacity(0.9)
+        case .nominal: theme.jade.opacity(0.68)
+        case .elevated: theme.amber.opacity(0.88)
+        case .critical: theme.cinnabar.opacity(0.92)
         }
     }
 
@@ -123,13 +160,36 @@ public struct LoadHairlineBar: View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 Capsule().fill(theme.line.opacity(0.45))
-                Capsule()
-                    .fill(barColor)
-                    .frame(width: proxy.size.width * fraction)
+                if isLoaded {
+                    Capsule()
+                        .fill(barColor)
+                        .frame(width: max(4, proxy.size.width * fraction))
+                }
             }
         }
-        .frame(height: 2)
-        .padding(.horizontal, 14)
+        .frame(height: height)
+        .padding(.vertical, 3)
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .overlay(alignment: .top) {
+            if isHovered {
+                Text(tooltip)
+                    .font(.caption2.monospacedDigit().weight(.medium))
+                    .foregroundStyle(theme.ink)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(theme.raised, in: .capsule)
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(theme.line2, lineWidth: 1 / max(displayScale, 1))
+                    }
+                    .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
+                    .fixedSize()
+                    .offset(y: -26)
+                    .allowsHitTesting(false)
+                    .zIndex(20)
+            }
+        }
         .help(tooltip)
         .accessibilityLabel(tooltip)
     }

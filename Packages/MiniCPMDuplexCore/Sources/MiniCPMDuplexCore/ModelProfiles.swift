@@ -308,15 +308,18 @@ public struct TurnMessageRequest: Sendable, Equatable {
     public let nCtx: Int
     /// Prior messages, including model provenance, survive explicit switches (no model-private KV reuse).
     public let history: [TurnMessage]
+    /// Explicit deep-thinking preference for this turn (`nil` defers to runtime/model default).
+    public let deepThinking: Bool?
 
     public init(messageID: UUID, modelID: String, prompt: String, attachments: [TurnAttachment] = [], nCtx: Int,
-                history: [TurnMessage] = []) {
+                history: [TurnMessage] = [], deepThinking: Bool? = nil) {
         self.messageID = messageID
         self.modelID = modelID
         self.prompt = prompt
         self.attachments = attachments
         self.nCtx = nCtx
         self.history = history
+        self.deepThinking = deepThinking
     }
 }
 

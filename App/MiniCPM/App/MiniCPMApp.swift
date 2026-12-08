@@ -566,7 +566,7 @@ struct MiniCPMApp: App {
         .restorationBehavior(.disabled)
 
         Window("隐私脱敏", id: "local-redaction") {
-            LocalRedactionStandaloneHost(isTemporary: store.isTemporary)
+            LocalRedactionStandaloneHost()
                 .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
         }
         .defaultSize(width: 680, height: 560)
@@ -600,12 +600,9 @@ struct MiniCPMApp: App {
 
 private struct LocalRedactionStandaloneHost: View {
     @Environment(\.dismissWindow) private var dismissWindow
-    let isTemporary: Bool
 
     var body: some View {
         LocalRedactionView(
-            isStandaloneWindow: true,
-            isTemporaryContext: isTemporary,
             onClose: { dismissWindow(id: "local-redaction") }
         )
     }
@@ -647,6 +644,10 @@ private struct MiniCPMCommands: Commands {
                     onOpenModelLibrary: {
                         settingsRouter.requestedPage = .models
                         openSettings()
+                        NSApp.activate()
+                    },
+                    onOpenPerformanceMonitor: {
+                        openWindow(id: "performance-monitor")
                         NSApp.activate()
                     },
                     onQuickScreenshot: {

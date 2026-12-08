@@ -21,6 +21,71 @@ public enum InstrumentText {
         "磁盘 \(ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file))"
     }
 
+    public static func compactTokens(_ count: Int) -> String {
+        let clamped = max(0, count)
+        if clamped >= 1024, clamped.isMultiple(of: 1024) {
+            return "\(clamped / 1024)K"
+        }
+        if clamped >= 10_000 {
+            return "\(Int((Double(clamped) / 1000).rounded()))K"
+        }
+        if clamped >= 1_000 {
+            let k = (Double(clamped) / 100).rounded() / 10
+            return k == floor(k) ? "\(Int(k))K" : "\(number(k, digits: 1))K"
+        }
+        return "\(clamped)"
+    }
+
+    public struct LoadSummary: Sendable {
+        public let fraction: Double
+        public let severity: LoadHairlineBar.Severity
+        public let shortFootprint: String
+        public let tooltip: String
+        public let isLoaded: Bool
+    }
+
+    @MainActor
+    public static func loadSummary(in store: DuplexSessionStore) -> LoadSummary {
+        if case .loading(_, let progress) = store.bundleState {
+            let frac = progress.map { min(1, max(0.08, $0)) } ?? 0.25
+            return LoadSummary(
+                fraction: frac,
+                severity: .nominal,
+                shortFootprint: "载入中…",
+                tooltip: "正在载入 \(store.selectedModel.shortName)…",
+                isLoaded: true
+            )
+        }
+        guard store.isModelLoaded else {
+            return LoadSummary(
+                fraction: 0,
+                severity: .nominal,
+                shortFootprint: "未载入",
+                tooltip: "当前未载入模型（零模型内存占用）",
+                isLoaded: false
+            )
+        }
+        let fit = store.memoryFit(for: store.selectedModel)
+        let used = residentHelperBytes(for: store.selectedModel, in: store) ?? fit.estimatedTotalBytes
+        let budget = fit.safeBudgetBytes
+        let ratio = budget > 0 ? min(1, Double(used) / Double(budget)) : 0.25
+        let severity: LoadHairlineBar.Severity = switch store.currentPressure {
+        case .critical: .critical
+        case .serious, .fair: .elevated
+        case .nominal: ratio > 1 ? .critical : (ratio >= 0.85 ? .elevated : .nominal)
+        }
+        let pct = Int((ratio * 100).rounded())
+        let usedLabel = memory(used)
+        let budgetLabel = budget > 0 ? " / \(memory(budget)) (\(pct)%)" : ""
+        return LoadSummary(
+            fraction: ratio,
+            severity: severity,
+            shortFootprint: usedLabel,
+            tooltip: "内存 \(usedLabel)\(budgetLabel) · 负载\(store.currentPressure.instrumentLabel)",
+            isLoaded: true
+        )
+    }
+
     @MainActor
     static func residentHelperBytes(for profile: ModelProfile, in store: DuplexSessionStore) -> UInt64? {
         guard store.isModelLoaded, store.selectedModel.id == profile.id, store.residentModelIDs.contains(profile.id) else { return nil }

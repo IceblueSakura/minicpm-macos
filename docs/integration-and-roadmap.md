@@ -30,7 +30,7 @@ flowchart LR
 | **`MiniCPM-o` 全双工 `OmniDuplexAdapter`** | `OmniDuplexAdapter.swift` | **接口就绪（真机权重待测）** | 已接入 `E1` 多切片 / `E2` 换音色 / `VisionPolicy`；打包沙盒 `inherit` entitlement 冲突待按 Spike 1 拆分 |
 | **非 Omni 多模型库（`MiniCPM5` / `V 4.7` / `OCR` / `SALA`）** | `ModelCatalog`、`ModelSettingsPage`、`⌘K` | **UI + `SimulationRuntime` 就位（真实 TurnBased Helper 悬空）** | 界面完整呈现四角色与 UMA 四档拟合；`MiniCPM-SALA 9B` 标注 `待引擎支持后开放`；真实推理需独立 `sideband-turnbased-helper` |
 | **极简主窗（去检查器）+ `⌥⌘P` 诊断与性能窗** | `MacMainWindowView`、`PerformanceMonitorView` | **已收敛完成** | 已移除右侧 `.inspector` 与 `⌘I`；瀑布条、KV 分配与「导出脱敏诊断包…」均统一收口至 `⌥⌘P` 独立窗口 |
-| **双模式伴侣浮条 HUD（`⇧⌘L`）** | `CompanionHUDView`、`MacCompanionPanelController` | **UI 交互闭环（HUD 单工直连悬空）** | 无通话默认「干净新速问」（可转临时/追加主窗/附芯片）；有未结束通话自动绑定并支持「结束并新速问」；非模拟态速问发送暂引导展开主窗 |
+| **双模式伴侣浮条 HUD（`⇧⌘L`）** | `CompanionHUDView`、`MacCompanionPanelController` | **UI 交互闭环（HUD 单工直连悬空）** | 无通话默认「新建对话」（可转临时/追加当前对话/附芯片），底部含静默内存弱提醒（可一键释放内存/诊断）与负载细线；有未结束通话自动绑定并支持「结束并新建」；非模拟态发送暂引导展开主窗 |
 | **本地隐私脱敏安检门（Sheet + 独立浮窗）** | `LocalRedactionView`、`local-redaction` 窗口 | **交互可用（规则真实 + 视觉遮罩/EXIF 悬空）** | 文本正则脱敏与内存还原对照表真实可用（退出即清）；图片拖拽遮罩与 Apple `Vision` / `ImageIO` 原生管线 **[待实测]** 接入 |
 | **极简圈注 / 本地视频时间戳 / 共听系统音 / 短时回录** | `AnnotateSheetView`、`LiveWorkspaceView`、`LiveControlsBar` | **交互骨架就位（媒体采集悬空）** | 3 工具圈注画布、视频时间戳灯箱与系统音共听/30s 回录开关均已接线；`AVFoundation` 抽帧与 Process Taps 均标 **[待实测]** |
 | **均衡 8 页原生设置（隐私审计 / 偏好 / iCloud 占位）** | `MacSettingsView` 及 7 个子页 | **偏好持久化就位（底层系统服务悬空）** | 通用/外观/声音人设/实时回录/模型运行/隐私安全/数据同步/关于齐全；人设 JSON 导出已实现；`SMAppService`、应用锁、Spotlight、CloudKit 均为占位或开关持久化 **[待实测]** |

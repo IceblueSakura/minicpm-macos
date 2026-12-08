@@ -7,15 +7,14 @@ import UniformTypeIdentifiers
 
 struct TurnComposerView: View {
     @Environment(\.minicpmTheme) private var theme
+    @Environment(\.displayScale) private var displayScale
     @Bindable var store: DuplexSessionStore
     let media: WorkspaceMediaAccess
     let showImage: (MediaAssetRef) -> Void
     let onOpenAnnotate: ((TurnAttachment) -> Void)?
-    let onOpenLocalRedaction: (() -> Void)?
     let onOpenVideoPreview: ((String) -> Void)?
     let isDeepThinking: Binding<Bool>?
     let showsContextRing: Bool
-    let showsLoadHairline: Bool
     let quotedText: Binding<String?>?
     let onFailure: (String?) -> Void
 
@@ -25,17 +24,16 @@ struct TurnComposerView: View {
     @State private var localDeepThinking = false
     @State private var draftVideoNames: [String] = []
     @State private var hasContextChips = false
+    @State private var isHoldingVoice = false
 
     init(
         store: DuplexSessionStore,
         media: WorkspaceMediaAccess,
         showImage: @escaping (MediaAssetRef) -> Void,
         onOpenAnnotate: ((TurnAttachment) -> Void)? = nil,
-        onOpenLocalRedaction: (() -> Void)? = nil,
         onOpenVideoPreview: ((String) -> Void)? = nil,
         isDeepThinking: Binding<Bool>? = nil,
         showsContextRing: Bool = false,
-        showsLoadHairline: Bool = false,
         quotedText: Binding<String?>? = nil,
         onFailure: @escaping (String?) -> Void
     ) {
@@ -43,11 +41,9 @@ struct TurnComposerView: View {
         self.media = media
         self.showImage = showImage
         self.onOpenAnnotate = onOpenAnnotate
-        self.onOpenLocalRedaction = onOpenLocalRedaction
         self.onOpenVideoPreview = onOpenVideoPreview
         self.isDeepThinking = isDeepThinking
         self.showsContextRing = showsContextRing
-        self.showsLoadHairline = showsLoadHairline
         self.quotedText = quotedText
         self.onFailure = onFailure
     }
@@ -61,33 +57,25 @@ struct TurnComposerView: View {
         return CGFloat(lines) * 19 + 8
     }
 
-    private var contextFraction: Double {
+    private var contextUsage: (fraction: Double, compactLabel: String, tooltip: String) {
+        let used: Int
+        let capacity: Int
+        let isEstimated: Bool
         if let kv = store.latestKv, kv.capacity > 0 {
-            return Double(kv.used) / Double(kv.capacity)
+            used = kv.used
+            capacity = kv.capacity
+            isEstimated = false
+        } else {
+            capacity = max(1, store.params.nCtx)
+            let estimated = max(store.lastSummary?.kvPeakUsed ?? 0, store.timeline.count * 120 + store.draftText.count / 2)
+            used = min(capacity, estimated)
+            isEstimated = true
         }
-        let estimatedTokens = store.timeline.count * 120 + store.draftText.count / 2
-        return min(1, Double(estimatedTokens) / Double(max(1, store.params.nCtx)))
-    }
-
-    private var contextTooltip: String {
-        if let kv = store.latestKv, kv.capacity > 0 {
-            let pct = Int((Double(kv.used) / Double(kv.capacity) * 100).rounded())
-            return "上下文占用 \(kv.used.formatted()) / \(kv.capacity.formatted()) (\(pct)%)"
-        }
-        let pct = Int((contextFraction * 100).rounded())
-        return "上下文估算占用约 \(pct)%（上限 \(store.params.nCtx.formatted())）"
-    }
-
-    private var loadHairlineState: (fraction: Double, severity: LoadHairlineBar.Severity, tooltip: String) {
-        let fit = store.memoryFit(for: store.selectedModel)
-        let used = InstrumentText.residentHelperBytes(for: store.selectedModel, in: store) ?? fit.estimatedTotalBytes
-        let ratio = fit.safeBudgetBytes > 0 ? min(1, Double(used) / Double(fit.safeBudgetBytes)) : 0.25
-        let severity: LoadHairlineBar.Severity = switch store.currentPressure {
-        case .critical: .critical
-        case .serious, .fair: .elevated
-        case .nominal: ratio >= 0.85 ? .elevated : .nominal
-        }
-        return (ratio, severity, "系统负载：\(store.currentPressure.instrumentLabel) · 内存水位 \(Int((ratio * 100).rounded()))%")
+        let fraction = min(1, max(0, Double(used) / Double(capacity)))
+        let pct = Int((fraction * 100).rounded())
+        let ratio = "\(InstrumentText.compactTokens(used))/\(InstrumentText.compactTokens(capacity))(\(pct)%)"
+        let tooltip = isEstimated ? "上下文约 \(ratio)" : "上下文 \(ratio)"
+        return (fraction, ratio, tooltip)
     }
 
     var body: some View {
@@ -167,10 +155,6 @@ struct TurnComposerView: View {
                     Button(hasContextChips ? "移除当前窗口预览" : "附当前窗口预览", systemImage: "macwindow.badge.plus") {
                         hasContextChips.toggle()
                     }
-                    if let onOpenLocalRedaction {
-                        Divider()
-                        Button("隐私脱敏", systemImage: "checkmark.shield", action: onOpenLocalRedaction)
-                    }
                     if store.runtime is SimulationRuntime {
                         Divider()
                         Button("添加示例图片") {
@@ -184,31 +168,29 @@ struct TurnComposerView: View {
                         }
                     }
                 } label: {
-                    Label("添加附件", systemImage: "plus")
+                    Image(systemName: "plus")
+                        .font(.callout.weight(.medium))
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .tint(theme.ink)
-                .padding(.horizontal, 10)
-                .frame(minHeight: 22)
-                .background(Color.primary.opacity(0.07), in: .capsule)
+                .frame(width: 26, height: 26)
+                .background(Color.primary.opacity(0.06), in: .circle)
+                .overlay {
+                    Circle()
+                        .strokeBorder(theme.line.opacity(0.8), lineWidth: 1 / max(displayScale, 1))
+                        .allowsHitTesting(false)
+                }
                 .fixedSize()
                 .disabled(attachmentTask != nil || store.isGeneratingTurn)
-                .help("添加图片、PDF、视频、现场预览或打开隐私脱敏")
+                .help("添加图片、PDF、视频或当前窗口预览")
+                .accessibilityLabel("添加附件")
 
-                Button(deepThinkingBinding.wrappedValue ? "深思" : "快答") {
+                Button("深度思考") {
                     deepThinkingBinding.wrappedValue.toggle()
                 }
                 .minicpmSecondaryPill(highlighted: deepThinkingBinding.wrappedValue)
-                .help("在快答（更迅速）与深思（更细致）间切换")
-
-                Button {
-                    onFailure("语音输入暂未开放，请先打字或使用实时通话。")
-                } label: {
-                    Label("语音输入", systemImage: "mic").labelStyle(.iconOnly)
-                }
-                .minicpmSecondaryPill()
-                .help("语音输入")
+                .help(deepThinkingBinding.wrappedValue ? "已开启深度思考（关闭后直接回答）" : "开启深度思考（回答更细致）")
 
                 if attachmentTask != nil {
                     ProgressView().controlSize(.small).accessibilityLabel("正在添加附件")
@@ -217,47 +199,29 @@ struct TurnComposerView: View {
                 Spacer(minLength: 6)
 
                 if showsContextRing {
-                    ContextUsageRing(fraction: contextFraction, tooltip: contextTooltip)
+                    let usage = contextUsage
+                    ContextUsageRing(fraction: usage.fraction, compactLabel: usage.compactLabel, tooltip: usage.tooltip)
                 }
 
                 if store.capabilities.engine.contains(.liveVoice), store.capabilities.platformVerified.contains(.liveVoice) {
                     Button {
                         startLive()
                     } label: {
-                        Label("开始实时", systemImage: "waveform")
+                        Label("实时", systemImage: "waveform")
                     }
                     .minicpmSecondaryPill()
                     .disabled(!canRequestLive)
+                    .help("开始实时语音通话")
                 }
 
-                if store.isGeneratingTurn {
-                    Button {
-                        Task { await store.cancelTurnGeneration() }
-                    } label: {
-                        Label("停止", systemImage: "stop.fill")
-                    }
-                    .minicpmDangerPill()
-                    .help("停止生成")
-                } else {
-                    Button("发送", action: send)
-                        .minicpmProminentPill()
-                        .disabled(!canSend)
-                        .help(store.capabilities.allows(.turnBasedText) ? "发送草稿 (↩)" : "当前模型不支持文字对话")
-                }
+                primaryActionButton
             }
-            .controlSize(.small)
-
-            if showsLoadHairline {
-                let load = loadHairlineState
-                LoadHairlineBar(fraction: load.fraction, severity: load.severity, tooltip: load.tooltip)
-                    .padding(.top, 2)
-            }
+            .controlSize(.regular)
         }
         .font(.callout)
         .foregroundStyle(theme.ink)
         .padding(.horizontal, 14)
-        .padding(.top, 11)
-        .padding(.bottom, showsLoadHairline ? 7 : 11)
+        .padding(.vertical, 11)
         .glassEffect(.regular, in: .rect(cornerRadius: 18, style: .continuous))
         .overlay {
             if store.isTemporary {
@@ -323,15 +287,83 @@ struct TurnComposerView: View {
         .background(theme.sunken, in: .rect(cornerRadius: 8, style: .continuous))
     }
 
+    private var hasDraftContent: Bool {
+        !store.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !store.draftAttachments.isEmpty
+    }
+
     private var canSend: Bool {
         attachmentTask == nil && store.isModelLoaded && store.canReloadOrStartModel && !store.isGeneratingTurn &&
-            store.capabilities.allows(.turnBasedText) &&
-            (!store.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !store.draftAttachments.isEmpty)
+            store.capabilities.allows(.turnBasedText) && hasDraftContent
     }
 
     private var canRequestLive: Bool {
         attachmentTask == nil && store.canReloadOrStartModel && !store.isGeneratingTurn && store.currentPressure != .critical &&
             (store.isModelLoaded || !store.capabilities.model.contains(.liveVoice))
+    }
+
+    @ViewBuilder
+    private var primaryActionButton: some View {
+        if store.isGeneratingTurn {
+            Button {
+                Task { await store.cancelTurnGeneration() }
+            } label: {
+                Image(systemName: "stop.fill")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(Color.white)
+                    .frame(width: 26, height: 26)
+                    .background(theme.cinnabarFill, in: .circle)
+            }
+            .buttonStyle(.plain)
+            .help("停止生成")
+            .accessibilityLabel("停止生成")
+        } else {
+            let showSendIcon = hasDraftContent && !isHoldingVoice
+            let isProminent = showSendIcon || isHoldingVoice
+            let fill: Color = if isHoldingVoice {
+                theme.jadeFill
+            } else if showSendIcon {
+                canSend ? theme.jadeFill : theme.jadeFill.opacity(0.42)
+            } else {
+                Color.primary.opacity(0.06)
+            }
+            let iconColor: Color = isProminent ? Color.white : theme.ink
+            let strokeColor: Color? = isProminent ? nil : theme.line.opacity(0.8)
+
+            ComposerSendOrVoiceButton(
+                symbolName: showSendIcon ? "arrow.up" : "mic.fill",
+                iconColor: iconColor,
+                fill: fill,
+                strokeColor: strokeColor,
+                strokeWidth: 1 / max(displayScale, 1),
+                isHoldingVoice: $isHoldingVoice,
+                onShortPress: {
+                    if hasDraftContent {
+                        if canSend {
+                            send()
+                        } else if !store.isModelLoaded {
+                            onFailure("请先载入模型后再发送。")
+                        } else if !store.capabilities.allows(.turnBasedText) {
+                            onFailure("当前模型不支持文字对话。")
+                        }
+                    } else {
+                        triggerVoiceInput()
+                    }
+                },
+                onLongPress: triggerVoiceInput
+            )
+            .help(
+                hasDraftContent
+                    ? (store.capabilities.allows(.turnBasedText) ? "短按发送 (↩)，长按语音输入" : "当前模型不支持文字对话")
+                    : "语音输入（输入文字后短按发送、长按语音）"
+            )
+            .accessibilityLabel(hasDraftContent ? "发送" : "语音输入")
+            .accessibilityHint(hasDraftContent ? "短按发送草稿，或使用语音输入动作" : "按住或点击开始语音输入")
+            .accessibilityAction(named: "语音输入") { triggerVoiceInput() }
+        }
+    }
+
+    private func triggerVoiceInput() {
+        onFailure("语音输入暂未开放，请先打字或使用实时通话。")
     }
 
     private func send() {
@@ -340,7 +372,8 @@ struct TurnComposerView: View {
             store.draftText = "> \(quote)\n\n\(store.draftText)"
             quotedText?.wrappedValue = nil
         }
-        run { try await store.sendDraftMessage() }
+        let deepThinking = deepThinkingBinding.wrappedValue
+        run { try await store.sendDraftMessage(deepThinking: deepThinking) }
     }
 
     private func startLive() { run { try await store.requestStartLiveOrPrompt() } }
@@ -432,5 +465,86 @@ struct TurnComposerView: View {
             case .mediaUnavailable: "当前未接入图片处理，无法粘贴图片。"
             }
         }
+    }
+}
+
+/// Unified rightmost composer button: short press sends draft (or triggers voice when empty), long press (>= 350ms) triggers voice input.
+private struct ComposerSendOrVoiceButton: View {
+    let symbolName: String
+    let iconColor: Color
+    let fill: Color
+    let strokeColor: Color?
+    let strokeWidth: CGFloat
+    @Binding var isHoldingVoice: Bool
+    let onShortPress: () -> Void
+    let onLongPress: () -> Void
+
+    @State private var didTriggerLongPress = false
+    @State private var holdTask: Task<Void, Never>?
+
+    var body: some View {
+        Button {
+            if didTriggerLongPress {
+                didTriggerLongPress = false
+                return
+            }
+            onShortPress()
+        } label: {
+            Image(systemName: symbolName)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(iconColor)
+                .frame(width: 26, height: 26)
+                .background(fill, in: .circle)
+                .overlay {
+                    if let strokeColor {
+                        Circle()
+                            .strokeBorder(strokeColor, lineWidth: strokeWidth)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressTrackingCircleButtonStyle { pressed in
+            handlePressChange(pressed)
+        })
+        .onDisappear {
+            holdTask?.cancel()
+            holdTask = nil
+            isHoldingVoice = false
+        }
+    }
+
+    private func handlePressChange(_ pressed: Bool) {
+        if pressed {
+            didTriggerLongPress = false
+            holdTask?.cancel()
+            holdTask = Task {
+                do {
+                    try await Task.sleep(for: .milliseconds(350))
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                didTriggerLongPress = true
+                isHoldingVoice = true
+                onLongPress()
+            }
+        } else {
+            holdTask?.cancel()
+            holdTask = nil
+            isHoldingVoice = false
+        }
+    }
+}
+
+private struct PressTrackingCircleButtonStyle: ButtonStyle {
+    let onPressChange: (Bool) -> Void
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
+            .onChange(of: configuration.isPressed) { _, pressed in
+                onPressChange(pressed)
+            }
     }
 }

@@ -26,6 +26,7 @@ final class MacCompanionPanelController {
     @ObservationIgnored private var onOpenMainWindow: (@MainActor () -> Void)?
     @ObservationIgnored private var onOpenLocalRedaction: (@MainActor () -> Void)?
     @ObservationIgnored private var onOpenModelLibrary: (@MainActor () -> Void)?
+    @ObservationIgnored private var onOpenPerformanceMonitor: (@MainActor () -> Void)?
     @ObservationIgnored private var onChooseModelDirectory: (@MainActor () -> Void)?
     @ObservationIgnored private var onQuickScreenshot: (@MainActor () -> Void)?
     @ObservationIgnored private var appObservers: [NSObjectProtocol] = []
@@ -64,6 +65,7 @@ final class MacCompanionPanelController {
         onOpenMainWindow: @escaping @MainActor () -> Void,
         onOpenLocalRedaction: (@MainActor () -> Void)? = nil,
         onOpenModelLibrary: (@MainActor () -> Void)? = nil,
+        onOpenPerformanceMonitor: (@MainActor () -> Void)? = nil,
         onChooseModelDirectory: (@MainActor () -> Void)? = nil,
         onQuickScreenshot: (@MainActor () -> Void)? = nil
     ) {
@@ -79,6 +81,7 @@ final class MacCompanionPanelController {
         self.onOpenMainWindow = onOpenMainWindow
         if let onOpenLocalRedaction { self.onOpenLocalRedaction = onOpenLocalRedaction }
         if let onOpenModelLibrary { self.onOpenModelLibrary = onOpenModelLibrary }
+        if let onOpenPerformanceMonitor { self.onOpenPerformanceMonitor = onOpenPerformanceMonitor }
         if let onChooseModelDirectory { self.onChooseModelDirectory = onChooseModelDirectory }
         if let onQuickScreenshot { self.onQuickScreenshot = onQuickScreenshot }
         refreshPanelContent(rebuildRoot: storeChanged)
@@ -227,8 +230,10 @@ final class MacCompanionPanelController {
     fileprivate func openMainWindow() { onOpenMainWindow?() }
     fileprivate func openLocalRedaction() { onOpenLocalRedaction?() }
     fileprivate func openModelLibrary() { onOpenModelLibrary?() }
+    fileprivate func openPerformanceMonitor() { onOpenPerformanceMonitor?() }
     fileprivate func chooseModelDirectory() { onChooseModelDirectory?() }
     fileprivate var hasLocalRedactionHandler: Bool { onOpenLocalRedaction != nil }
+    fileprivate var hasPerformanceMonitorHandler: Bool { onOpenPerformanceMonitor != nil }
     fileprivate func invokeQuickScreenshot() { onQuickScreenshot?() }
     fileprivate var hasQuickScreenshotHandler: Bool { onQuickScreenshot != nil }
 }
@@ -273,7 +278,8 @@ private struct CompanionPanelRootView: View {
                 },
                 onChooseModelDirectory: { controller.chooseModelDirectory() },
                 onOpenModelLibrary: { controller.openModelLibrary() },
-                iCloudSyncEnabled: prefs?.iCloudSyncEnabled ?? false
+                onOpenPerformanceMonitor: controller.hasPerformanceMonitorHandler ? { controller.openPerformanceMonitor() } : nil,
+                idleAutoUnloadMinutes: prefs?.idleAutoUnloadMinutes ?? 30
             )
             .padding(12)
             .minicpmTheme(

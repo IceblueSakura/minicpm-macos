@@ -31,8 +31,6 @@ public struct LocalRedactionView: View {
     @Environment(\.minicpmTheme) private var theme
     @Environment(\.displayScale) private var displayScale
 
-    private let isStandaloneWindow: Bool
-    private let isTemporaryContext: Bool
     private let onClose: (() -> Void)?
 
     private static let defaultSampleMasks: [MaskRect] = [
@@ -59,15 +57,11 @@ public struct LocalRedactionView: View {
         initialMode: Mode = .text,
         initialText: String = "",
         initialImage: NSImage? = nil,
-        isStandaloneWindow: Bool = false,
-        isTemporaryContext: Bool = false,
         onClose: (() -> Void)? = nil
     ) {
         self._mode = State(initialValue: initialMode)
         self._sourceText = State(initialValue: initialText)
         self._selectedImage = State(initialValue: initialImage)
-        self.isStandaloneWindow = isStandaloneWindow
-        self.isTemporaryContext = isTemporaryContext
         self.onClose = onClose
     }
 
@@ -139,21 +133,11 @@ public struct LocalRedactionView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("隐私脱敏")
                     .font(.headline)
-                Text(isStandaloneWindow
-                     ? "复制或另存后即可关闭，不会覆盖原文件"
-                     : "不覆盖原文件，也不会代发外部请求")
+                Text("一次性独立工具，复制或另存脱敏副本后即可关闭，不覆盖原文件")
                     .font(.caption)
                     .foregroundStyle(theme.ink2)
             }
             Spacer()
-            if isTemporaryContext {
-                Text("临时模式 · 仅导出脱敏副本")
-                    .font(.caption2)
-                    .foregroundStyle(theme.amber)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(theme.amberSoft, in: .capsule)
-            }
         }
     }
 

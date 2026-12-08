@@ -357,7 +357,7 @@ struct ModelSettingsPage: View {
                 Text("锁定当前模型").tag("locked")
             }
 
-            Toggle("文字回答默认启用深思", isOn: $prefs.defaultDeepThinking)
+            Toggle("文字回答默认开启深度思考", isOn: $prefs.defaultDeepThinking)
 
             Picker("运行方式", selection: Binding(
                 get: { store.preset },

@@ -201,12 +201,18 @@ public final class SimulationRuntime: AssistantRuntime {
         let memory = model.estimatedWeightBytes + (hasVision ? model.estimatedVisionEncoderBytes : 0)
         let chunks = code ? ["可以这样实现：\n", "```swift\nlet result = values.sorted()\n```"] :
             (hasVision ? ["附件分析示例：", "先核对标题，再提取关键内容。"] : ["我在听。", "我们可以先梳理要点。"])
+        let shouldThink = request.deepThinking ?? code
+        let thinkingSummary = code
+            ? "先选一个简洁、可验证的实现。"
+            : (hasVision ? "先核对附件中的重点信息与数值差异，再给出结论。" : "先梳理问题要点与边界条件，再整理直接可执行的回复。")
         let speed = rate(model), tokens = chunks.count * 8
         let metrics = TurnMetrics(prefillMs: 48, visionEncodeMs: visionMs, decodeMs: Double(tokens) * 1000 / speed,
                                   ttftMs: 48 + (visionMs ?? 0), tokensPerSec: speed, outputTokens: tokens, peakMemoryBytes: memory)
         turn = Task { [weak self] in
             defer { self?.turn = nil }
-            if code, !Task.isCancelled { self?.onEvent?(.turnTextDelta(messageID: id, delta: "先选一个简洁、可验证的实现。", isThinking: true)) }
+            if shouldThink, !Task.isCancelled {
+                self?.onEvent?(.turnTextDelta(messageID: id, delta: thinkingSummary, isThinking: true))
+            }
             for chunk in chunks {
                 guard !Task.isCancelled else { return }
                 self?.onEvent?(.turnTextDelta(messageID: id, delta: chunk, isThinking: false))

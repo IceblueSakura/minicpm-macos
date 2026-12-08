@@ -41,7 +41,7 @@ struct GeneralSettingsPage: View {
             Section {
                 Toggle("显示技术信息", isOn: $store.showsTechInfo)
                 Toggle("输入框显示对话容量圆环", isOn: $prefs.showsContextRing)
-                Toggle("输入框底部显示负载细线", isOn: $prefs.showsLoadHairline)
+                Toggle("输入区底部显示负载细线", isOn: $prefs.showsLoadHairline)
             } header: {
                 Text("界面提示")
             } footer: {

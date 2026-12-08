@@ -84,6 +84,10 @@ struct MacMenuBarView: View {
                         settingsRouter.requestedPage = .models
                         openSettings()
                         NSApp.activate()
+                    },
+                    onOpenPerformanceMonitor: {
+                        openWindow(id: "performance-monitor")
+                        NSApp.activate()
                     }
                 )
                 companion.toggle()

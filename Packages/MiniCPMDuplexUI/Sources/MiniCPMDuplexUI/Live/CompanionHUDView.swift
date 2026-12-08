@@ -15,8 +15,8 @@ public struct CompanionHUDView: View {
     }
 
     private enum QuickChatMode: String, CaseIterable {
-        case fresh = "干净新速问"
-        case temporary = "临时速问"
+        case fresh = "新建对话"
+        case temporary = "临时对话"
         case append = "追加当前对话"
     }
 
@@ -32,6 +32,7 @@ public struct CompanionHUDView: View {
     @State private var quickReplyPreview: String?
     @State private var showsAnnotateSheet = false
     @State private var showsModelSwitcher = false
+    @State private var showsResourcePopover = false
 
     private let onOpenMainWindow: () -> Void
     private let onCloseHUD: (() -> Void)?
@@ -43,7 +44,8 @@ public struct CompanionHUDView: View {
     private let onEndLiveAndNewQuickChat: (() -> Void)?
     private let onChooseModelDirectory: (() -> Void)?
     private let onOpenModelLibrary: (() -> Void)?
-    private let iCloudSyncEnabled: Bool
+    private let onOpenPerformanceMonitor: (() -> Void)?
+    private let idleAutoUnloadMinutes: Int
 
     public init(
         store: DuplexSessionStore,
@@ -58,7 +60,8 @@ public struct CompanionHUDView: View {
         onEndLiveAndNewQuickChat: (() -> Void)? = nil,
         onChooseModelDirectory: (() -> Void)? = nil,
         onOpenModelLibrary: (() -> Void)? = nil,
-        iCloudSyncEnabled: Bool = false
+        onOpenPerformanceMonitor: (() -> Void)? = nil,
+        idleAutoUnloadMinutes: Int = 30
     ) {
         self.store = store
         self._isExpanded = isExpanded
@@ -72,7 +75,8 @@ public struct CompanionHUDView: View {
         self.onEndLiveAndNewQuickChat = onEndLiveAndNewQuickChat
         self.onChooseModelDirectory = onChooseModelDirectory
         self.onOpenModelLibrary = onOpenModelLibrary
-        self.iCloudSyncEnabled = iCloudSyncEnabled
+        self.onOpenPerformanceMonitor = onOpenPerformanceMonitor
+        self.idleAutoUnloadMinutes = idleAutoUnloadMinutes
     }
 
     private var activeLiveChannels: [String] {
@@ -94,10 +98,17 @@ public struct CompanionHUDView: View {
         return "随时可以开口，或展开进主对话窗继续。"
     }
 
-    private var privacyLine: String {
-        if store.offlineMode { return "离线模式 · 已阻断联网" }
-        if iCloudSyncEnabled { return "在 Mac 处理 · 同步到你的 iCloud" }
-        return "只在这台 Mac 上处理"
+    private var loadSummary: InstrumentText.LoadSummary {
+        InstrumentText.loadSummary(in: store)
+    }
+
+    private func resourceTint(for severity: LoadHairlineBar.Severity, isLoaded: Bool) -> Color {
+        guard isLoaded else { return theme.ink3 }
+        switch severity {
+        case .nominal: return theme.ink2
+        case .elevated: return theme.amber
+        case .critical: return theme.cinnabar
+        }
     }
 
     public var body: some View {
@@ -129,13 +140,20 @@ public struct CompanionHUDView: View {
     }
 
     private var collapsedCapsule: some View {
-        HStack(spacing: 10) {
+        let load = loadSummary
+        return HStack(spacing: 10) {
             LiveTurnBadge(store: store, showsCaptureDot: activeLiveChannels.isEmpty)
             if !activeLiveChannels.isEmpty {
                 L1CapturePill(channels: activeLiveChannels)
             }
             LiveWaveformStrip(store: store, style: .compact)
                 .frame(width: 78)
+            if load.isLoaded, load.severity != .nominal {
+                Circle()
+                    .fill(load.severity == .critical ? theme.cinnabar : theme.amber)
+                    .frame(width: 6, height: 6)
+                    .help(load.tooltip)
+            }
             Button { isExpanded = true } label: {
                 Image(systemName: "chevron.down")
                     .font(.caption.weight(.semibold))
@@ -163,7 +181,8 @@ public struct CompanionHUDView: View {
     }
 
     private var expandedPanel: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let load = loadSummary
+        return VStack(alignment: .leading, spacing: 9) {
             if store.isLiveNonEnded {
                 liveBoundHeader
                 LiveWaveformStrip(store: store, style: .regular)
@@ -185,9 +204,18 @@ public struct CompanionHUDView: View {
                 freshQuickChatToolsRow
             }
             hudNoticeRow
+            LoadHairlineBar(
+                fraction: load.fraction,
+                severity: load.severity,
+                tooltip: load.tooltip,
+                height: 2,
+                isLoaded: load.isLoaded
+            )
         }
         .controlSize(.small)
-        .padding(12)
+        .padding(.horizontal, 12)
+        .padding(.top, 12)
+        .padding(.bottom, 7)
         .frame(width: 412)
         .background(.ultraThinMaterial, in: .rect(cornerRadius: 20, style: .continuous))
         .overlay {
@@ -210,7 +238,7 @@ public struct CompanionHUDView: View {
                 L1CapturePill(channels: activeLiveChannels)
             }
             Spacer(minLength: 4)
-            Button("结束并新速问") {
+            Button("结束并新建") {
                 if let onEndLiveAndNewQuickChat {
                     onEndLiveAndNewQuickChat()
                 } else {
@@ -218,7 +246,7 @@ public struct CompanionHUDView: View {
                 }
             }
             .minicpmSecondaryPill()
-            .help("先结束当前实时通话并新建干净速问")
+            .help("先结束当前实时通话并新建对话")
 
             Button(action: onOpenMainWindow) {
                 Label("主窗", systemImage: "macwindow")
@@ -283,8 +311,9 @@ public struct CompanionHUDView: View {
                 }
             }
             .menuStyle(.borderlessButton)
+            .tint(quickMode == .temporary ? theme.amber : theme.ink2)
             .fixedSize()
-            .help(privacyLine)
+            .help("选择提问方式")
 
             Spacer(minLength: 4)
 
@@ -443,7 +472,7 @@ public struct CompanionHUDView: View {
                         .foregroundStyle(theme.jadeFill)
                 }
                 .buttonStyle(.plain)
-                .help("发送速问")
+                .help("发送")
             }
         }
         .padding(.horizontal, 10)
@@ -504,10 +533,7 @@ public struct CompanionHUDView: View {
 
             Spacer(minLength: 4)
 
-            Text(privacyLine)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            hudResourceTrigger
 
             Button {
                 runHUDAction { try await store.startLiveSession() }
@@ -517,6 +543,70 @@ public struct CompanionHUDView: View {
             .minicpmProminentPill()
             .disabled(!store.capabilities.allows(.liveVoice) || !store.isModelLoaded)
             .help(store.isModelLoaded ? "开始实时语音通话" : "请先载入支持实时语音的模型")
+        }
+    }
+
+    private var hudResourceTrigger: some View {
+        let load = loadSummary
+        return Button {
+            showsResourcePopover.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "memorychip")
+                    .font(.caption2)
+                Text(load.shortFootprint)
+                    .font(.caption2.monospacedDigit())
+                    .lineLimit(1)
+            }
+            .foregroundStyle(resourceTint(for: load.severity, isLoaded: load.isLoaded))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .minicpmHoverHighlight(cornerRadius: 6)
+        }
+        .buttonStyle(.plain)
+        .help("\(load.tooltip)（点击可释放内存或查看诊断）")
+        .accessibilityLabel(load.tooltip)
+        .popover(isPresented: $showsResourcePopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(store.selectedModel.displayName)
+                    .font(.callout.weight(.semibold))
+                Text(load.tooltip)
+                    .font(.caption2)
+                    .foregroundStyle(theme.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                if store.isModelLoaded, idleAutoUnloadMinutes > 0 {
+                    Text("闲置 \(idleAutoUnloadMinutes) 分钟自动释放内存")
+                        .font(.caption2)
+                        .foregroundStyle(theme.ink3)
+                }
+                SidebandHairline()
+                HStack(spacing: 6) {
+                    if store.canModifyLoadedModel {
+                        Button("释放内存") {
+                            showsResourcePopover = false
+                            Task { try? await store.unloadModel() }
+                        }
+                        .minicpmSecondaryPill()
+                    }
+                    if let onOpenModelLibrary {
+                        Button("模型库") {
+                            showsResourcePopover = false
+                            onOpenModelLibrary()
+                        }
+                        .minicpmSecondaryPill()
+                    }
+                    if let onOpenPerformanceMonitor {
+                        Button("诊断") {
+                            showsResourcePopover = false
+                            onOpenPerformanceMonitor()
+                        }
+                        .minicpmSecondaryPill()
+                    }
+                }
+                .controlSize(.small)
+            }
+            .padding(12)
+            .frame(width: 244)
         }
     }
 
@@ -600,7 +690,7 @@ public struct CompanionHUDView: View {
         if !store.isModelLoaded {
             quickReplyPreview = "尚未载入模型，问题已保留：\(trimmed)\(chipSummary)。按 ⌘K 载入模型即可回答。"
         } else if store.runtime is SimulationRuntime {
-            quickReplyPreview = "演示速答（\(store.selectedModel.shortName)）：已收到「\(trimmed)」\(chipSummary)。"
+            quickReplyPreview = "演示回答（\(store.selectedModel.shortName)）：已收到「\(trimmed)」\(chipSummary)。"
         } else {
             quickReplyPreview = "请点「展开主窗」继续这次提问。"
         }

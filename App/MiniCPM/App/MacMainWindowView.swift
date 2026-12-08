@@ -12,7 +12,6 @@ struct MacMainWindowView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var displayMode: WorkspaceDisplayMode = .conversation
     @State private var showsModelSwitcher = false
-    @State private var showsPrivacyPopover = false
     @State private var showsOnboarding = false
     @State private var showsPermissionPreview = false
     @State private var actionErrorMessage: String?
@@ -27,23 +26,6 @@ struct MacMainWindowView: View {
     @Bindable var showcase: ReviewShowcaseState
 
     private var hasFlowHistory: Bool { !store.timeline.isEmpty || !store.recordings.isEmpty }
-
-    private var privacyTitle: String {
-        if prefs.offlineMode { return "离线模式 · 已阻断联网" }
-        if prefs.iCloudSyncEnabled { return "在 Mac 处理 · 同步到你的 iCloud" }
-        return "只在这台 Mac 上处理"
-    }
-
-    private var privacyDetail: String {
-        if prefs.offlineMode {
-            return "已阻断全部外部网络请求，对话、语音和画面理解照常在这台 Mac 上运行。"
-        }
-        if prefs.iCloudSyncEnabled {
-            let scopeLabel = prefs.iCloudSyncScope == "withMedia" ? "对话内容、偏好、人设及附件音频" : "对话内容、偏好与人设"
-            return "对话、语音和画面理解都在这台 Mac 上完成；\(scopeLabel)会同步到你自己的 iCloud，开发者看不到。"
-        }
-        return "对话、语音和画面理解都在这台 Mac 上完成，内容不会上传服务器。"
-    }
 
     var body: some View {
         let isSim = workspace.isSimulation
@@ -60,6 +42,9 @@ struct MacMainWindowView: View {
                         try? store.createNewConversation(
                             isTemporary: (isTemporary || prefs.defaultTemporary) && !store.isLiveNonEnded
                         )
+                    },
+                    onToggleTemporary: {
+                        try? store.toggleTemporaryConversation()
                     },
                     onDeleteConversation: deleteConversation,
                     mediaBridge: workspace.mediaBridge
@@ -79,7 +64,6 @@ struct MacMainWindowView: View {
                     },
                     onToggleCompanionHUD: toggleCompanion,
                     onOpenModelLibrary: { openSettingsPage(.models) },
-                    onOpenLocalRedaction: openLocalRedactionWindow,
                     onCaptureHDScreenFrame: {
                         try await MacDesktopActions.captureHDScreenFrame(isSimulation: isSim)
                     },
@@ -155,42 +139,6 @@ struct MacMainWindowView: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 if isSim {
                     reviewShowcaseMenu
-                }
-
-                Button {
-                    showsPrivacyPopover.toggle()
-                } label: {
-                    Label(privacyTitle, systemImage: prefs.offlineMode ? "wifi.slash" : "checkmark.shield")
-                        .labelStyle(.iconOnly)
-                }
-                .help(privacyTitle)
-                .popover(isPresented: $showsPrivacyPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Label(privacyTitle, systemImage: prefs.offlineMode ? "wifi.slash" : "checkmark.shield.fill")
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(prefs.offlineMode ? theme.amber : theme.jade)
-                        Text(privacyDetail)
-                            .font(.caption)
-                            .foregroundStyle(theme.ink2)
-                            .fixedSize(horizontal: false, vertical: true)
-                        HStack(spacing: 8) {
-                            Button("隐私脱敏") {
-                                showsPrivacyPopover = false
-                                openLocalRedactionWindow()
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-
-                            Button("隐私设置") {
-                                showsPrivacyPopover = false
-                                openSettingsPage(.privacySecurity)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
-                    }
-                    .padding(14)
-                    .frame(width: 300)
                 }
 
                 Button(companion.isVisible ? "隐藏伴侣" : "桌面伴侣", systemImage: "macwindow.on.rectangle", action: toggleCompanion)
@@ -284,7 +232,7 @@ struct MacMainWindowView: View {
             Section("评审演示场景") {
                 Toggle("展示 6 类对话流卡片", isOn: $showcase.showsDifferentiatedCards)
                 Toggle("输入框显示对话容量圆环", isOn: $prefs.showsContextRing)
-                Toggle("输入框底部显示负载细线", isOn: $prefs.showsLoadHairline)
+                Toggle("输入区底部显示负载细线", isOn: $prefs.showsLoadHairline)
                 Button("预览首次欢迎引导") { showsOnboarding = true }
                 Button("预览应用隐私锁") { prefs.isAppLocked = true }
                 Button("预览首次权限说明") { showsPermissionPreview = true }
@@ -370,6 +318,7 @@ struct MacMainWindowView: View {
             },
             onOpenLocalRedaction: openLocalRedactionWindow,
             onOpenModelLibrary: { openSettingsPage(.models) },
+            onOpenPerformanceMonitor: openPerformanceMonitor,
             onChooseModelDirectory: {
                 Task {
                     if let message = await MacDesktopActions.pickModelDirectory(store: store, savedStore: savedModels) {
