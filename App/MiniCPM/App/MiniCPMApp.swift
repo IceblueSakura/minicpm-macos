@@ -89,6 +89,7 @@ final class AppPreferences {
         static let selectedPresetVoice = "sideband.prefs.selectedPresetVoice"
         static let selectedPersonaID = "sideband.prefs.selectedPersonaID"
         static let personaPresets = "sideband.prefs.personaPresets"
+        static let liveListenMode = "sideband.prefs.liveListenMode"
         static let interruptionMode = "sideband.prefs.interruptionMode"
         static let proactiveCooldownSeconds = "sideband.prefs.proactiveCooldownSeconds"
         static let systemAudioCoListenMode = "sideband.prefs.systemAudioCoListenMode"
@@ -153,6 +154,7 @@ final class AppPreferences {
             }
         }
     }
+    var liveListenMode: String { didSet { defaults?.set(liveListenMode, forKey: Keys.liveListenMode) } }
     var interruptionMode: String { didSet { defaults?.set(interruptionMode, forKey: Keys.interruptionMode) } }
     var proactiveCooldownSeconds: Int { didSet { defaults?.set(proactiveCooldownSeconds, forKey: Keys.proactiveCooldownSeconds) } }
     var systemAudioCoListenMode: String { didSet { defaults?.set(systemAudioCoListenMode, forKey: Keys.systemAudioCoListenMode) } }
@@ -284,6 +286,7 @@ final class AppPreferences {
         self.personaPresets = defaults?.data(forKey: Keys.personaPresets)
             .flatMap { try? JSONDecoder().decode([PersonaPresetItem].self, from: $0) }
             ?? PersonaPresetItem.defaults
+        self.liveListenMode = defaults?.string(forKey: Keys.liveListenMode) ?? "freeTalk"
         self.interruptionMode = defaults?.string(forKey: Keys.interruptionMode) ?? "manual"
         self.proactiveCooldownSeconds = defaults?.object(forKey: Keys.proactiveCooldownSeconds) as? Int ?? 45
         self.systemAudioCoListenMode = defaults?.string(forKey: Keys.systemAudioCoListenMode) ?? "app"
@@ -358,6 +361,7 @@ final class AppPreferences {
         selectedPresetVoice = "温和自然"
         selectedPersonaID = "companion"
         personaPresets = PersonaPresetItem.defaults
+        liveListenMode = "freeTalk"
         interruptionMode = "manual"
         proactiveCooldownSeconds = 45
         systemAudioCoListenMode = "app"

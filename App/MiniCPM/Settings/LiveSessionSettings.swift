@@ -35,6 +35,11 @@ struct LiveSessionSettingsPage: View {
             }
 
             Section {
+                Picker("倾听模式", selection: $prefs.liveListenMode) {
+                    Text("自由对话（持续收听）").tag("freeTalk")
+                    Text("按键倾听（不听时也会说）").tag("pushToListen")
+                }
+
                 Picker("打断方式", selection: $prefs.interruptionMode) {
                     Text("手动打断 / 先听我说（稳健）").tag("manual")
                     Text("允许随时插话（边说边打断）").tag("auto")
@@ -55,7 +60,9 @@ struct LiveSessionSettingsPage: View {
                     }
                 }
             } header: {
-                Text("打断与节奏")
+                Text("倾听模式与打断")
+            } footer: {
+                Text("按键倾听只在按下按键时听你说，松开后它仍会继续说完；自由对话全程连续收听。")
             }
 
             Section {

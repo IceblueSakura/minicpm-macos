@@ -9,11 +9,14 @@ struct LiveControlsBar: View {
     let store: DuplexSessionStore
     let media: WorkspaceMediaAccess
     @Bindable var showcase: ReviewShowcaseState
+    let liveListenMode: Binding<String>?
     let onCaptureHDScreenFrame: (() async throws -> Data)?
     let onChooseHDImageFrame: (() async throws -> Data)?
     let onOpenAnnotate: (() -> Void)?
     let onFailure: (String?) -> Void
     @FocusState private var editorFocused: Bool
+    @State private var localListenMode = "freeTalk"
+    @State private var isHoldingPushToListen = false
     @State private var liveTextDraft = ""
     @State private var isSendingLiveText = false
     @State private var frameTask: Task<Void, Never>?
@@ -31,6 +34,7 @@ struct LiveControlsBar: View {
         store: DuplexSessionStore,
         media: WorkspaceMediaAccess,
         showcase: ReviewShowcaseState = ReviewShowcaseState(),
+        liveListenMode: Binding<String>? = nil,
         onCaptureHDScreenFrame: (() async throws -> Data)?,
         onChooseHDImageFrame: (() async throws -> Data)?,
         onOpenAnnotate: (() -> Void)? = nil,
@@ -39,10 +43,19 @@ struct LiveControlsBar: View {
         self.store = store
         self.media = media
         self.showcase = showcase
+        self.liveListenMode = liveListenMode
         self.onCaptureHDScreenFrame = onCaptureHDScreenFrame
         self.onChooseHDImageFrame = onChooseHDImageFrame
         self.onOpenAnnotate = onOpenAnnotate
         self.onFailure = onFailure
+    }
+
+    private var listenModeBinding: Binding<String> {
+        liveListenMode ?? $localListenMode
+    }
+
+    private var isPushToListenMode: Bool {
+        listenModeBinding.wrappedValue == "pushToListen"
     }
 
     private struct PendingFrame {
@@ -72,6 +85,14 @@ struct LiveControlsBar: View {
                     L1CapturePill(channels: activeChannelNames)
                 }
                 LiveWaveformStrip(store: store, style: .regular)
+                Picker("倾听模式", selection: listenModeBinding) {
+                    Text("自由对话").tag("freeTalk")
+                    Text("按键倾听").tag("pushToListen")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .help("按键倾听只在按下按键时听你说，松开后它仍会继续说完；自由对话全程连续收听")
             }
 
             if showcase.showsLiveViewfinderPreview {
@@ -146,6 +167,14 @@ struct LiveControlsBar: View {
             }
         }
         .onChange(of: store.activeLiveSessionUUID) { clearPending() }
+        .onChange(of: listenModeBinding.wrappedValue, initial: true) { _, mode in
+            isHoldingPushToListen = false
+            if mode == "pushToListen" {
+                store.setMicMuted(true)
+            } else {
+                store.setMicMuted(false)
+            }
+        }
         .onDisappear { clearPending() }
     }
 
@@ -233,15 +262,23 @@ struct LiveControlsBar: View {
     }
 
     @ViewBuilder private var voiceControls: some View {
+        if isPushToListenMode {
+            PushToListenButton(isHolding: $isHoldingPushToListen, isEnabled: store.lifecycle == .active) { holding in
+                store.setMicMuted(!holding)
+            }
+            .help("按住按键期间才收听你说话；松开后不听，但它仍会继续说完")
+        }
         Button("停下回应") { runLiveAction { try await store.interruptResponse() } }
             .buttonStyle(.bordered).disabled(store.lifecycle != .active)
-        Button(store.forceListen ? "取消先听我说" : "先听我说") {
-            runLiveAction { try await store.setForceListen(!store.forceListen) }
+        if !isPushToListenMode {
+            Button(store.forceListen ? "取消先听我说" : "先听我说") {
+                runLiveAction { try await store.setForceListen(!store.forceListen) }
+            }
+            .minicpmSecondaryPill(highlighted: store.forceListen)
+            .disabled(store.lifecycle != .active)
+            Button(store.micOn ? "静音麦" : "取消静音") { store.setMicMuted(store.micOn) }
+                .buttonStyle(.bordered).disabled(!store.isLiveNonEnded)
         }
-        .minicpmSecondaryPill(highlighted: store.forceListen)
-        .disabled(store.lifecycle != .active)
-        Button(store.micOn ? "静音麦" : "取消静音") { store.setMicMuted(store.micOn) }
-            .buttonStyle(.bordered).disabled(!store.isLiveNonEnded)
     }
 
     @ViewBuilder private var liveFrameControls: some View {
@@ -390,5 +427,54 @@ struct LiveControlsBar: View {
     private enum LiveImageFailure: LocalizedError {
         case preparationUnavailable
         var errorDescription: String? { "暂时无法直接转换剪贴板图片，请改用「选取图片」。" }
+    }
+}
+
+private struct PushToListenButton: View {
+    @Environment(\.minicpmTheme) private var theme
+    @Environment(\.displayScale) private var displayScale
+    @Binding var isHolding: Bool
+    let isEnabled: Bool
+    let onHoldingChanged: (Bool) -> Void
+
+    var body: some View {
+        Button {} label: {
+            Label(isHolding ? "正在倾听…" : "按住倾听", systemImage: isHolding ? "mic.fill" : "mic")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(!isEnabled ? theme.ink3 : (isHolding ? theme.jade : theme.ink))
+                .padding(.horizontal, 10)
+                .frame(minHeight: 22)
+                .background(isHolding ? theme.jadeSoft : Color.primary.opacity(0.06), in: .capsule)
+                .overlay {
+                    Capsule()
+                        .strokeBorder(
+                            isHolding ? theme.jade.opacity(0.45) : theme.line.opacity(0.8),
+                            lineWidth: 1 / max(displayScale, 1)
+                        )
+                        .allowsHitTesting(false)
+                }
+                .contentShape(.capsule)
+        }
+        .buttonStyle(HoldTrackingStyle(isEnabled: isEnabled) { pressing in
+            guard isHolding != pressing else { return }
+            isHolding = pressing
+            onHoldingChanged(pressing)
+        })
+        .disabled(!isEnabled)
+        .accessibilityLabel(isHolding ? "正在倾听" : "按住倾听")
+    }
+}
+
+private struct HoldTrackingStyle: ButtonStyle {
+    let isEnabled: Bool
+    let onPressingChanged: (Bool) -> Void
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+            .onChange(of: configuration.isPressed) { _, pressing in
+                guard isEnabled || !pressing else { return }
+                onPressingChanged(pressing)
+            }
     }
 }

@@ -31,6 +31,7 @@ public struct LiveWorkspaceView: View {
     private let replyFont: ReplyFont
     private let customReplyFontFamily: String?
     private let isDeepThinking: Binding<Bool>?
+    private let liveListenMode: Binding<String>?
     private let activePersonaTitle: String
     private let availablePersonaTitles: [String]
     private let onSelectPersona: ((String) -> Void)?
@@ -61,6 +62,7 @@ public struct LiveWorkspaceView: View {
         replyFont: ReplyFont = .system,
         customReplyFontFamily: String? = nil,
         isDeepThinking: Binding<Bool>? = nil,
+        liveListenMode: Binding<String>? = nil,
         activePersonaTitle: String = "日常伴侣",
         availablePersonaTitles: [String] = ["日常伴侣", "口语陪练", "文档导读", "看屏讨论搭档", "简洁直答"],
         onSelectPersona: ((String) -> Void)? = nil,
@@ -91,6 +93,7 @@ public struct LiveWorkspaceView: View {
         self.replyFont = replyFont
         self.customReplyFontFamily = customReplyFontFamily
         self.isDeepThinking = isDeepThinking
+        self.liveListenMode = liveListenMode
         self.activePersonaTitle = activePersonaTitle
         self.availablePersonaTitles = availablePersonaTitles
         self.onSelectPersona = onSelectPersona
@@ -161,6 +164,7 @@ public struct LiveWorkspaceView: View {
                         store: store,
                         media: media,
                         showcase: showcase,
+                        liveListenMode: liveListenMode,
                         onCaptureHDScreenFrame: onCaptureHDScreenFrame,
                         onChooseHDImageFrame: onChooseHDImageFrame,
                         onOpenAnnotate: { annotateTitle = "实时画面 · 圈注" },

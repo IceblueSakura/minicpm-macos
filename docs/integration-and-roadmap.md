@@ -52,7 +52,7 @@ flowchart LR
 ### Spike 1–5 独立可行性探针规划
 1. **Spike 1（双 Helper 非沙盒公证 + LES 三专才 16 GB 压测）**：验证无 `inherit` 的双 Helper 启动与 `F_NOCACHE=auto` / `park_expert_memory()` `phys_footprint` 曲线、`--thinking keep` 切换与 `MiniCPM-OCR` 概率阈值校准。
 2. **Spike 2（`VoiceProcessingIO` + `Process Taps` 共听与 30s 内存回录）**：实测排除自身 PID 系统音混音、`L3` 切外放瞬停、以及 30 秒 RAM 回录待命功耗与双隐私灯同步（不通过则裁撤可选回录）。
-3. **Spike 3（20 分钟长会话静音治理与 `PruneKv` 停顿消减）**：A/B 实测水位调优/异步重算与话轮后 VAD 静音门控，将单次滑窗停顿压至 `< 1.0 s`。
+3. **Spike 3（Omni 两种倾听模式、自由对话分块时序摘要长上下文与 `PruneKv` 停顿消减）**：实测验证「按键倾听（未按键不送麦流、模型仍可发声、`L1` 准确灭灯）」与「自由对话（全量进 KV + 按时间块生成时序摘要作为历史上下文，不再做 VAD 静音门控）」，同步优化 KV 滑窗/重算停顿至 `< 1.0 s`。
 4. **Spike 4（公证 DMG + CloudKit + 桌面系统 API 实机验收）**：验证非沙盒 `embedded.provisionprofile` CloudKit `encryptedValues` 同步/删云、全屏 HUD 置顶、`AXUIElement` 安全输入跳过、`NSServices` 右键轻浮窗 `Vision` 脱敏与离线中文 `SpeechAnalyzer`。
 5. **Spike 5（并发状态机 TLA+ 闭环与设计冻结）**：对 `rollingReplay × LiveSession` (`L1`)、跨会话挂起切模 (`L4 × I4`)、7 秒撤销与异步任务不复活 (`I9 × I5`) 建 TLC 模型并回写冻结 `minicpm-design`。
 
