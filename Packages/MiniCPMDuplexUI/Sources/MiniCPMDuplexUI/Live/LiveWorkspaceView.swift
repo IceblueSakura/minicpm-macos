@@ -12,6 +12,7 @@ public enum WorkspaceDisplayMode: String, Hashable, Sendable {
 /// single native macOS 26 Toolbar lives in `MacMainWindowView`, deep metrics live in `⌥⌘P`).
 public struct LiveWorkspaceView: View {
     @Environment(\.minicpmTheme) private var theme
+    @Environment(\.minicpmMetrics) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding private var displayMode: WorkspaceDisplayMode
     @Binding private var showsModelSwitcher: Bool
@@ -207,7 +208,7 @@ public struct LiveWorkspaceView: View {
             .padding(.horizontal, 24)
             .padding(.top, 6)
             .padding(.bottom, showsLoadHairline ? 8 : 14)
-            .frame(maxWidth: 760)
+            .frame(maxWidth: metrics.readingMaxWidth)
             .frame(maxWidth: .infinity)
             .id(scope)
         }
@@ -292,7 +293,7 @@ public struct LiveWorkspaceView: View {
                 }
                 .padding(.horizontal, 24)
                 .padding(.vertical, 20)
-                .frame(maxWidth: 760, alignment: .leading)
+                .frame(maxWidth: metrics.readingMaxWidth, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
             .task(id: scrollTarget) {
@@ -344,7 +345,7 @@ public struct LiveWorkspaceView: View {
                 timestampRow("00:41", "恢复完成，状态栏恢复正常")
             }
             .padding(12)
-            .sidebandCard(cornerRadius: 10)
+            .sidebandCard()
 
             HStack(spacing: 8) {
                 Spacer()
@@ -357,7 +358,8 @@ public struct LiveWorkspaceView: View {
             }
         }
         .padding(18)
-        .frame(width: 520)
+        .frame(idealWidth: metrics.dialogIdealWidth)
+        .presentationSizing(.fitted)
         .background(theme.surface)
         .foregroundStyle(theme.ink)
     }
@@ -460,7 +462,7 @@ private struct WorkspaceStatusBanner: View {
                 Spacer()
             }
             .padding(10)
-            .sidebandCard(cornerRadius: 10)
+            .sidebandCard()
         } else if case .unloading = store.bundleState, !store.timeline.isEmpty {
             bannerRow(icon: "arrow.triangle.2.circlepath", tint: theme.ink2, background: theme.raised, border: theme.line, text: "正在释放模型内存…") {
                 EmptyView()
@@ -599,7 +601,7 @@ private struct WorkspaceStatusBanner: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .sidebandCard(cornerRadius: 10, fill: background, borderColor: border)
+        .sidebandCard(fill: background, borderColor: border)
     }
 }
 

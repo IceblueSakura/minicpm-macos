@@ -119,12 +119,11 @@ struct TurnComposerView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .help("点击打开视频时间戳精看演示")
-                                Button {
+                                Button("移除 \(name)", systemImage: "xmark") {
                                     draftVideoNames.removeAll { $0 == name }
-                                } label: {
-                                    Image(systemName: "xmark").font(.caption2.weight(.semibold)).frame(width: 18, height: 18)
                                 }
-                                .buttonStyle(.plain).foregroundStyle(theme.ink2)
+                                .minicpmIconButton()
+                                .controlSize(.mini)
                             }
                             .padding(.horizontal, 8).padding(.vertical, 5)
                             .background(theme.sunken, in: .rect(cornerRadius: 8, style: .continuous))
@@ -250,10 +249,9 @@ struct TurnComposerView: View {
         HStack(spacing: 5) {
             Image(systemName: icon).font(.caption).foregroundStyle(theme.jade)
             Text(title).font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
-            Button(action: onRemove) {
-                Image(systemName: "xmark").font(.caption2.weight(.semibold)).frame(width: 18, height: 18)
-            }
-            .buttonStyle(.plain).foregroundStyle(theme.ink2)
+            Button("移除 \(title)", systemImage: "xmark", action: onRemove)
+                .minicpmIconButton()
+                .controlSize(.mini)
         }
         .padding(.horizontal, 8).padding(.vertical, 5)
         .background(theme.sunken, in: .rect(cornerRadius: 8, style: .continuous))
@@ -277,10 +275,11 @@ struct TurnComposerView: View {
             } else {
                 WorkspaceDocumentCard(attachment: attachment)
             }
-            Button { remove(attachment) } label: {
-                Image(systemName: "xmark").font(.caption2.weight(.semibold)).frame(width: 22, height: 22)
+            Button("移除 \(attachment.filename)", systemImage: "xmark") {
+                remove(attachment)
             }
-            .buttonStyle(.plain).foregroundStyle(theme.ink2).accessibilityLabel("移除 \(attachment.filename)")
+            .minicpmIconButton()
+            .controlSize(.small)
             .disabled(store.isGeneratingTurn)
         }
         .padding(4)

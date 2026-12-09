@@ -172,6 +172,7 @@ private struct ProminentPillButtonStyle: ButtonStyle {
         let fg = isEnabled ? (labelColor ?? theme.onJade) : theme.ink3
         configuration.label
             .font(metrics.font)
+            .lineLimit(1)
             .foregroundStyle(fg)
             .padding(.horizontal, metrics.horizontalPadding)
             .frame(minHeight: metrics.height)
@@ -184,6 +185,7 @@ private struct ProminentPillButtonStyle: ButtonStyle {
                 }
             }
             .contentShape(.capsule)
+            .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -201,6 +203,7 @@ private struct SecondaryPillButtonStyle: ButtonStyle {
         let fg = !isEnabled ? theme.ink3 : (highlighted ? theme.jade : theme.ink)
         configuration.label
             .font(metrics.font)
+            .lineLimit(1)
             .foregroundStyle(fg)
             .padding(.horizontal, metrics.horizontalPadding)
             .frame(minHeight: metrics.height)
@@ -212,6 +215,7 @@ private struct SecondaryPillButtonStyle: ButtonStyle {
                     .allowsHitTesting(false)
             }
             .contentShape(.capsule)
+            .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -238,6 +242,39 @@ extension View {
 
     public func minicpmSecondaryPill(highlighted: Bool = false) -> some View {
         buttonStyle(SecondaryPillButtonStyle(highlighted: highlighted))
+    }
+
+    /// Control-size-matched circular icon button; pair with `Button("Title", systemImage:)` so VoiceOver keeps the title.
+    public func minicpmIconButton() -> some View {
+        buttonStyle(IconButtonStyle())
+    }
+}
+
+private struct IconButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { IconButtonBody(configuration: configuration) }
+}
+
+private struct IconButtonBody: View {
+    @Environment(\.minicpmTheme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.controlSize) private var controlSize
+    @State private var isHovered = false
+    let configuration: ButtonStyleConfiguration
+
+    var body: some View {
+        let metrics = pillMetrics(for: controlSize)
+        configuration.label
+            .labelStyle(.iconOnly)
+            .font(metrics.font)
+            .foregroundStyle(isEnabled ? theme.ink2 : theme.ink3)
+            .frame(width: metrics.height, height: metrics.height)
+            .background {
+                Circle()
+                    .fill(.fill.quaternary)
+                    .opacity(configuration.isPressed ? 1 : (isHovered && isEnabled ? 0.8 : 0))
+            }
+            .contentShape(.circle)
+            .onHover { isHovered = $0 }
     }
 }
 

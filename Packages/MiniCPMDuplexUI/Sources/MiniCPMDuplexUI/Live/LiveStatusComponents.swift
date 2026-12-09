@@ -41,9 +41,9 @@ struct LiveTurnBadge: View {
     var body: some View {
         HStack(spacing: 6) {
             if showsCaptureDot && store.isActivelyCapturing {
-                Circle().fill(theme.cinnabar).frame(width: 7, height: 7)
+                StatusDot(theme.cinnabar)
             }
-            Circle().fill(turnLightColor).frame(width: 7, height: 7)
+            StatusDot(turnLightColor)
             Text(statusWord).font(.caption.weight(.medium)).foregroundStyle(.primary)
             if store.isLiveNonEnded {
                 Text(formattedElapsed).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -122,6 +122,6 @@ struct LivePauseBanner: View {
             .disabled(isResuming || store.currentPressure == .critical)
         }
         .padding(compact ? 8 : 10)
-        .sidebandCard(cornerRadius: 10, fill: theme.amberSoft, borderColor: theme.amber.opacity(0.4))
+        .sidebandCard(fill: theme.amberSoft, borderColor: theme.amber.opacity(0.4))
     }
 }

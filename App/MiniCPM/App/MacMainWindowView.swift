@@ -149,9 +149,7 @@ struct MacMainWindowView: View {
                     ZStack(alignment: .topTrailing) {
                         Image(systemName: "chart.xyaxis.line")
                         if store.currentPressure != .nominal {
-                            Circle()
-                                .fill(store.currentPressure == .critical ? theme.cinnabar : theme.amber)
-                                .frame(width: 6, height: 6)
+                            StatusDot(store.currentPressure == .critical ? theme.cinnabar : theme.amber)
                                 .offset(x: 2, y: -2)
                         }
                     }

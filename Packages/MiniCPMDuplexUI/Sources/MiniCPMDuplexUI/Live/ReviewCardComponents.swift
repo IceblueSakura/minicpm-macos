@@ -276,7 +276,7 @@ public struct OCRConfidenceCallout: View {
                 .foregroundStyle(theme.ink3)
         }
         .padding(12)
-        .sidebandCard(cornerRadius: 10)
+        .sidebandCard()
     }
 
     private func amberHighlight(_ value: String, hint: String) -> some View {
@@ -397,7 +397,7 @@ public struct PersonalActionProposalCard: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .controlSize(.mini)
-                .frame(width: 240)
+                .fixedSize()
             }
 
             Text(summaryTitle)
@@ -467,7 +467,7 @@ public struct PersonalActionProposalCard: View {
             }
         }
         .padding(12)
-        .sidebandCard(cornerRadius: 10, borderColor: theme.amber.opacity(0.45))
+        .sidebandCard(borderColor: theme.amber.opacity(0.45))
         .sheet(isPresented: $showsBatchSheet) {
             BatchProposalReviewSheet(kind: selectedKind) { count in
                 appliedUndoable = true
@@ -489,6 +489,7 @@ public struct BatchProposalReviewSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.minicpmTheme) private var theme
+    @Environment(\.minicpmMetrics) private var metrics
     let kind: ReviewShowcaseState.ProposalKind
     let onApply: (Int) -> Void
 
@@ -582,7 +583,8 @@ public struct BatchProposalReviewSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 580, height: 420)
+        .frame(idealWidth: metrics.dialogIdealWidth)
+        .presentationSizing(.fitted)
         .background(theme.surface)
         .foregroundStyle(theme.ink)
     }
@@ -653,6 +655,6 @@ public struct WebSearchConfirmationCard: View {
             }
         }
         .padding(12)
-        .sidebandCard(cornerRadius: 10, borderColor: (isOffline ? theme.cinnabar : theme.amber).opacity(0.45))
+        .sidebandCard(borderColor: (isOffline ? theme.cinnabar : theme.amber).opacity(0.45))
     }
 }

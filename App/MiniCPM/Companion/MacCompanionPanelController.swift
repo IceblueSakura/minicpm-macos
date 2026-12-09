@@ -20,7 +20,8 @@ final class MacCompanionPanelController {
     private var isMainWindowVisible = true
 
     @ObservationIgnored private var panel: CompanionFloatingPanel?
-    @ObservationIgnored private var hostingView: NSHostingView<CompanionPanelRootView>?
+    @ObservationIgnored private var hostingView: CompanionHostingView?
+    @ObservationIgnored private var panelFrameRefreshScheduled = false
     @ObservationIgnored private weak var store: DuplexSessionStore?
     @ObservationIgnored private weak var prefs: AppPreferences?
     @ObservationIgnored private var onOpenMainWindow: (@MainActor () -> Void)?
@@ -170,11 +171,25 @@ final class MacCompanionPanelController {
         }
     }
 
+    private func schedulePanelFrameRefresh() {
+        guard !panelFrameRefreshScheduled else { return }
+        panelFrameRefreshScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.panelFrameRefreshScheduled = false
+            self.refreshPanelFrame()
+        }
+    }
+
     func refreshPanelFrame() {
         guard let panel else { return }
         let previous = panel.frame
         panel.layoutIfNeeded()
         if let fitting = hostingView?.fittingSize, fitting.width > 10, fitting.height > 10 {
+            if fitting.width.rounded() == previous.width.rounded(),
+               fitting.height.rounded() == previous.height.rounded() {
+                return
+            }
             panel.setFrame(
                 NSRect(x: previous.maxX - fitting.width, y: previous.maxY - fitting.height, width: fitting.width, height: fitting.height),
                 display: true,
@@ -186,7 +201,7 @@ final class MacCompanionPanelController {
     private func ensurePanel() -> CompanionFloatingPanel {
         if let panel { return panel }
         let created = CompanionFloatingPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 424, height: 120),
+            contentRect: .zero,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -203,20 +218,23 @@ final class MacCompanionPanelController {
         created.titlebarAppearsTransparent = true
         created.appearance = appearance.nsAppearance
 
-        let host = NSHostingView(rootView: makeRootView())
+        let host = CompanionHostingView(rootView: makeRootView())
         host.sizingOptions = [.intrinsicContentSize]
+        host.onIntrinsicSizeInvalidated = { [weak self] in
+            self?.schedulePanelFrameRefresh()
+        }
         created.contentView = host
         hostingView = host
         panel = created
-        positionInitialFrame(created)
+        positionInitialFrame(created, host: host)
         return created
     }
 
-    private func positionInitialFrame(_ panel: NSPanel) {
+    private func positionInitialFrame(_ panel: NSPanel, host: NSView) {
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let visible = screen.visibleFrame
         panel.layoutIfNeeded()
-        let fitting = panel.contentView?.fittingSize ?? NSSize(width: 424, height: 120)
+        let fitting = host.fittingSize
         panel.setFrame(
             NSRect(x: visible.maxX - fitting.width - 28, y: visible.maxY - fitting.height - 22, width: fitting.width, height: fitting.height),
             display: true
@@ -267,8 +285,7 @@ private struct CompanionPanelRootView: View {
                 onCloseHUD: { controller.hide() },
                 onCaptureFrame: controller.hasCaptureFrameHandler ? { controller.invokeCaptureFrame() } : nil,
                 onAnnotateScreen: controller.hasAnnotateScreenHandler ? { controller.invokeAnnotateScreen() } : nil,
-                onLocalOCR: controller.hasLocalOCRHandler ? { controller.invokeLocalOCR() } : nil,
-                onIntrinsicSizeChanged: { controller.refreshPanelFrame() }
+                onLocalOCR: controller.hasLocalOCRHandler ? { controller.invokeLocalOCR() } : nil
             )
             .padding(12)
             .minicpmTheme(
@@ -283,6 +300,16 @@ private struct CompanionPanelRootView: View {
                 controller.syncAutoPresence()
             }
         }
+    }
+}
+
+/// Reports SwiftUI ideal-size changes so the borderless HUD panel can follow its content.
+private final class CompanionHostingView: NSHostingView<CompanionPanelRootView> {
+    var onIntrinsicSizeInvalidated: (() -> Void)?
+
+    override func invalidateIntrinsicContentSize() {
+        super.invalidateIntrinsicContentSize()
+        onIntrinsicSizeInvalidated?()
     }
 }
 

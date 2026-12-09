@@ -20,7 +20,7 @@ public struct ModelInlinePill: View {
             HStack(spacing: 7) {
                 Image(systemName: model.family.symbolName)
                 Text(model.displayName).lineLimit(1)
-                Circle().fill(resident ? theme.jade : theme.ink3).frame(width: 6, height: 6)
+                StatusDot(resident ? theme.jade : theme.ink3)
                 Text("⌘K").monospaced().foregroundStyle(theme.ink3).accessibilityHidden(true)
             }
             .font(.caption.weight(.medium))
@@ -58,6 +58,7 @@ public struct ModelSwitcherDirectoryAccess {
 public struct ModelSwitcherSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.minicpmTheme) private var theme
+    @Environment(\.minicpmMetrics) private var metrics
     @FocusState private var listFocused: Bool
     @State private var keyboardID: String?
     @State private var hoveredID: String?
@@ -151,7 +152,8 @@ public struct ModelSwitcherSheet: View {
             actions
         }
         .padding(22)
-        .frame(width: 590)
+        .frame(idealWidth: metrics.dialogIdealWidth)
+        .presentationSizing(.fitted)
         .foregroundStyle(theme.ink)
         .background(theme.surface)
         .defaultFocus($listFocused, true)

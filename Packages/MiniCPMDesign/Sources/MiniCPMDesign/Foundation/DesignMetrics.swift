@@ -1,26 +1,20 @@
 import CoreGraphics
 import SwiftUI
 
-/// Desktop layout metrics for macOS MiniCPM surfaces.
+/// Preferred layout metrics for macOS Sideband surfaces (caps and preferred wrap widths, not rigid fixed frames).
 public struct MiniCPMMetrics: Sendable {
     public var readingMaxWidth: CGFloat
-    public var bubbleCornerRadius: CGFloat
+    public var dialogIdealWidth: CGFloat
     public var cardCornerRadius: CGFloat
-    public var iconHitSize: CGFloat
-    public var composerHorizontalPadding: CGFloat
 
     public init(
         readingMaxWidth: CGFloat = 760,
-        bubbleCornerRadius: CGFloat = 18,
-        cardCornerRadius: CGFloat = 10,
-        iconHitSize: CGFloat = 30,
-        composerHorizontalPadding: CGFloat = 16
+        dialogIdealWidth: CGFloat = 540,
+        cardCornerRadius: CGFloat = 10
     ) {
         self.readingMaxWidth = readingMaxWidth
-        self.bubbleCornerRadius = bubbleCornerRadius
+        self.dialogIdealWidth = dialogIdealWidth
         self.cardCornerRadius = cardCornerRadius
-        self.iconHitSize = iconHitSize
-        self.composerHorizontalPadding = composerHorizontalPadding
     }
 
     public static let desktopDefault = MiniCPMMetrics()

@@ -354,7 +354,7 @@ public struct LocalRedactionView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .sidebandCard(cornerRadius: 10)
+                .sidebandCard()
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 6)

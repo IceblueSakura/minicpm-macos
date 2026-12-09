@@ -25,22 +25,95 @@ struct MacMenuBarView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 2) {
+            header
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+
+            Divider().padding(.vertical, 4)
+
+            row(
+                LocalizedStringKey(companion.isVisible ? "隐藏状态与捕获 HUD" : "显示状态与捕获 HUD"),
+                systemImage: "capsule",
+                shortcut: "⇧⌘L"
+            ) {
+                companion.configure(
+                    store: store,
+                    prefs: prefs,
+                    workspace: workspace,
+                    openMainWindow: {
+                        openWindow(id: "main")
+                        NSApp.activate()
+                    }
+                )
+                companion.toggle()
+            }
+
+            row("打开主对话窗", systemImage: "macwindow") {
+                openWindow(id: "main")
+                NSApp.activate()
+            }
+
+            row("新建对话", systemImage: "square.and.pencil", shortcut: "⌘N") {
+                try? store.createNewConversation(isTemporary: prefs.defaultTemporary && !store.isLiveNonEnded)
+                openWindow(id: "main")
+                NSApp.activate()
+            }
+            .disabled(store.isGeneratingTurn)
+
+            row("新建临时对话", systemImage: "eye.slash") {
+                try? store.createNewConversation(isTemporary: true)
+                openWindow(id: "main")
+                NSApp.activate()
+            }
+            .disabled(store.isGeneratingTurn || store.isLiveNonEnded)
+
+            row("隐私脱敏", systemImage: "checkmark.shield") {
+                openWindow(id: "local-redaction")
+                NSApp.activate()
+            }
+
+            row("诊断与性能", systemImage: "chart.xyaxis.line", shortcut: "⌥⌘P") {
+                openWindow(id: "performance-monitor")
+                NSApp.activate()
+            }
+
+            row("释放内存", systemImage: "memorychip") {
+                Task { try? await store.unloadModel() }
+            }
+            .disabled(!store.canModifyLoadedModel)
+
+            Divider().padding(.vertical, 4)
+
+            row("设置…", systemImage: "gearshape") {
+                openSettings()
+                NSApp.activate()
+            }
+
+            row("退出 Sideband", systemImage: "power") {
+                NSApp.terminate(nil)
+            }
+        }
+        .padding(6)
+        .fixedSize()
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
                 BrandMark().frame(width: 20, height: 20)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Sideband").font(.headline)
                     Text(store.selectedModel.displayName).font(.caption2).foregroundStyle(.secondary)
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: 12)
                 HStack(spacing: 4) {
                     if store.isActivelyCapturing {
-                        Circle().fill(theme.cinnabar).frame(width: 6, height: 6)
+                        StatusDot(theme.cinnabar)
                     }
                     Text(modelStatus).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 12)
 
             let footprint = store.footprint
             if footprint.appBytes != nil || footprint.helperBytes != nil {
@@ -56,66 +129,58 @@ struct MacMenuBarView: View {
                 }
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 12)
             }
 
             if store.isModelLoaded, prefs.idleAutoUnloadMinutes > 0 {
                 Text("闲置 \(prefs.idleAutoUnloadMinutes) 分钟自动释放内存")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 12)
             }
-
-            Divider()
-
-            Button(companion.isVisible ? "隐藏状态与捕获 HUD" : "显示状态与捕获 HUD (⇧⌘L)") {
-                companion.configure(
-                    store: store,
-                    prefs: prefs,
-                    workspace: workspace,
-                    openMainWindow: {
-                        openWindow(id: "main")
-                        NSApp.activate()
-                    }
-                )
-                companion.toggle()
-            }
-            .padding(.horizontal, 12)
-
-            Button("打开主对话窗") { openWindow(id: "main"); NSApp.activate() }
-                .padding(.horizontal, 12)
-            Button("新建对话 (⌘N)") {
-                try? store.createNewConversation(isTemporary: prefs.defaultTemporary && !store.isLiveNonEnded)
-                openWindow(id: "main"); NSApp.activate()
-            }
-            .disabled(store.isGeneratingTurn)
-            .padding(.horizontal, 12)
-
-            Button("新建临时对话") {
-                try? store.createNewConversation(isTemporary: true)
-                openWindow(id: "main"); NSApp.activate()
-            }
-            .disabled(store.isGeneratingTurn || store.isLiveNonEnded)
-            .padding(.horizontal, 12)
-
-            Button("隐私脱敏") { openWindow(id: "local-redaction"); NSApp.activate() }
-                .padding(.horizontal, 12)
-
-            Button("诊断与性能 (⌥⌘P)") { openWindow(id: "performance-monitor"); NSApp.activate() }
-                .padding(.horizontal, 12)
-
-            Button("释放内存") { Task { try? await store.unloadModel() } }
-                .disabled(!store.canModifyLoadedModel)
-                .padding(.horizontal, 12)
-
-            Divider()
-
-            Button("设置…") { openSettings(); NSApp.activate() }
-                .padding(.horizontal, 12)
-            Button("退出 Sideband") { NSApp.terminate(nil) }
-                .padding(.horizontal, 12)
         }
-        .padding(.vertical, 10)
-        .frame(width: 276)
+    }
+
+    private func row(
+        _ title: LocalizedStringKey,
+        systemImage: String,
+        shortcut: String? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Label(title, systemImage: systemImage)
+                Spacer(minLength: 16)
+                if let shortcut {
+                    Text(verbatim: shortcut).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .buttonStyle(MenuRowButtonStyle())
+    }
+}
+
+private struct MenuRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        MenuRowBody(configuration: configuration)
+    }
+}
+
+private struct MenuRowBody: View {
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+    let configuration: ButtonStyleConfiguration
+
+    var body: some View {
+        configuration.label
+            .foregroundStyle(isEnabled ? HierarchicalShapeStyle.primary : .tertiary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(.fill.tertiary)
+                    .opacity(isEnabled && (isHovered || configuration.isPressed) ? 1 : 0)
+            }
+            .contentShape(.rect)
+            .onHover { isHovered = $0 }
     }
 }

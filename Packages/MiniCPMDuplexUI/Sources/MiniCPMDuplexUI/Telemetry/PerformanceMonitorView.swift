@@ -17,6 +17,7 @@ private enum PerformanceTimelineMode { case pace, memory }
 /// Strictly honors telemetry honesty: unavailable metrics are omitted rather than zero-padded.
 public struct PerformanceMonitorView: View {
     @Environment(\.minicpmTheme) private var theme
+    @Environment(\.minicpmMetrics) private var metrics
     @State private var activeTab: PerformanceTab = .overview
     @State private var timelineMode = PerformanceTimelineMode.pace
     @State private var isUnloading = false
@@ -163,7 +164,7 @@ public struct PerformanceMonitorView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .sidebandCard(cornerRadius: 9)
+        .sidebandCard()
     }
 
     private var diagnosticExportSheet: some View {
@@ -187,7 +188,7 @@ public struct PerformanceMonitorView: View {
                 diagnosticFileRow("engine-counters-sanitized.log", "已移除用户名与个人路径的运行摘要")
             }
             .padding(12)
-            .sidebandCard(cornerRadius: 10)
+            .sidebandCard()
 
             if let diagnosticExportStatus {
                 Text(diagnosticExportStatus)
@@ -218,7 +219,8 @@ public struct PerformanceMonitorView: View {
             }
         }
         .padding(18)
-        .frame(width: 500)
+        .frame(idealWidth: metrics.dialogIdealWidth)
+        .presentationSizing(.fitted)
         .background(theme.surface)
         .foregroundStyle(theme.ink)
     }
@@ -292,7 +294,7 @@ private struct ActivityProcessTable: View {
         .font(.caption)
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .sidebandCard(cornerRadius: 10)
+        .sidebandCard()
     }
 }
 
@@ -415,7 +417,7 @@ private struct PerformanceBenchmarkSection: View {
             .font(.caption)
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .sidebandCard(cornerRadius: 10)
+            .sidebandCard()
         }
     }
 

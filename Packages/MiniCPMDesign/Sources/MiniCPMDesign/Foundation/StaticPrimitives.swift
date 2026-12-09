@@ -21,17 +21,26 @@ public struct SidebandHairline: View {
     }
 }
 
+/// Small solid status light (ready / live capture / residency), scaled with the caption text style.
+public struct StatusDot: View {
+    @ScaledMetric(relativeTo: .caption2) private var diameter: CGFloat = 6
+    let color: Color
+    public init(_ color: Color) { self.color = color }
+    public var body: some View { Circle().fill(color).frame(width: diameter, height: diameter) }
+}
+
 /// Inward pixel-aligned continuous rounded container (never bleeds outside frame).
 private struct SidebandCardModifier: ViewModifier {
     @Environment(\.minicpmTheme) private var theme
+    @Environment(\.minicpmMetrics) private var metrics
     @Environment(\.displayScale) private var displayScale
-    let cornerRadius: CGFloat
+    let cornerRadius: CGFloat?
     let fill: Color?
     let borderColor: Color?
     let dashed: Bool
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius ?? metrics.cardCornerRadius, style: .continuous)
         let strokeWidth = 1 / max(displayScale, 1)
         content
             .background(fill ?? theme.raised, in: shape)
@@ -52,7 +61,7 @@ private struct SidebandCardModifier: ViewModifier {
 
 extension View {
     public func sidebandCard(
-        cornerRadius: CGFloat = 10,
+        cornerRadius: CGFloat? = nil,
         fill: Color? = nil,
         borderColor: Color? = nil,
         dashed: Bool = false
@@ -207,9 +216,7 @@ public struct L1CapturePill: View {
     public var body: some View {
         if !channels.isEmpty {
             HStack(spacing: 5) {
-                Circle()
-                    .fill(theme.cinnabar)
-                    .frame(width: 6, height: 6)
+                StatusDot(theme.cinnabar)
                 Text("采集中 · \(channels.joined(separator: " + "))")
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(theme.cinnabar)

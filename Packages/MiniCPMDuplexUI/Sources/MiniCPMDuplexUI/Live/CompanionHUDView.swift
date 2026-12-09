@@ -16,7 +16,6 @@ public struct CompanionHUDView: View {
     private let onCaptureFrame: (() -> Void)?
     private let onAnnotateScreen: (() -> Void)?
     private let onLocalOCR: (() -> Void)?
-    private let onIntrinsicSizeChanged: (() -> Void)?
 
     public init(
         store: DuplexSessionStore,
@@ -25,8 +24,7 @@ public struct CompanionHUDView: View {
         onCloseHUD: (() -> Void)? = nil,
         onCaptureFrame: (() -> Void)? = nil,
         onAnnotateScreen: (() -> Void)? = nil,
-        onLocalOCR: (() -> Void)? = nil,
-        onIntrinsicSizeChanged: (() -> Void)? = nil
+        onLocalOCR: (() -> Void)? = nil
     ) {
         self.store = store
         self._isExpanded = isExpanded
@@ -35,7 +33,6 @@ public struct CompanionHUDView: View {
         self.onCaptureFrame = onCaptureFrame
         self.onAnnotateScreen = onAnnotateScreen
         self.onLocalOCR = onLocalOCR
-        self.onIntrinsicSizeChanged = onIntrinsicSizeChanged
     }
 
     private var activeLiveChannels: [String] {
@@ -70,10 +67,7 @@ public struct CompanionHUDView: View {
         }
         .onChange(of: store.lifecycle) { _, _ in
             hudNotice = nil
-            onIntrinsicSizeChanged?()
         }
-        .onChange(of: latestSubtitle) { _, _ in onIntrinsicSizeChanged?() }
-        .onChange(of: hudNotice) { _, _ in onIntrinsicSizeChanged?() }
     }
 
     private var collapsedCapsule: some View {
@@ -88,30 +82,21 @@ public struct CompanionHUDView: View {
             } else {
                 BrandMark()
                     .frame(width: 14, height: 14)
-                Circle()
-                    .fill(store.isModelLoaded ? theme.jade : theme.ink3)
-                    .frame(width: 6, height: 6)
+                StatusDot(store.isModelLoaded ? theme.jade : theme.ink3)
                 Text(idleStatusText)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.primary)
             }
 
-            Button { isExpanded = true } label: {
-                Image(systemName: "chevron.down")
-                    .font(.caption.weight(.semibold))
-                    .frame(width: 22, height: 22)
-            }
-            .buttonStyle(.plain)
-            .help("展开状态与捕获胶囊")
+            Button("展开状态与捕获胶囊", systemImage: "chevron.down") { isExpanded = true }
+                .minicpmIconButton()
+                .help("展开状态与捕获胶囊")
 
-            Button(action: onOpenMainWindow) {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.caption.weight(.semibold))
-                    .frame(width: 22, height: 22)
-            }
-            .buttonStyle(.plain)
-            .help("打开主对话窗")
+            Button("打开主对话窗", systemImage: "arrow.up.left.and.arrow.down.right", action: onOpenMainWindow)
+                .minicpmIconButton()
+                .help("打开主对话窗")
         }
+        .controlSize(.small)
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(.ultraThinMaterial, in: .capsule)
@@ -124,25 +109,24 @@ public struct CompanionHUDView: View {
     }
 
     private var expandedPanel: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        ControlWidthVStack(spacing: 9) {
             if store.isLiveNonEnded {
-                liveBoundHeader
+                liveBoundHeader.drivesStackWidth()
                 LiveWaveformStrip(store: store, style: .regular)
                 if store.lifecycle == .paused {
                     LivePauseBanner(store: store, compact: true) { hudNotice = $0 }
                 }
                 subtitleSlot
-                liveControlsRow
+                liveControlsRow.drivesStackWidth()
             } else {
-                idleHeader
-                captureActionsRow
+                idleHeader.drivesStackWidth()
+                captureActionsRow.drivesStackWidth()
             }
             hudNoticeRow
         }
         .controlSize(.small)
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .frame(width: 400)
         .background(.ultraThinMaterial, in: .rect(cornerRadius: 18, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -166,16 +150,16 @@ public struct CompanionHUDView: View {
         HStack(spacing: 8) {
             BrandMark()
                 .frame(width: 15, height: 15)
-            Circle()
-                .fill(store.isModelLoaded ? theme.jade : theme.ink3)
-                .frame(width: 6, height: 6)
+            StatusDot(store.isModelLoaded ? theme.jade : theme.ink3)
             Text(store.selectedModel.shortName)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
+                .fixedSize()
             Text("· \(idleStatusText)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .fixedSize()
             Spacer(minLength: 4)
             windowChromeButtons
         }
@@ -188,22 +172,14 @@ public struct CompanionHUDView: View {
         }
         .minicpmSecondaryPill()
 
-        Button { isExpanded = false } label: {
-            Image(systemName: "chevron.up")
-                .font(.caption.weight(.semibold))
-                .frame(width: 22, height: 22)
-        }
-        .buttonStyle(.plain)
-        .help("收起为胶囊")
+        Button("收起为胶囊", systemImage: "chevron.up") { isExpanded = false }
+            .minicpmIconButton()
+            .help("收起为胶囊")
 
         if let closeHUD = onCloseHUD {
-            Button(action: closeHUD) {
-                Image(systemName: "xmark")
-                    .font(.caption.weight(.semibold))
-                    .frame(width: 22, height: 22)
-            }
-            .buttonStyle(.plain)
-            .help("隐藏 HUD")
+            Button("隐藏 HUD", systemImage: "xmark", action: closeHUD)
+                .minicpmIconButton()
+                .help("隐藏 HUD")
         }
     }
 
@@ -215,7 +191,6 @@ public struct CompanionHUDView: View {
                 Label("实时", systemImage: "waveform")
             }
             .minicpmProminentPill()
-            .fixedSize(horizontal: true, vertical: false)
             .disabled(!store.capabilities.allows(.liveVoice) || !store.isModelLoaded)
             .help(store.isModelLoaded ? "开始实时语音通话" : "请先在主窗载入支持实时语音的模型")
 
@@ -224,7 +199,6 @@ public struct CompanionHUDView: View {
                     Label("附画面", systemImage: "macwindow.badge.plus")
                 }
                 .minicpmSecondaryPill()
-                .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isGeneratingTurn)
                 .help("截取当前画面并交付主窗当前对话")
             }
@@ -234,7 +208,6 @@ public struct CompanionHUDView: View {
                     Label("圈注", systemImage: "pencil.tip.crop.circle")
                 }
                 .minicpmSecondaryPill()
-                .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isGeneratingTurn)
                 .help("框选圈注当前画面并交付主窗")
             }
@@ -244,12 +217,10 @@ public struct CompanionHUDView: View {
                     Label("识字", systemImage: "doc.text.viewfinder")
                 }
                 .minicpmSecondaryPill()
-                .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isGeneratingTurn)
                 .help("局部取字并交付主窗")
             }
         }
-        .lineLimit(1)
     }
 
     private var subtitleSlot: some View {
@@ -273,28 +244,24 @@ public struct CompanionHUDView: View {
                 Label("停下", systemImage: "hand.raised.fill")
             }
             .minicpmSecondaryPill()
-            .fixedSize(horizontal: true, vertical: false)
             .disabled(store.lifecycle != .active)
 
             Button { runHUDAction { try await store.setForceListen(!store.forceListen) } } label: {
                 Label("先听我说", systemImage: "ear.fill")
             }
             .minicpmSecondaryPill(highlighted: store.forceListen)
-            .fixedSize(horizontal: true, vertical: false)
             .disabled(store.lifecycle != .active)
 
             Button { store.setMicMuted(store.micOn) } label: {
                 Label(store.micOn ? "静音麦" : "取消静音", systemImage: store.micOn ? "mic.fill" : "mic.slash.fill")
             }
             .minicpmSecondaryPill()
-            .fixedSize(horizontal: true, vertical: false)
 
             if store.capabilities.allows(.visionStillFrame), let onCaptureFrame {
                 Button(action: onCaptureFrame) {
                     Image(systemName: "viewfinder.rectangular")
                 }
                 .minicpmSecondaryPill()
-                .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.lifecycle != .active)
                 .help("截屏送入当前实时通话")
             }
@@ -308,9 +275,7 @@ public struct CompanionHUDView: View {
                 Label("结束", systemImage: "xmark")
             }
             .minicpmDangerPill()
-            .fixedSize(horizontal: true, vertical: false)
         }
-        .lineLimit(1)
     }
 
     @ViewBuilder

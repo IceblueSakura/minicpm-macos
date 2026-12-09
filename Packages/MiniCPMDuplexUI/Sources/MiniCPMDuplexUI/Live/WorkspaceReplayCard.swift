@@ -118,7 +118,7 @@ struct WorkspaceReplayCard: View {
             }
         }
         .padding(12)
-        .sidebandCard(cornerRadius: 10)
+        .sidebandCard()
     }
 
     private var technicalBrief: String? {

@@ -232,9 +232,7 @@ public struct ConversationSidebarView: View {
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 if isLive {
-                    Circle()
-                        .fill(store.isActivelyCapturing ? theme.cinnabar : theme.jade)
-                        .frame(width: 6, height: 6)
+                    StatusDot(store.isActivelyCapturing ? theme.cinnabar : theme.jade)
                 }
                 if pinnedIDs.contains(summary.id) {
                     Image(systemName: "pin.fill")
@@ -336,9 +334,10 @@ public struct ConversationSidebarView: View {
             .buttonStyle(.plain)
             .help(help)
             .popover(isPresented: $showsResourcePopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-                VStack(alignment: .leading, spacing: 8) {
+                ControlWidthVStack(spacing: 8) {
                     Text(store.selectedModel.displayName)
                         .font(.callout.weight(.semibold))
+                        .drivesStackWidth()
                     Text(help)
                         .font(.caption2)
                         .foregroundStyle(theme.ink2)
@@ -368,22 +367,16 @@ public struct ConversationSidebarView: View {
                         }
                     }
                     .controlSize(.small)
+                    .fixedSize()
+                    .drivesStackWidth()
                 }
                 .padding(12)
-                .frame(width: 248)
             }
 
             if let onOpenSettings {
-                Button(action: onOpenSettings) {
-                    Image(systemName: "gearshape")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 26, height: 26)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("设置 (⌘,)")
-                .accessibilityLabel("打开设置")
+                Button("打开设置", systemImage: "gearshape", action: onOpenSettings)
+                    .minicpmIconButton()
+                    .help("设置 (⌘,)")
             }
         }
         .padding(.horizontal, 12)

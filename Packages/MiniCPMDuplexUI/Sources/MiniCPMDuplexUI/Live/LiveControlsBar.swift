@@ -239,7 +239,7 @@ struct LiveControlsBar: View {
             Spacer(minLength: 0)
         }
         .padding(8)
-        .sidebandCard(cornerRadius: 10)
+        .sidebandCard()
     }
 
     private func pendingCard(_ frame: PendingFrame) -> some View {
@@ -254,11 +254,13 @@ struct LiveControlsBar: View {
             if frameTask != nil { ProgressView().controlSize(.small).accessibilityLabel("正在处理图片") }
             Button("发给模型", action: sendPendingFrame).minicpmProminentPill().keyboardShortcut(.defaultAction)
                 .disabled(!canPrepareFrame)
-            Button { pending = nil } label: { Image(systemName: "xmark").frame(width: 22, height: 22) }
-                .buttonStyle(.plain).foregroundStyle(theme.ink2).accessibilityLabel("取消待发图片").disabled(frameTask != nil)
+            Button("取消待发图片", systemImage: "xmark") { pending = nil }
+                .minicpmIconButton()
+                .controlSize(.small)
+                .disabled(frameTask != nil)
         }
         .padding(6)
-        .sidebandCard(cornerRadius: 9)
+        .sidebandCard()
     }
 
     @ViewBuilder private var voiceControls: some View {

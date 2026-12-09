@@ -7,6 +7,7 @@ import SwiftUI
 public struct WelcomeOnboardingSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.minicpmTheme) private var theme
+    @Environment(\.minicpmMetrics) private var metrics
 
     private let store: DuplexSessionStore
     private let hasSimulatedICloudBackup: Bool
@@ -41,7 +42,8 @@ public struct WelcomeOnboardingSheet: View {
             footer
         }
         .padding(24)
-        .frame(width: 580)
+        .frame(idealWidth: metrics.dialogIdealWidth)
+        .presentationSizing(.fitted)
         .background(theme.surface)
         .foregroundStyle(theme.ink)
     }
@@ -99,7 +101,7 @@ public struct WelcomeOnboardingSheet: View {
                     .controlSize(.small)
                 }
                 .padding(12)
-                .sidebandCard(cornerRadius: 10, fill: theme.jadeSoft.opacity(0.65), borderColor: theme.jade.opacity(0.35))
+                .sidebandCard(fill: theme.jadeSoft.opacity(0.65), borderColor: theme.jade.opacity(0.35))
             }
 
             Text("你在和 AI 模型对话，它可能出错，重要信息请核实。")
@@ -150,7 +152,6 @@ public struct WelcomeOnboardingSheet: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 9)
                         .sidebandCard(
-                            cornerRadius: 10,
                             fill: selected ? theme.jadeSoft.opacity(0.6) : theme.raised,
                             borderColor: selected ? theme.jade.opacity(0.55) : theme.line
                         )
@@ -169,7 +170,7 @@ public struct WelcomeOnboardingSheet: View {
                     Spacer()
                 }
                 .padding(10)
-                .sidebandCard(cornerRadius: 9, fill: theme.amberSoft, borderColor: theme.amber.opacity(0.4))
+                .sidebandCard(fill: theme.amberSoft, borderColor: theme.amber.opacity(0.4))
             }
 
             HStack(spacing: 10) {
@@ -320,6 +321,7 @@ public struct PermissionPrePromptSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.minicpmTheme) private var theme
+    @Environment(\.minicpmMetrics) private var metrics
     @State private var kind: PermissionKind
 
     public init(kind: PermissionKind = .accessibility) {
@@ -356,7 +358,7 @@ public struct PermissionPrePromptSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .sidebandCard(cornerRadius: 10)
+                .sidebandCard()
 
             HStack(spacing: 10) {
                 Spacer()
@@ -375,7 +377,8 @@ public struct PermissionPrePromptSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 480)
+        .frame(idealWidth: metrics.dialogIdealWidth)
+        .presentationSizing(.fitted)
         .background(theme.surface)
         .foregroundStyle(theme.ink)
     }

@@ -52,7 +52,7 @@ public struct AnnotateSheetView: View {
                 .pickerStyle(.segmented)
                 .controlSize(.small)
                 .labelsHidden()
-                .frame(width: 180)
+                .fixedSize()
 
                 Button("撤销") {
                     if !strokes.isEmpty { strokes.removeLast() }
@@ -96,7 +96,7 @@ public struct AnnotateSheetView: View {
                 }
             }
             .frame(minWidth: 540, minHeight: 340)
-            .sidebandCard(cornerRadius: 10, fill: theme.raised, borderColor: theme.line)
+            .sidebandCard(fill: theme.raised, borderColor: theme.line)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 2)
