@@ -142,7 +142,7 @@ public struct CompanionHUDView: View {
         .controlSize(.small)
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .frame(width: 356)
+        .frame(width: 400)
         .background(.ultraThinMaterial, in: .rect(cornerRadius: 18, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -215,6 +215,7 @@ public struct CompanionHUDView: View {
                 Label("实时", systemImage: "waveform")
             }
             .minicpmProminentPill()
+            .fixedSize(horizontal: true, vertical: false)
             .disabled(!store.capabilities.allows(.liveVoice) || !store.isModelLoaded)
             .help(store.isModelLoaded ? "开始实时语音通话" : "请先在主窗载入支持实时语音的模型")
 
@@ -223,6 +224,7 @@ public struct CompanionHUDView: View {
                     Label("附画面", systemImage: "macwindow.badge.plus")
                 }
                 .minicpmSecondaryPill()
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isGeneratingTurn)
                 .help("截取当前画面并交付主窗当前对话")
             }
@@ -232,6 +234,7 @@ public struct CompanionHUDView: View {
                     Label("圈注", systemImage: "pencil.tip.crop.circle")
                 }
                 .minicpmSecondaryPill()
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isGeneratingTurn)
                 .help("框选圈注当前画面并交付主窗")
             }
@@ -241,10 +244,12 @@ public struct CompanionHUDView: View {
                     Label("识字", systemImage: "doc.text.viewfinder")
                 }
                 .minicpmSecondaryPill()
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.isGeneratingTurn)
                 .help("局部取字并交付主窗")
             }
         }
+        .lineLimit(1)
     }
 
     private var subtitleSlot: some View {
@@ -268,24 +273,28 @@ public struct CompanionHUDView: View {
                 Label("停下", systemImage: "hand.raised.fill")
             }
             .minicpmSecondaryPill()
+            .fixedSize(horizontal: true, vertical: false)
             .disabled(store.lifecycle != .active)
 
             Button { runHUDAction { try await store.setForceListen(!store.forceListen) } } label: {
                 Label("先听我说", systemImage: "ear.fill")
             }
             .minicpmSecondaryPill(highlighted: store.forceListen)
+            .fixedSize(horizontal: true, vertical: false)
             .disabled(store.lifecycle != .active)
 
             Button { store.setMicMuted(store.micOn) } label: {
                 Label(store.micOn ? "静音麦" : "取消静音", systemImage: store.micOn ? "mic.fill" : "mic.slash.fill")
             }
             .minicpmSecondaryPill()
+            .fixedSize(horizontal: true, vertical: false)
 
             if store.capabilities.allows(.visionStillFrame), let onCaptureFrame {
                 Button(action: onCaptureFrame) {
                     Image(systemName: "viewfinder.rectangular")
                 }
                 .minicpmSecondaryPill()
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(store.lifecycle != .active)
                 .help("截屏送入当前实时通话")
             }
@@ -299,7 +308,9 @@ public struct CompanionHUDView: View {
                 Label("结束", systemImage: "xmark")
             }
             .minicpmDangerPill()
+            .fixedSize(horizontal: true, vertical: false)
         }
+        .lineLimit(1)
     }
 
     @ViewBuilder

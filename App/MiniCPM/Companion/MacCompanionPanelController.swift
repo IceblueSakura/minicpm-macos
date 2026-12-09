@@ -186,7 +186,7 @@ final class MacCompanionPanelController {
     private func ensurePanel() -> CompanionFloatingPanel {
         if let panel { return panel }
         let created = CompanionFloatingPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 380, height: 120),
+            contentRect: NSRect(x: 0, y: 0, width: 424, height: 120),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -216,7 +216,7 @@ final class MacCompanionPanelController {
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let visible = screen.visibleFrame
         panel.layoutIfNeeded()
-        let fitting = panel.contentView?.fittingSize ?? NSSize(width: 380, height: 120)
+        let fitting = panel.contentView?.fittingSize ?? NSSize(width: 424, height: 120)
         panel.setFrame(
             NSRect(x: visible.maxX - fitting.width - 28, y: visible.maxY - fitting.height - 22, width: fitting.width, height: fitting.height),
             display: true
