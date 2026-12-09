@@ -4,8 +4,6 @@ import Observation
 @MainActor
 @Observable
 public final class ModelSlotController {
-    @ObservationIgnored private let onSimulatedCapChanged: @MainActor (Int?) -> Void
-
     public var offlineMode: Bool = false
     public var backupOn: Bool = false
 
@@ -14,9 +12,7 @@ public final class ModelSlotController {
     public let availableModels = ModelCatalog.all
     public internal(set) var selectedModel: ModelProfile
     public internal(set) var residentModelIDs: Set<String> = []
-    public var simulatedMemoryCapGiB: Int? {
-        didSet { onSimulatedCapChanged(simulatedMemoryCapGiB) }
-    }
+    public internal(set) var deviceMemoryBytes: UInt64
 
     public internal(set) var preset: RunPreset = .balanced
     public var params: DuplexTuningParams = .forPreset(.balanced)
@@ -31,13 +27,11 @@ public final class ModelSlotController {
     public init(
         selectedModel: ModelProfile,
         capabilities: CapabilityIntersection,
-        simulatedMemoryCapGiB: Int?,
-        onSimulatedCapChanged: @escaping @MainActor (Int?) -> Void
+        deviceMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
     ) {
         self.selectedModel = selectedModel
         self.capabilities = capabilities
-        self.simulatedMemoryCapGiB = simulatedMemoryCapGiB
-        self.onSimulatedCapChanged = onSimulatedCapChanged
+        self.deviceMemoryBytes = deviceMemoryBytes
     }
 
     public var isModelLoaded: Bool {
@@ -57,11 +51,11 @@ public final class ModelSlotController {
     }
 
     public func memoryFit(for profile: ModelProfile) -> MemoryFitAssessment {
-        UnifiedMemoryEstimator.assess(profile: profile, nCtx: params.nCtx, simulatedMemoryCapGiB: simulatedMemoryCapGiB)
+        UnifiedMemoryEstimator.assess(profile: profile, nCtx: params.nCtx, deviceMemoryBytes: deviceMemoryBytes)
     }
 
     public var memoryBreakdown: UnifiedMemoryBreakdown {
-        UnifiedMemoryEstimator.breakdown(profile: selectedModel, nCtx: params.nCtx, simulatedMemoryCapGiB: simulatedMemoryCapGiB)
+        UnifiedMemoryEstimator.breakdown(profile: selectedModel, nCtx: params.nCtx, deviceMemoryBytes: deviceMemoryBytes)
     }
 
     public func requireMemoryFit(for profile: ModelProfile) throws {

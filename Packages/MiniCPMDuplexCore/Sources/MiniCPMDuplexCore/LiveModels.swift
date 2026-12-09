@@ -146,15 +146,6 @@ public struct VoiceProfileRequest: Sendable, Equatable {
         self.promptCacheURL = promptCacheURL
         self.promptBundleDirectoryURL = promptBundleDirectoryURL
     }
-
-    func simulatedState(reusing previous: Self?) -> VoiceRuntimeState {
-        let hit = referenceAudioURL == previous?.referenceAudioURL && promptCacheURL == previous?.promptCacheURL
-            && promptBundleDirectoryURL == previous?.promptBundleDirectoryURL
-        return VoiceRuntimeState(displayName: displayName, referenceAudioPath: referenceAudioURL.path,
-                                 promptSource: promptBundleDirectoryURL != nil ? "prompt_bundle" :
-                                     (promptCacheURL != nil ? "prompt_cache" : "default"),
-                                 lastTransitionMs: hit ? 0.2 : 22)
-    }
 }
 
 public struct VoiceRuntimeState: Sendable, Equatable {

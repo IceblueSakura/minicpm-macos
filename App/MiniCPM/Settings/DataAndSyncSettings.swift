@@ -11,7 +11,6 @@ struct DataAndSyncSettingsPage: View {
     @Bindable var prefs: AppPreferences
     let store: DuplexSessionStore
     let savedModels: SavedModelDirectoryStore
-    let isSimulation: Bool
     let onDeleteConversation: (UUID) throws -> Void
     let onClearAllConversations: () throws -> Void
     let onResetAllSettings: () -> Void
@@ -70,7 +69,7 @@ struct DataAndSyncSettingsPage: View {
             unavailableSection
 
             Section {
-                Button("在访达中显示数据文件夹", action: revealAppSupportDirectory).disabled(isSimulation)
+                Button("在访达中显示数据文件夹", action: revealAppSupportDirectory)
                 Button("一键清空全部隐私数据", role: .destructive) { confirmation = .clearAll }
                     .foregroundStyle(isResetDataBlocked ? AnyShapeStyle(.secondary) : AnyShapeStyle(theme.cinnabar))
                     .tint(theme.cinnabar)
@@ -132,7 +131,6 @@ struct DataAndSyncSettingsPage: View {
             LabeledContent("对话与附件") { size(snapshot?.conversationsBytes) }
             LabeledContent("其他缓存") { size(snapshot?.otherCacheBytes) }
             if let scanError { Text(scanError).font(.caption).foregroundStyle(.secondary) }
-            if isSimulation { Text("演示模式 · 仅使用内存，不扫描真实数据目录。").font(.caption).foregroundStyle(.secondary) }
             if let saved = savedModels.savedInfo {
                 LabeledContent {
                     HStack(spacing: 8) {
@@ -197,7 +195,7 @@ struct DataAndSyncSettingsPage: View {
                     LabeledContent("索引及其他未列出的文件") { size(snapshot.conversationsBytes - listedBytes) }
                 }
                 if snapshot.unreferencedLegacyRecordingsBytes > 0 {
-                    let canClean = !isSimulation && !isResetDataBlocked
+                    let canClean = !isResetDataBlocked
                     LabeledContent("未关联历史录音") {
                         HStack(spacing: 8) {
                             size(snapshot.unreferencedLegacyRecordingsBytes)
@@ -235,7 +233,7 @@ struct DataAndSyncSettingsPage: View {
     }
 
     private func canRemoveModel(_ name: String) -> Bool {
-        guard !isSimulation, !isResetDataBlocked, case .unloaded = store.bundleState else { return false }
+        guard !isResetDataBlocked, case .unloaded = store.bundleState else { return false }
         guard let imported = try? savedModels.inventoryDirectoryURL() else { return true }
         let folder = MacDesktopActions.managedModelsDirectory().appendingPathComponent(name, isDirectory: true)
         let a = folder.resolvingSymlinksInPath().standardizedFileURL.pathComponents
@@ -244,7 +242,7 @@ struct DataAndSyncSettingsPage: View {
     }
 
     private func canRemoveConversation(_ id: UUID) -> Bool {
-        !isSimulation && id != store.liveConversationID && (id != store.activeConversationID || !store.isGeneratingTurn)
+        id != store.liveConversationID && (id != store.activeConversationID || !store.isGeneratingTurn)
     }
 
     private func scanStorage() async {
@@ -253,7 +251,6 @@ struct DataAndSyncSettingsPage: View {
         externalBytes = nil
         externalUnavailable = false
         defer { if !Task.isCancelled { scanning = false } }
-        if isSimulation { snapshot = .empty; return }
         do {
             let local = try await LocalStorageInventory.snapshot(in: MacDesktopActions.appSupportDirectory())
             try Task.checkCancellation()
@@ -284,7 +281,7 @@ struct DataAndSyncSettingsPage: View {
                 guard canRemoveConversation(summary.id) else { throw StoreActionRejection.invalidState }
                 try onDeleteConversation(summary.id)
             case .unreferencedRecordings:
-                guard !isSimulation, !isResetDataBlocked else { throw StoreActionRejection.invalidState }
+                guard !isResetDataBlocked else { throw StoreActionRejection.invalidState }
                 try LocalStorageInventory.deleteUnreferencedLegacyRecordings(in: MacDesktopActions.appSupportDirectory(),
                                                                              retaining: store.conversation.retainedRecordings)
             case .clearAll:
@@ -299,7 +296,7 @@ struct DataAndSyncSettingsPage: View {
     }
 
     private func revealAppSupportDirectory() {
-        guard !isSimulation, NSWorkspace.shared.open(MacDesktopActions.appSupportDirectory()) else {
+        guard NSWorkspace.shared.open(MacDesktopActions.appSupportDirectory()) else {
             actionError = "数据文件夹尚未创建或无法访问。"
             return
         }

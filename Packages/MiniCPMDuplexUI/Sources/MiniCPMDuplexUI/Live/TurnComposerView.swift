@@ -11,27 +11,20 @@ struct TurnComposerView: View {
     @Bindable var store: DuplexSessionStore
     let media: WorkspaceMediaAccess
     let showImage: (MediaAssetRef) -> Void
-    let onOpenAnnotate: ((TurnAttachment) -> Void)?
-    let onOpenVideoPreview: ((String) -> Void)?
     let defaultDeepThinking: Bool
     let showsContextRing: Bool
     let quotedText: Binding<String?>?
     let onFailure: (String?) -> Void
 
     @State private var showsAttachmentPicker = false
-    @State private var showsVideoPicker = false
     @State private var attachmentTask: Task<Void, Never>?
     /// Per-conversation override (the composer is re-identified per conversation); seeded from the settings default.
     @State private var deepThinkingOverride: Bool?
-    @State private var draftVideoNames: [String] = []
-    @State private var hasContextChips = false
 
     init(
         store: DuplexSessionStore,
         media: WorkspaceMediaAccess,
         showImage: @escaping (MediaAssetRef) -> Void,
-        onOpenAnnotate: ((TurnAttachment) -> Void)? = nil,
-        onOpenVideoPreview: ((String) -> Void)? = nil,
         defaultDeepThinking: Bool = false,
         showsContextRing: Bool = false,
         quotedText: Binding<String?>? = nil,
@@ -40,8 +33,6 @@ struct TurnComposerView: View {
         self.store = store
         self.media = media
         self.showImage = showImage
-        self.onOpenAnnotate = onOpenAnnotate
-        self.onOpenVideoPreview = onOpenVideoPreview
         self.defaultDeepThinking = defaultDeepThinking
         self.showsContextRing = showsContextRing
         self.quotedText = quotedText
@@ -49,8 +40,6 @@ struct TurnComposerView: View {
     }
 
     private var isDeepThinking: Bool { deepThinkingOverride ?? defaultDeepThinking }
-
-    private var isDemo: Bool { store.runtime is SimulationRuntime }
 
     private var editorHeight: CGFloat {
         let lines = max(1, min(5, store.draftText.split(separator: "\n", omittingEmptySubsequences: false).count))
@@ -87,35 +76,9 @@ struct TurnComposerView: View {
                 .background(theme.sunken, in: .rect(cornerRadius: 8, style: .continuous))
             }
 
-            if !store.draftAttachments.isEmpty || !draftVideoNames.isEmpty || hasContextChips {
+            if !store.draftAttachments.isEmpty {
                 ScrollView(.horizontal) {
                     HStack(spacing: 7) {
-                        if hasContextChips {
-                            contextChip(icon: "doc.on.clipboard", title: "当前现场快照（仅内存）") {
-                                hasContextChips = false
-                            }
-                        }
-                        ForEach(draftVideoNames, id: \.self) { name in
-                            HStack(spacing: 6) {
-                                Button {
-                                    onOpenVideoPreview?(name)
-                                } label: {
-                                    HStack(spacing: 5) {
-                                        Image(systemName: "film").foregroundStyle(theme.jade)
-                                        Text(name).font(.caption).foregroundStyle(theme.ink).lineLimit(1)
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                                .help("点击打开视频时间戳精看演示")
-                                Button("移除 \(name)", systemImage: "xmark") {
-                                    draftVideoNames.removeAll { $0 == name }
-                                }
-                                .minicpmIconButton()
-                                .controlSize(.mini)
-                            }
-                            .padding(.horizontal, 8).padding(.vertical, 5)
-                            .background(theme.sunken, in: .rect(cornerRadius: 8, style: .continuous))
-                        }
                         ForEach(store.draftAttachments) { attachment in draftCard(attachment) }
                     }
                 }
@@ -185,73 +148,22 @@ struct TurnComposerView: View {
             case .failure(let error): onFailure(error.localizedDescription)
             }
         }
-        .fileImporter(isPresented: $showsVideoPicker, allowedContentTypes: [.movie, .mpeg4Movie, .quickTimeMovie], allowsMultipleSelection: false) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                draftVideoNames.append(url.lastPathComponent)
-                onOpenVideoPreview?(url.lastPathComponent)
-            }
-        }
         .dropDestination(for: URL.self) { urls, _ in attach(urls.map(WorkspaceAttachmentSource.file)) }
         .onDisappear { attachmentTask?.cancel() }
     }
 
-    /// Real builds only attach images/PDFs, so `+` opens the picker directly; demo builds keep the
-    /// video / window-snapshot previews behind a menu.
-    @ViewBuilder private var attachButton: some View {
-        if isDemo {
-            Menu {
-                Button("图片或 PDF", systemImage: "photo.on.rectangle") { showsAttachmentPicker = true }
-                Section("演示") {
-                    Button("视频", systemImage: "film") { showsVideoPicker = true }
-                    Button(hasContextChips ? "移除当前窗口预览" : "附当前窗口预览", systemImage: "macwindow.badge.plus") {
-                        hasContextChips.toggle()
-                    }
-                    Button("添加示例图片") {
-                        onFailure(nil)
-                        store.attachDraftItemOrPrompt(.init(filename: "示例图片.png", kind: .image, byteCount: 0))
-                    }
-                    Button("添加示例录屏时间戳") {
-                        if !draftVideoNames.contains("报错录屏-00_48.mp4") {
-                            draftVideoNames.append("报错录屏-00_48.mp4")
-                        }
-                    }
-                }
-            } label: {
-                Image(systemName: "plus").font(.callout.weight(.medium))
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .tint(theme.ink)
-            .modifier(attachChrome)
-            .fixedSize()
-            .disabled(attachmentTask != nil || store.isGeneratingTurn)
-            .help("添加图片或 PDF")
-            .accessibilityLabel("添加附件")
-        } else {
-            Button { showsAttachmentPicker = true } label: {
-                Image(systemName: "plus").font(.callout.weight(.medium)).foregroundStyle(theme.ink)
-                    .modifier(attachChrome).contentShape(.circle)
-            }
-                .buttonStyle(.plain)
-                .disabled(attachmentTask != nil || store.isGeneratingTurn)
-                .help("添加图片或 PDF")
-                .accessibilityLabel("添加附件")
+    private var attachButton: some View {
+        Button { showsAttachmentPicker = true } label: {
+            Image(systemName: "plus").font(.callout.weight(.medium)).foregroundStyle(theme.ink)
+                .modifier(attachChrome).contentShape(.circle)
         }
+        .buttonStyle(.plain)
+        .disabled(attachmentTask != nil || store.isGeneratingTurn)
+        .help("添加图片或 PDF")
+        .accessibilityLabel("添加附件")
     }
 
     private var attachChrome: CircleChrome { CircleChrome(stroke: theme.line.opacity(0.8), lineWidth: 1 / max(displayScale, 1)) }
-
-    private func contextChip(icon: String, title: String, onRemove: @escaping () -> Void) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon).font(.caption).foregroundStyle(theme.jade)
-            Text(title).font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
-            Button("移除 \(title)", systemImage: "xmark", action: onRemove)
-                .minicpmIconButton()
-                .controlSize(.mini)
-        }
-        .padding(.horizontal, 8).padding(.vertical, 5)
-        .background(theme.sunken, in: .rect(cornerRadius: 8, style: .continuous))
-    }
 
     private func draftCard(_ attachment: TurnAttachment) -> some View {
         HStack(spacing: 6) {
@@ -261,13 +173,6 @@ struct TurnComposerView: View {
                 }
                 .buttonStyle(.plain).accessibilityHint("发出前预览原图")
                 Text(attachment.filename).font(.caption).foregroundStyle(theme.ink2).lineLimit(1).frame(maxWidth: 110)
-                if let onOpenAnnotate {
-                    Button { onOpenAnnotate(attachment) } label: {
-                        Image(systemName: "pencil.tip.crop.circle").font(.caption)
-                    }
-                    .buttonStyle(.plain).foregroundStyle(theme.jade)
-                    .help("极简圈注指代")
-                }
             } else {
                 WorkspaceDocumentCard(attachment: attachment)
             }

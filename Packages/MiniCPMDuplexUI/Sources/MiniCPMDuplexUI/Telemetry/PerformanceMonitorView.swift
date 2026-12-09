@@ -1,3 +1,4 @@
+import AppKit
 import Charts
 import Foundation
 import MiniCPMDesign
@@ -23,6 +24,7 @@ public struct PerformanceMonitorView: View {
     @State private var isUnloading = false
     @State private var showsDiagnosticExport = false
     @State private var diagnosticExportStatus: String?
+    @State private var diagnosticExportError: String?
     @State private var failure: String?
     private let store: DuplexSessionStore
 
@@ -51,7 +53,7 @@ public struct PerformanceMonitorView: View {
                             PerformanceTimelineSection(store: store, timelineMode: $timelineMode)
                         }
                     case .models:
-                        InstrumentSection(title: store.runtime is SimulationRuntime ? "近期会话模拟摘要" : "近期会话实测摘要") {
+                        InstrumentSection(title: "近期会话实测摘要") {
                             PerformanceBenchmarkSection(store: store)
                         }
                     }
@@ -87,6 +89,7 @@ public struct PerformanceMonitorView: View {
 
                 Button("导出诊断包") {
                     diagnosticExportStatus = nil
+                    diagnosticExportError = nil
                     showsDiagnosticExport = true
                 }
                 .buttonStyle(.bordered)
@@ -100,18 +103,7 @@ public struct PerformanceMonitorView: View {
             HStack(spacing: 12) {
                 Text(store.hardwareProfile.compactDescription(includesUnifiedMemoryLabel: true))
                     .font(.caption.monospaced()).monospacedDigit().foregroundStyle(theme.ink2)
-                if store.runtime is SimulationRuntime {
-                    Text("模拟运行 · 非真实硬件测量")
-                        .font(.caption2)
-                        .foregroundStyle(theme.amber)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(theme.amberSoft, in: .capsule)
-                }
                 Spacer()
-                SimulationMemoryPicker(store: store, actualLabel: "当前设备")
-                    .controlSize(.small)
-                    .frame(maxWidth: 210)
             }
             if let failure { Text(failure).font(.caption).foregroundStyle(theme.cinnabar) }
         }
@@ -195,24 +187,16 @@ public struct PerformanceMonitorView: View {
                     .font(.caption)
                     .foregroundStyle(theme.jade)
             }
+            if let diagnosticExportError {
+                Text(diagnosticExportError)
+                    .font(.caption)
+                    .foregroundStyle(theme.cinnabar)
+            }
 
             HStack {
                 Spacer()
                 Button("保存诊断包") {
-                    let panel = NSSavePanel()
-                    panel.nameFieldStringValue = "sideband-sanitized-diagnostics.txt"
-                    panel.title = "导出脱敏引擎诊断摘要"
-                    if panel.runModal() == .OK, let url = panel.url {
-                        let summary = """
-                        Sideband Sanitized Diagnostics Summary
-                        Device: \(store.hardwareProfile.compactDescription(includesUnifiedMemoryLabel: true))
-                        Selected Model: \(store.selectedModel.displayName)
-                        Pressure: \(store.currentPressure.rawValue)
-                        Simulation Mode: \(store.runtime is SimulationRuntime)
-                        """
-                        try? summary.write(to: url, atomically: true, encoding: .utf8)
-                        diagnosticExportStatus = "已保存脱敏诊断摘要（不含对话正文、附件与音频）。"
-                    }
+                    exportDiagnosticBundle()
                 }
                 .minicpmProminentPill()
                 .controlSize(.regular)
@@ -247,6 +231,247 @@ public struct PerformanceMonitorView: View {
             do { try await store.unloadModel() } catch { failure = error.localizedDescription }
         }
     }
+
+    private func exportDiagnosticBundle() {
+        diagnosticExportStatus = nil
+        diagnosticExportError = nil
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let panel = NSSavePanel()
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = "sideband-diagnostics-\(formatter.string(from: .now))"
+        panel.title = "导出脱敏引擎诊断包（新建文件夹）"
+        panel.prompt = "导出文件夹"
+        guard panel.runModal() == .OK, let directoryURL = panel.url else { return }
+
+        do {
+            try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+
+            let hardwarePayload = SanitizedHardwareSignature(
+                exportedAt: .now,
+                appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1",
+                appBuild: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1",
+                chipName: store.hardwareProfile.chipName,
+                physicalMemoryBytes: store.hardwareProfile.physicalMemoryBytes,
+                acceleratorLabel: store.hardwareProfile.acceleratorLabel,
+                powerSource: sanitizedPowerSource(store.hardwareProfile.powerSource),
+                thermalPressure: store.currentPressure.rawValue
+            )
+            let hardwareData = try encoder.encode(hardwarePayload)
+            try hardwareData.write(to: directoryURL.appendingPathComponent("hardware-signature.json"), options: .atomic)
+
+            let timingsPayload = SanitizedRuntimeTimings(
+                selectedModelID: store.selectedModel.id,
+                selectedModelName: store.selectedModel.displayName,
+                lastTelemetrySource: store.lastTelemetrySource.map { "\($0)" },
+                latestTurnMetrics: store.latestTurnMetrics,
+                latestLiveUnitMetrics: store.latestMetrics.map(SanitizedLiveMetrics.init),
+                latestKv: store.latestKv.map(SanitizedKvTelemetry.init),
+                lastSessionSummary: store.lastSummary.map(SanitizedSessionSummary.init),
+                benchmarks: benchmarkRecords.map(SanitizedBenchmarkRecord.init),
+                telemetryPoints: store.telemetryHistory.map(SanitizedTelemetryPoint.init)
+            )
+            let timingsData = try encoder.encode(timingsPayload)
+            try timingsData.write(to: directoryURL.appendingPathComponent("runtime-timings.json"), options: .atomic)
+
+            let countersLog = buildSanitizedCountersLog()
+            try Data(countersLog.utf8).write(
+                to: directoryURL.appendingPathComponent("engine-counters-sanitized.log"),
+                options: .atomic
+            )
+            diagnosticExportStatus = "已保存脱敏诊断包（3 个文件，不含对话正文、附件与个人路径）。"
+        } catch {
+            diagnosticExportError = "导出失败：\(error.localizedDescription)"
+        }
+    }
+
+    private var benchmarkRecords: [ModelBenchmarkRecord] {
+        let order = Dictionary(uniqueKeysWithValues: store.availableModels.enumerated().map { ($0.element.id, $0.offset) })
+        return store.benchmarks.values.sorted {
+            (order[$0.modelID] ?? Int.max, $0.modelName, $0.modelID) < (order[$1.modelID] ?? Int.max, $1.modelName, $1.modelID)
+        }
+    }
+
+    private func sanitizedPowerSource(_ source: DevicePowerSource) -> String {
+        switch source {
+        case .acPower: "ac_power"
+        case .battery(let percent?): "battery_\(percent)%"
+        case .battery: "battery"
+        case .unknown: "unknown"
+        }
+    }
+
+    private func buildSanitizedCountersLog() -> String {
+        let fit = store.memoryFit(for: store.selectedModel)
+        var lines: [String] = [
+            "Sideband Sanitized Engine Counters",
+            "exported_at=\(ISO8601DateFormatter().string(from: .now))",
+            "selected_model_id=\(store.selectedModel.id)",
+            "selected_model_name=\(store.selectedModel.displayName)",
+            "bundle_loaded=\(store.isModelLoaded)",
+            "preset=\(store.preset.rawValue)",
+            "n_ctx=\(store.params.nCtx)",
+            "n_gpu_layers=\(store.params.nGpuLayers)",
+            "listen_prob_scale=\(store.params.listenProbScale)",
+            "offline_mode=\(store.offlineMode)",
+            "pressure=\(store.currentPressure.rawValue)",
+            "safe_budget_bytes=\(fit.safeBudgetBytes)",
+            "estimated_total_bytes=\(fit.estimatedTotalBytes)"
+        ]
+        if let appBytes = store.footprint.appBytes {
+            lines.append("app_phys_footprint_bytes=\(appBytes)")
+        }
+        if let helperBytes = store.footprint.helperBytes {
+            lines.append("helper_phys_footprint_bytes=\(helperBytes)")
+        }
+        if let kv = store.latestKv {
+            lines.append("kv_used=\(kv.used) kv_capacity=\(kv.capacity) kv_dropped_turns=\(kv.droppedTurns) kv_dropped_units=\(kv.droppedUnits)")
+        }
+        let allowed = RuntimeCapability.allCases.filter { store.capabilities.allows($0) }.map(\.rawValue)
+        lines.append("capabilities_allowed=\(allowed.joined(separator: ","))")
+        return lines.joined(separator: "\n") + "\n"
+    }
+}
+
+private struct SanitizedHardwareSignature: Encodable {
+    let exportedAt: Date
+    let appVersion: String
+    let appBuild: String
+    let chipName: String
+    let physicalMemoryBytes: UInt64
+    let acceleratorLabel: String
+    let powerSource: String
+    let thermalPressure: String
+}
+
+private struct SanitizedLiveMetrics: Encodable {
+    let msApm: Double?
+    let msVpm: Double?
+    let msLlmPrefill: Double?
+    let msLlmDecode: Double?
+    let msTts: Double?
+    let msT2wMel: Double?
+    let msT2wVocoder: Double?
+    let msUnitWall: Double?
+    let pendingUnits: Int?
+    let rtf: Double?
+    let visionSlices: Int?
+
+    init(_ m: LiveUnitMetrics) {
+        self.msApm = m.msApm
+        self.msVpm = m.msVpm
+        self.msLlmPrefill = m.msLlmPrefill
+        self.msLlmDecode = m.msLlmDecode
+        self.msTts = m.msTts
+        self.msT2wMel = m.msT2wMel
+        self.msT2wVocoder = m.msT2wVocoder
+        self.msUnitWall = m.msUnitWall
+        self.pendingUnits = m.pendingUnits
+        self.rtf = m.rtf
+        self.visionSlices = m.visionSlices
+    }
+}
+
+private struct SanitizedKvTelemetry: Encodable {
+    let used: Int
+    let capacity: Int
+    let systemPreserved: Int
+    let droppedTurns: Int
+    let droppedUnits: Int
+
+    init(_ kv: LiveKvTelemetry) {
+        self.used = kv.used
+        self.capacity = kv.capacity
+        self.systemPreserved = kv.systemPreserved
+        self.droppedTurns = kv.droppedTurns
+        self.droppedUnits = kv.droppedUnits
+    }
+}
+
+private struct SanitizedSessionSummary: Encodable {
+    let firstAudioMs: Double?
+    let decisionP50Ms: Double?
+    let decisionP95Ms: Double?
+    let droppedTurns: Int?
+    let kvPeakUsed: Int?
+    let totalUnits: UInt64?
+    let speakUnits: UInt64?
+    let listenUnits: UInt64?
+    let listenWithTailUnits: UInt64?
+    let unitTotalP50Ms: Double?
+    let unitTotalP95Ms: Double?
+
+    init(_ s: LiveSessionSummary) {
+        self.firstAudioMs = s.firstAudioMs
+        self.decisionP50Ms = s.decisionP50Ms
+        self.decisionP95Ms = s.decisionP95Ms
+        self.droppedTurns = s.droppedTurns
+        self.kvPeakUsed = s.kvPeakUsed
+        self.totalUnits = s.totalUnits
+        self.speakUnits = s.speakUnits
+        self.listenUnits = s.listenUnits
+        self.listenWithTailUnits = s.listenWithTailUnits
+        self.unitTotalP50Ms = s.unitTotalP50Ms
+        self.unitTotalP95Ms = s.unitTotalP95Ms
+    }
+}
+
+private struct SanitizedBenchmarkRecord: Encodable {
+    let modelID: String
+    let modelName: String
+    let ttftMs: Double?
+    let tokensPerSec: Double?
+    let firstAudioMs: Double?
+    let rtf: Double?
+    let peakMemoryBytes: UInt64?
+    let updatedAt: Date
+
+    init(_ r: ModelBenchmarkRecord) {
+        self.modelID = r.modelID
+        self.modelName = r.modelName
+        self.ttftMs = r.ttftMs
+        self.tokensPerSec = r.tokensPerSec
+        self.firstAudioMs = r.firstAudioMs
+        self.rtf = r.rtf
+        self.peakMemoryBytes = r.peakMemoryBytes
+        self.updatedAt = r.updatedAt
+    }
+}
+
+private struct SanitizedTelemetryPoint: Encodable {
+    let timestamp: Date
+    let elapsedSeconds: Int
+    let rtf: Double?
+    let tokensPerSec: Double?
+    let msUnitWall: Double?
+    let memoryBytes: UInt64?
+    let pressure: String
+
+    init(_ p: TelemetryPoint) {
+        self.timestamp = p.timestamp
+        self.elapsedSeconds = p.elapsedSeconds
+        self.rtf = p.rtf
+        self.tokensPerSec = p.tokensPerSec
+        self.msUnitWall = p.msUnitWall
+        self.memoryBytes = p.memoryBytes
+        self.pressure = p.pressure.rawValue
+    }
+}
+
+private struct SanitizedRuntimeTimings: Encodable {
+    let selectedModelID: String
+    let selectedModelName: String
+    let lastTelemetrySource: String?
+    let latestTurnMetrics: TurnMetrics?
+    let latestLiveUnitMetrics: SanitizedLiveMetrics?
+    let latestKv: SanitizedKvTelemetry?
+    let lastSessionSummary: SanitizedSessionSummary?
+    let benchmarks: [SanitizedBenchmarkRecord]
+    let telemetryPoints: [SanitizedTelemetryPoint]
 }
 
 private struct ActivityProcessTable: View {
@@ -254,7 +479,6 @@ private struct ActivityProcessTable: View {
     let store: DuplexSessionStore
 
     var body: some View {
-        let isSim = store.runtime is SimulationRuntime
         let appMem = store.footprint.appBytes.map(InstrumentText.memory) ?? "—"
         let helperMem = store.footprint.helperBytes.map(InstrumentText.memory) ?? "未加载"
         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
@@ -287,7 +511,7 @@ private struct ActivityProcessTable: View {
                 Text(store.selectedModel.displayName).foregroundStyle(theme.ink2)
                 Text(store.isModelLoaded ? "运行中" : "未加载")
                     .foregroundStyle(store.isModelLoaded ? theme.jade : theme.ink3)
-                Text(isSim ? "模拟值" : (store.showsTechInfo ? "实测 phys_footprint" : "实测")).foregroundStyle(theme.ink2)
+                Text(store.showsTechInfo ? "实测 phys_footprint" : "实测").foregroundStyle(theme.ink2)
                 Text(helperMem).monospaced().monospacedDigit()
             }
         }
@@ -307,7 +531,6 @@ private struct PerformanceMemoryMapSection: View {
         let memory = fit.breakdown
         let tech = store.showsTechInfo
         let overflowsBudget = fit.estimatedTotalBytes > memory.safeBudgetBytes
-        let limitLabel = memory.isSimulatedCap ? "模拟上限" : "物理上限"
         let segments = [
             segment("权重内存", memory.weightsBytes, theme.jade),
             segment(tech ? "KV Cache" : "对话记忆", memory.kvCacheBytes, theme.chartBlue),
@@ -321,7 +544,7 @@ private struct PerformanceMemoryMapSection: View {
                 Text(store.selectedModel.displayName).font(.callout.weight(.medium))
                 MemoryFitBadge(fit: fit)
                 Spacer()
-                Text(memory.isSimulatedCap ? "模拟上限 \(InstrumentText.gib(memory.totalBytes))" : "物理内存 \(InstrumentText.gib(memory.totalBytes))")
+                Text("物理内存 \(InstrumentText.gib(memory.totalBytes))")
                     .font(.caption.monospaced()).monospacedDigit()
             }
             InstrumentStackChart(
@@ -331,7 +554,7 @@ private struct PerformanceMemoryMapSection: View {
                 safeBudget: InstrumentText.inGiB(memory.safeBudgetBytes),
                 physicalLimit: InstrumentText.inGiB(memory.totalBytes)
             )
-            Text("虚线 = 安全上限 \(InstrumentText.gib(memory.safeBudgetBytes)) · 红线 = \(limitLabel) \(InstrumentText.gib(memory.totalBytes)) · 此处为估算占用")
+            Text("虚线 = 安全上限 \(InstrumentText.gib(memory.safeBudgetBytes)) · 红线 = 物理上限 \(InstrumentText.gib(memory.totalBytes)) · 此处为估算占用")
                 .font(.caption).monospacedDigit().foregroundStyle(theme.ink2)
             if overflowsBudget {
                 Text("预计所需内存已超出安全上限。\(fit.summaryText)").font(.caption).foregroundStyle(theme.cinnabar)

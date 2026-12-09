@@ -14,7 +14,8 @@ struct ConversationWorkspaceTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let runtime = SimulationRuntime()
         let media = FakeMediaHost()
-        let store = DuplexSessionStore(runtime: runtime, mediaHost: media, conversationsDirectory: dir)
+        let store = DuplexSessionStore(runtime: runtime, mediaHost: media, platformVerified: runtime.capabilities,
+                                       conversationsDirectory: dir)
         store.isTemporary = true
         try await store.switchModel(to: ModelCatalog.omni45)
         try await store.startLiveSession()
@@ -56,9 +57,10 @@ struct ConversationWorkspaceTests {
     @Test func multipleCallsKeepTheirOwnCardsAndAppendOnlyTrace() async throws {
         let dir = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let runtime = SimulationRuntime()
+        let runtime = SimulationRuntime(deviceMemoryBytes: 32 * UnifiedMemoryEstimator.bytesPerGiB)
         let media = FakeMediaHost()
-        let store = DuplexSessionStore(runtime: runtime, mediaHost: media, simulatedMemoryCapGiB: 32, conversationsDirectory: dir)
+        let store = DuplexSessionStore(runtime: runtime, mediaHost: media, platformVerified: runtime.capabilities,
+                                       deviceMemoryBytes: 32 * UnifiedMemoryEstimator.bytesPerGiB, conversationsDirectory: dir)
         let id = store.activeConversationID
         let persistence = store.conversation.persistence
         let decoder = JSONDecoder()
@@ -169,7 +171,8 @@ struct ConversationWorkspaceTests {
         let dir = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let runtime = SimulationRuntime()
-        let store = DuplexSessionStore(runtime: runtime, mediaHost: FakeMediaHost(), conversationsDirectory: dir)
+        let store = DuplexSessionStore(runtime: runtime, mediaHost: FakeMediaHost(),
+                                       platformVerified: runtime.capabilities, conversationsDirectory: dir)
         let id = store.activeConversationID
         try await store.switchModel(to: ModelCatalog.omni45)
         try await store.startLiveSession()

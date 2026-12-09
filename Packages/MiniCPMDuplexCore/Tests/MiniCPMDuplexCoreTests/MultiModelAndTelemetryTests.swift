@@ -11,7 +11,7 @@ struct MultiModelAndTelemetryTests {
         let runtime = FakeAssistantRuntime()
         let media = FakeMediaHost()
         let store = DuplexSessionStore(runtime: runtime, mediaHost: media, platformVerified: runtime.capabilities,
-                                       simulatedMemoryCapGiB: 16)
+                                       deviceMemoryBytes: 16 * UnifiedMemoryEstimator.bytesPerGiB)
         store.isTemporary = isTemporary
         try await store.switchModel(to: ModelCatalog.omni45)
         try await store.startLiveSession()
@@ -197,8 +197,9 @@ struct MultiModelAndTelemetryTests {
     }
 
     @Test func visionPreviewIsNotProofOfEncoding() async throws {
-        let runtime = SimulationRuntime(), media = FakeMediaHost()
-        let store = DuplexSessionStore(runtime: runtime, mediaHost: media, simulatedMemoryCapGiB: 16)
+        let runtime = SimulationRuntime(deviceMemoryBytes: 16 * UnifiedMemoryEstimator.bytesPerGiB), media = FakeMediaHost()
+        let store = DuplexSessionStore(runtime: runtime, mediaHost: media, platformVerified: runtime.capabilities,
+                                       deviceMemoryBytes: 16 * UnifiedMemoryEstimator.bytesPerGiB)
         try await store.switchModel(to: ModelCatalog.omni45)
         try await store.startLiveSession()
         try await store.setVisionTier(.throttled, stride: 2)
@@ -244,8 +245,9 @@ struct MultiModelAndTelemetryTests {
     }
 
     @Test func capabilityGapsRequireConfirmation() async throws {
-        let runtime = SimulationRuntime()
-        let store = DuplexSessionStore(runtime: runtime, mediaHost: FakeMediaHost(), simulatedMemoryCapGiB: 16)
+        let runtime = SimulationRuntime(deviceMemoryBytes: 16 * UnifiedMemoryEstimator.bytesPerGiB)
+        let store = DuplexSessionStore(runtime: runtime, mediaHost: FakeMediaHost(), platformVerified: runtime.capabilities,
+                                       deviceMemoryBytes: 16 * UnifiedMemoryEstimator.bytesPerGiB)
         try await store.switchModel(to: ModelCatalog.text15B)
         try await store.requestStartLiveOrPrompt()
         #expect(store.capabilityGapPrompt?.missingCapability == .liveVoice && store.lifecycle == .idle)
@@ -263,17 +265,21 @@ struct MultiModelAndTelemetryTests {
     }
 
     @Test func memoryCapRejectsWithoutChangingProfile() async throws {
-        let profile = ModelCatalog.vision35B, runtime = SimulationRuntime()
-        let store = DuplexSessionStore(runtime: runtime, mediaHost: FakeMediaHost(), simulatedMemoryCapGiB: 16)
+        let gib = UnifiedMemoryEstimator.bytesPerGiB
+        let profile = ModelCatalog.vision35B, runtime = SimulationRuntime(deviceMemoryBytes: 16 * gib)
+        let store = DuplexSessionStore(runtime: runtime, mediaHost: FakeMediaHost(), platformVerified: runtime.capabilities,
+                                       deviceMemoryBytes: 16 * gib)
         let rejection = StoreActionRejection.insufficientMemory(.modelTooLarge)
-        #expect(UnifiedMemoryEstimator.assess(profile: profile, simulatedMemoryCapGiB: 16).level == .modelTooLarge)
-        #expect(UnifiedMemoryEstimator.assess(profile: profile, simulatedMemoryCapGiB: 32).level == .tight)
+        #expect(UnifiedMemoryEstimator.assess(profile: profile, deviceMemoryBytes: 16 * gib).level == .modelTooLarge)
+        #expect(UnifiedMemoryEstimator.assess(profile: profile, deviceMemoryBytes: 32 * gib).level == .tight)
         await #expect(throws: rejection) { try await runtime.selectModelProfile(profile) }
         await #expect(throws: rejection) { try await store.switchModel(to: profile) }
         #expect(store.selectedModel == ModelCatalog.omni45 && runtime.selectedModel == ModelCatalog.omni45)
-        store.simulatedMemoryCapGiB = 32
+        runtime.deviceMemoryBytes = 32 * gib
+        store.deviceMemoryBytes = 32 * gib
         try await store.switchModel(to: profile)
-        store.simulatedMemoryCapGiB = 16
+        runtime.deviceMemoryBytes = 16 * gib
+        store.deviceMemoryBytes = 16 * gib
         await #expect(throws: rejection) {
             try await store.loadModel(.init(directoryURL: URL(fileURLWithPath: "/tmp/models"), modelFilename: "35B.gguf", params: store.params))
         }
@@ -283,7 +289,8 @@ struct MultiModelAndTelemetryTests {
     @Test func turnStreamingCancellationPreservesPartialReplyWithoutUpdatingBenchmarks() async throws {
         let runtime = FakeAssistantRuntime()
         let store = DuplexSessionStore(runtime: runtime, mediaHost: FakeMediaHost(),
-                                       platformVerified: runtime.capabilities, simulatedMemoryCapGiB: 16)
+                                       platformVerified: runtime.capabilities,
+                                       deviceMemoryBytes: 16 * UnifiedMemoryEstimator.bytesPerGiB)
         try await store.switchModel(to: ModelCatalog.text15B)
         #expect(store.benchmarks[ModelCatalog.text15B.id] == nil && store.telemetryHistory.isEmpty)
 
@@ -309,8 +316,9 @@ struct MultiModelAndTelemetryTests {
     }
 
     @Test func timelineInterleavesLiveAndTurnChronologicallyAndTracksTelemetrySource() async throws {
-        let runtime = SimulationRuntime()
-        let store = DuplexSessionStore(runtime: runtime, mediaHost: FakeMediaHost(), simulatedMemoryCapGiB: 32)
+        let runtime = SimulationRuntime(deviceMemoryBytes: 32 * UnifiedMemoryEstimator.bytesPerGiB)
+        let store = DuplexSessionStore(runtime: runtime, mediaHost: FakeMediaHost(), platformVerified: runtime.capabilities,
+                                       deviceMemoryBytes: 32 * UnifiedMemoryEstimator.bytesPerGiB)
         try await store.switchModel(to: ModelCatalog.omni45)
         try await store.startLiveSession()
         runtime.onEvent?(.decision(kind: .speak, text: "第一段语音", kv: nil, metrics: .init(msApm: 22, msUnitWall: 210), unitSeq: 1, epoch: 0))

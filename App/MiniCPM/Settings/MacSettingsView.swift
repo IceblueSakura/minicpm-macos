@@ -78,7 +78,7 @@ struct MacSettingsView: View {
             companion.autoShowInBackground = next
         }
         .onChange(of: prefs.preventDisplaySleepDuringLive) { _, next in
-            lifecycleMonitor.preventDisplaySleep = !workspace.isSimulation && next
+            lifecycleMonitor.preventDisplaySleep = next
         }
         .onChange(of: prefs.effectiveLiveSystemPrompt) { _, next in
             store.customSystemPrompt = next
@@ -93,12 +93,12 @@ struct MacSettingsView: View {
             if prefs.idleTimeoutSeconds != next { prefs.idleTimeoutSeconds = next }
         }
         .onChange(of: store.preset) { _, next in
-            if !(store.runtime is SimulationRuntime), prefs.preset != next {
+            if prefs.preset != next {
                 prefs.preset = next
             }
         }
         .onChange(of: store.params) { _, next in
-            if !(store.runtime is SimulationRuntime), prefs.tuningParams != next {
+            if prefs.tuningParams != next {
                 prefs.tuningParams = next
             }
         }
@@ -151,7 +151,6 @@ struct MacSettingsView: View {
                 prefs: prefs,
                 store: store,
                 savedModels: savedModels,
-                isSimulation: workspace.isSimulation,
                 onDeleteConversation: { try workspace.deleteConversation($0, immediately: true) },
                 onClearAllConversations: clearAllConversations,
                 onResetAllSettings: resetAllSettings
@@ -227,10 +226,8 @@ struct MacSettingsView: View {
         store.customSystemPrompt = prefs.effectiveLiveSystemPrompt
         store.offlineMode = prefs.offlineMode
         store.backupOn = prefs.iCloudSyncEnabled
-        if !(store.runtime is SimulationRuntime) {
-            store.restoreSavedTuning(preset: prefs.preset, params: prefs.tuningParams)
-        }
+        store.restoreSavedTuning(preset: prefs.preset, params: prefs.tuningParams)
         companion.autoShowInBackground = prefs.autoShowCompanionInBackground
-        lifecycleMonitor.preventDisplaySleep = !workspace.isSimulation && prefs.preventDisplaySleepDuringLive
+        lifecycleMonitor.preventDisplaySleep = prefs.preventDisplaySleepDuringLive
     }
 }

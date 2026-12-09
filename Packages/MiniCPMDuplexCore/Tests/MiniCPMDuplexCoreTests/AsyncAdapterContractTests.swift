@@ -226,7 +226,8 @@ struct AsyncAdapterContractTests {
 
     @Test func switchModelUnloadsLoadedBundleBeforeSelectingNewProfile() async throws {
         let runtime = AsyncDelayedRuntime()
-        let store = DuplexSessionStore(runtime: runtime, mediaHost: FakeMediaHost(), platformVerified: runtime.capabilities, simulatedMemoryCapGiB: 32)
+        let store = DuplexSessionStore(runtime: runtime, mediaHost: FakeMediaHost(), platformVerified: runtime.capabilities,
+                                       deviceMemoryBytes: 32 * UnifiedMemoryEstimator.bytesPerGiB)
         try await store.loadModel(.init(directoryURL: URL(fileURLWithPath: "/tmp/m"),
                                         modelFilename: "MiniCPM-o-4_5-Q4_K_M.gguf", params: store.params))
         try await store.switchModel(to: ModelCatalog.text15B)

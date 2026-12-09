@@ -1,6 +1,7 @@
 import AppKit
 import MiniCPMDesign
 import MiniCPMDuplexCore
+import MiniCPMDuplexUI
 import SwiftUI
 
 struct MacMenuBarView: View {
@@ -73,9 +74,12 @@ struct MacMenuBarView: View {
                 NSApp.activate()
             }
 
-            row("诊断与性能", systemImage: "chart.xyaxis.line", shortcut: "⌥⌘P") {
+            let load = InstrumentText.loadSummary(in: store)
+            row("诊断与性能", shortcut: "⌥⌘P", action: {
                 openWindow(id: "performance-monitor")
                 NSApp.activate()
+            }) {
+                LoadGaugeSymbol(fraction: load.fraction, severity: load.severity)
             }
 
             row("释放内存", systemImage: "memorychip") {
@@ -125,8 +129,7 @@ struct MacMenuBarView: View {
                         Text("App \(memorySize(bytes))")
                     }
                     if let bytes = footprint.helperBytes {
-                        let label = store.runtime is SimulationRuntime ? "模拟 Helper" : "Helper"
-                        Text("\(label) \(memorySize(bytes))")
+                        Text("Helper \(memorySize(bytes))")
                     }
                 }
                 .font(.caption.monospacedDigit())
@@ -141,10 +144,20 @@ struct MacMenuBarView: View {
         shortcut: String? = nil,
         action: @escaping () -> Void
     ) -> some View {
+        row(title, shortcut: shortcut, action: action) {
+            Image(systemName: systemImage)
+        }
+    }
+
+    private func row<Icon: View>(
+        _ title: LocalizedStringKey,
+        shortcut: String? = nil,
+        action: @escaping () -> Void,
+        @ViewBuilder icon: () -> Icon
+    ) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Label(title, systemImage: systemImage)
-                    .labelStyle(MenuRowLabelStyle())
+                MenuRowLabel(title: title, icon: icon())
                 Spacer(minLength: 16)
                 if let shortcut {
                     Text(verbatim: shortcut).foregroundStyle(.secondary)
@@ -155,14 +168,16 @@ struct MacMenuBarView: View {
     }
 }
 
-/// Aligns row titles on one leading edge regardless of SF Symbol widths, like native menus.
-private struct MenuRowLabelStyle: LabelStyle {
+/// Aligns row titles on one leading edge regardless of icon widths, like native menus.
+private struct MenuRowLabel<Icon: View>: View {
     @ScaledMetric(relativeTo: .body) private var iconColumn: CGFloat = 18
+    let title: LocalizedStringKey
+    let icon: Icon
 
-    func makeBody(configuration: Configuration) -> some View {
+    var body: some View {
         HStack(spacing: 8) {
-            configuration.icon.frame(width: iconColumn)
-            configuration.title
+            icon.frame(width: iconColumn)
+            Text(title)
         }
     }
 }

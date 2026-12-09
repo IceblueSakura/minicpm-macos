@@ -291,8 +291,8 @@ final class AppPreferences {
         let savedAppLock = defaults?.object(forKey: Keys.appLockEnabled) as? Bool ?? false
         self.appLockEnabled = savedAppLock
         self.appLockTimeoutMinutes = defaults?.object(forKey: Keys.appLockTimeoutMinutes) as? Int ?? 5
-        // The lock screen has no LocalAuthentication yet; only the review flag shows it, never a saved preference.
-        self.isAppLocked = launch.contains("-locked")
+        // The lock screen has no LocalAuthentication yet; never restore a persisted lock at launch.
+        self.isAppLocked = false
         self.retainUserMicAudio = defaults?.object(forKey: Keys.retainUserMicAudio) as? Bool ?? true
         self.retainModelVoiceAudio = defaults?.object(forKey: Keys.retainModelVoiceAudio) as? Bool ?? true
         self.retainSystemCoListenAudio = defaults?.object(forKey: Keys.retainSystemCoListenAudio) as? Bool ?? true
@@ -315,7 +315,7 @@ final class AppPreferences {
     }
 
     func claimModelAutoloadOnLaunch(store: DuplexSessionStore, hasSavedDirectory: Bool) -> Bool {
-        modelAutoloadGate.claim(isSimulation: store.runtime is SimulationRuntime, enabled: autoLoadLastModelOnLaunch,
+        modelAutoloadGate.claim(enabled: autoLoadLastModelOnLaunch,
                                 hasSavedDirectory: hasSavedDirectory, bundleState: store.bundleState)
     }
 
@@ -402,52 +402,22 @@ struct MiniCPMApp: App {
     @State private var companion = MacCompanionPanelController()
     @State private var lifecycleMonitor = MacSystemLifecycleMonitor()
     @State private var settingsRouter = SettingsNavigationRouter()
-    @State private var showcase: ReviewShowcaseState
     @State private var showsMenuBarItem = true
     @State private var redactionWindowPinned = true
 
     init() {
         let launch = LaunchArguments()
-        let isSimulation = launch.contains("-sim") || launch.contains("-fake")
-        let defaults: UserDefaults? = isSimulation ? nil : .standard
-        let initialPrefs = AppPreferences(launch: launch, defaults: defaults)
+        let initialPrefs = AppPreferences(launch: launch, defaults: .standard)
         _prefs = State(initialValue: initialPrefs)
-        _savedModels = State(initialValue: SavedModelDirectoryStore(defaults: defaults))
-        _showcase = State(initialValue: ReviewShowcaseState(enabled: isSimulation))
+        _savedModels = State(initialValue: SavedModelDirectoryStore(defaults: .standard))
 
         let initialCompanion = MacCompanionPanelController()
         initialCompanion.autoShowInBackground = initialPrefs.autoShowCompanionInBackground
         _companion = State(initialValue: initialCompanion)
 
         let initialMonitor = MacSystemLifecycleMonitor()
-        initialMonitor.preventDisplaySleep = !isSimulation && initialPrefs.preventDisplaySleepDuringLive
+        initialMonitor.preventDisplaySleep = initialPrefs.preventDisplaySleepDuringLive
         _lifecycleMonitor = State(initialValue: initialMonitor)
-
-        if isSimulation {
-            let sim = SimulationRuntime()
-            if let name = launch.flagValue("-model") {
-                sim.selectedModel = ModelCatalog.all.first { $0.id == name } ?? Self.simulationModelAlias(name)
-            }
-            let createdStore = DuplexSessionStore(
-                runtime: sim,
-                mediaHost: FakeMediaHost(),
-                simulatedMemoryCapGiB: launch.contains("-cap16") ? 16 : nil
-            )
-            createdStore.showsTechInfo = initialPrefs.savedShowsTechInfo()
-            createdStore.idleTimeoutSeconds = initialPrefs.idleTimeoutSeconds
-            createdStore.customSystemPrompt = initialPrefs.effectiveLiveSystemPrompt
-            createdStore.offlineMode = initialPrefs.offlineMode
-            createdStore.backupOn = initialPrefs.iCloudSyncEnabled
-            initialMonitor.hardwareProbe.startObserving(store: createdStore)
-            sim.seedShowcaseHistory(into: createdStore)
-            let controller = MacWorkspaceController(store: createdStore)
-            do { try controller.seedSimulation(sim) } catch {
-                logger.error("Unable to seed simulation media: \(error.localizedDescription, privacy: .private)")
-            }
-            _workspace = State(initialValue: controller)
-            _store = State(initialValue: createdStore)
-            return
-        }
 
         let adapter = OmniDuplexAdapter()
         let conversationsDirectory = MacDesktopActions.conversationsDirectory()
@@ -478,18 +448,6 @@ struct MiniCPMApp: App {
         _store = State(initialValue: createdStore)
     }
 
-    private static func simulationModelAlias(_ name: String) -> ModelProfile {
-        switch name.lowercased() {
-        case "omni": ModelCatalog.omni45
-        case "text", "15b": ModelCatalog.text15B
-        case "ocr": ModelCatalog.ocr10
-        case "sala": ModelCatalog.sala9B
-        case "vision1b", "1b": ModelCatalog.vision1B
-        case "vision35b", "35b": ModelCatalog.vision35B
-        default: ModelCatalog.omni45
-        }
-    }
-
     var body: some Scene {
         Window("Sideband", id: "main") {
             MacMainWindowView(
@@ -499,8 +457,7 @@ struct MiniCPMApp: App {
                 savedModels: savedModels,
                 companion: companion,
                 workspace: workspace,
-                settingsRouter: settingsRouter,
-                showcase: showcase
+                settingsRouter: settingsRouter
             )
             .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance)
             .onChange(of: prefs.keepInMenuBar, initial: true) { _, keeps in
@@ -517,7 +474,7 @@ struct MiniCPMApp: App {
                 companion.autoShowInBackground = next
             }
             .onChange(of: prefs.preventDisplaySleepDuringLive, initial: true) { _, next in
-                lifecycleMonitor.preventDisplaySleep = !workspace.isSimulation && next
+                lifecycleMonitor.preventDisplaySleep = next
             }
             .onChange(of: prefs.effectiveLiveSystemPrompt, initial: true) { _, next in
                 store.customSystemPrompt = next
@@ -532,17 +489,16 @@ struct MiniCPMApp: App {
                 if prefs.idleTimeoutSeconds != next { prefs.idleTimeoutSeconds = next }
             }
             .onChange(of: store.preset) { _, next in
-                if !(store.runtime is SimulationRuntime), prefs.preset != next {
+                if prefs.preset != next {
                     prefs.preset = next
                 }
             }
             .onChange(of: store.params) { _, next in
-                if !(store.runtime is SimulationRuntime), prefs.tuningParams != next {
+                if prefs.tuningParams != next {
                     prefs.tuningParams = next
                 }
             }
             .onChange(of: store.lifecycle, initial: true) { _, next in
-                guard !workspace.isSimulation else { return }
                 lifecycleMonitor.startObserving(store: store)
                 lifecycleMonitor.syncSleepAssertion(isActive: next == .active)
             }

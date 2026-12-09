@@ -5,6 +5,7 @@
 - **产品定位、交互规范与 DTCG 权威源**：[`../minicpm-design/README.md`](../minicpm-design/README.md)（全仓唯一产品事实源，不在本仓重复抄写产品规则与不变式条文）；
 - **全双工多模态引擎内核**：[`../omni-duplex/README.md`](../omni-duplex/README.md)（通过 `vendor/omni-duplex` Submodule 锁版接入）；
 - **工程实现现状、UI 悬空接线对照、Spike 路线与引擎反馈台账**：[集成路线、实现现状与反馈闭环](docs/integration-and-roadmap.md)。
+- **功能缺口与下一步补全清单**：[功能缺口台账](docs/feature-gaps.md)。
 
 ---
 
@@ -16,7 +17,7 @@
 |---|---|---|---|
 | `vendor/omni-duplex` | Git Submodule：钉死 `OmniSessionHost` Swift API、`Helper.entitlements` 与 `stage-macos-helper.cmake` | 仅由 [OmniDuplexAdapter.swift](App/MiniCPM/Adapter/OmniDuplexAdapter.swift) 引用 | 由本仓使用反馈按里程碑显式 bump SHA |
 | `Packages/MiniCPMDesign` | 纯视觉地基：`3 档表面 × 4 档模型强调色` `Colors.xcassets`、`ThemeEnvironment`、`BrandMark`、`DualTrackWaveformView`、`FontRegistry` | 零业务与引擎依赖；由 `scripts/sync-tokens.sh` 单向同步 | `swift build --package-path Packages/MiniCPMDesign` |
-| `Packages/MiniCPMDuplexCore` | 纯 Swift 规则与状态机：`ModelCatalog`、`I1–I12`/`L1–L5` 状态与预算估算、`AssistantRuntime` / `MediaHost` 协议与 `SimulationRuntime` | 零 SwiftUI、零硬件、零 `OmniSessionHost` | `swift test --package-path Packages/MiniCPMDuplexCore` |
+| `Packages/MiniCPMDuplexCore` | 纯 Swift 规则与状态机：`ModelCatalog`、`I1–I12`/`L1–L5` 状态与预算估算、`AssistantRuntime` / `MediaHost` 协议与 `DuplexSessionStore` | 零 SwiftUI、零硬件、零 `OmniSessionHost`（测试替身仅位于 `Tests/`） | `swift test --package-path Packages/MiniCPMDuplexCore` |
 | `Packages/MiniCPMMacMedia` | 纯 macOS 硬件媒体宿主：`AVAudioEngine` / `VoiceProcessingIO` AEC、CoreAudio 路由（`L3`）、采集真相（`L1`）、双轨录播（`I9`/`I5` 旁路）、离线 `SpeechAnalyzer` | 仅依赖 `MiniCPMDuplexCore` | `swift test --package-path Packages/MiniCPMMacMedia` 与 `mac-media-probe` |
 | `Packages/MiniCPMDuplexUI` | 单一 SwiftUI 视图层：精简状态与捕获 HUD、独立隐私脱敏视图、极简圈注、极简双栏主窗流与控制条、统一 `⌥⌘P` 诊断与性能窗、就绪状态点与低显著度 `⌘K` 模型面板、Markdown 渲染 | 仅依赖 `MiniCPMDesign` + `MiniCPMDuplexCore` | `swift build --package-path Packages/MiniCPMDuplexUI` |
 | `App/MiniCPM.xcodeproj` | 薄桌面外壳装配：主窗、`local-redaction` 独立 SwiftUI 浮动脱敏窗（`.windowLevel(.floating)`）、`performance-monitor`（`⌥⌘P`）、非抢焦 HUD `NSPanel`、`MenuBarExtra`、均衡 8 页 `Settings` 与打包 | 顶层唯一集成者 | `xcodebuild -project App/MiniCPM.xcodeproj -scheme MiniCPM -destination 'platform=macOS' analyze` |
@@ -39,7 +40,7 @@ bash scripts/sync-tokens.sh ../minicpm-design
 # 4. 命令行构建与静态分析主 App
 xcodebuild -project App/MiniCPM.xcodeproj -scheme MiniCPM -destination 'platform=macOS' analyze
 
-# 5. 免权重界面演示启动参数（构建后直接运行 Debug 包）
-#    -sim / -fake · -cap16 · -theme <id> · -appearance <system|light|dark> · -companion <collapsed|expanded> · -perf
-open ~/Library/Developer/Xcode/DerivedData/MiniCPM-*/Build/Products/Debug/MiniCPM.app --args -sim
+# 5. 构建并运行真实 Debug App（支持纯界面调试参数）
+#    -surface <id> · -accent-color <id> · -appearance <system|light|dark> · -companion <collapsed|expanded> · -perf · -onboarding
+open ~/Library/Developer/Xcode/DerivedData/MiniCPM-*/Build/Products/Debug/MiniCPM.app --args -appearance dark
 ```

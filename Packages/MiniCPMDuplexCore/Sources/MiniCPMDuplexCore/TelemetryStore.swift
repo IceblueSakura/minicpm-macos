@@ -127,13 +127,4 @@ public final class TelemetryStore {
             peakMemoryBytes: metrics.peakMemoryBytes
         )
     }
-
-    public func seedSimulationHistory(points: [TelemetryPoint], records: [ModelBenchmarkRecord]) {
-        guard telemetryHistory.isEmpty, benchmarks.isEmpty else { return }
-        telemetryHistory = Array(points.suffix(120))
-        if let first = telemetryHistory.first {
-            telemetryStart = first.timestamp.addingTimeInterval(-Double(first.elapsedSeconds))
-        }
-        benchmarks = Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0) })
-    }
 }

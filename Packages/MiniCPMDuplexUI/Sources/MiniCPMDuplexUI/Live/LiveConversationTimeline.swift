@@ -7,7 +7,6 @@ import SwiftUI
 struct LiveConversationTimeline: View {
     @Environment(\.minicpmTheme) private var theme
     let store: DuplexSessionStore
-    @Bindable var showcase: ReviewShowcaseState
     let onChooseModelDirectory: () -> Void
     let onOpenModelSwitcher: () -> Void
     let onQuoteText: (String) -> Void
@@ -25,6 +24,7 @@ struct LiveConversationTimeline: View {
 
     @State private var alternateReplies: [UUID: (modelName: String, text: String, showingAlternate: Bool)] = [:]
     @State private var hoveredMessageID: UUID?
+    @State private var hoveredTranscriptID: UUID?
 
     /// Per-message actions stay visible on the latest question/answer and reveal on hover elsewhere,
     /// so long histories are not a wall of buttons. They keep their space to avoid layout jumps.
@@ -33,12 +33,35 @@ struct LiveConversationTimeline: View {
         return Set([messages.last { $0.role == .user }?.id, messages.last { $0.role == .assistant }?.id].compactMap { $0 })
     }
 
+    private var latestTranscriptIDs: Set<UUID> {
+        let entries = store.transcript
+        let latestModel = entries.last {
+            if case .model(let text, _) = $0.kind { return !text.isEmpty }
+            return false
+        }?.id
+        let latestUser = entries.last {
+            switch $0.kind {
+            case .userSpeech(let text), .userNote(_, let text, _, _): return !text.isEmpty
+            case .model, .gap: return false
+            }
+        }?.id
+        return Set([latestModel, latestUser].compactMap { $0 })
+    }
+
     private func revealsActions(_ message: TurnMessage) -> Bool {
         hoveredMessageID == message.id || latestMessageIDs.contains(message.id)
     }
 
+    private func revealsTranscriptActions(_ entry: LiveTranscriptEntry) -> Bool {
+        hoveredTranscriptID == entry.id || latestTranscriptIDs.contains(entry.id)
+    }
+
     private func trackHover(_ message: TurnMessage, _ hovering: Bool) {
         if hovering { hoveredMessageID = message.id } else if hoveredMessageID == message.id { hoveredMessageID = nil }
+    }
+
+    private func trackTranscriptHover(_ entry: LiveTranscriptEntry, _ hovering: Bool) {
+        if hovering { hoveredTranscriptID = entry.id } else if hoveredTranscriptID == entry.id { hoveredTranscriptID = nil }
     }
 
     var body: some View {
@@ -51,39 +74,11 @@ struct LiveConversationTimeline: View {
 
         return LazyVStack(alignment: .leading, spacing: 16) {
             if store.timeline.isEmpty, !store.isLiveNonEnded { modelStatusHero }
-            ForEach(Array(store.timeline.enumerated()), id: \.element.id) { index, item in
+            ForEach(store.timeline) { item in
                 Group {
                     switch item {
                     case .turnMessage(let message):
-                        VStack(alignment: .leading, spacing: 10) {
-                            if message.role == .assistant, index == 1, showcase.showsDifferentiatedCards {
-                                ActionTraceGroupView(
-                                    summary: "已请 MiniCPM-V 4.7 看图 · 已参考个人偏好 · 已查阅较早对话",
-                                    steps: [
-                                        ("photo", "已请 MiniCPM-V 4.7 看图", "周四分组截图 + 指标附页"),
-                                        ("bookmark", "已参考个人偏好", "结论优先、简体中文输出"),
-                                        ("clock.arrow.circlepath", "已查阅较早对话", "参考了上周的同类复盘")
-                                    ]
-                                )
-                            }
-                            messageRow(message)
-                            if message.role == .assistant, index == 1, showcase.showsDifferentiatedCards {
-                                PreferenceInlineStrip(
-                                    preferenceText: $showcase.rememberedPreference,
-                                    isForgotten: $showcase.rememberedPreferenceForgotten
-                                )
-                                OCRConfidenceCallout()
-                                PersonalActionProposalCard(
-                                    selectedKind: $showcase.selectedProposalKind,
-                                    appliedUndoable: $showcase.proposalAppliedUndoable
-                                )
-                                WebSearchConfirmationCard(
-                                    query: "Apple Silicon macOS 26 Process Taps 功耗说明",
-                                    isOffline: store.offlineMode,
-                                    state: $showcase.webSearchState
-                                )
-                            }
-                        }
+                        messageRow(message)
                     case .liveEntry(let entry):
                         transcriptRow(entry, recording: entry.sessionID.flatMap { bySession[$0] }, isHighlighted: highlightedID == entry.id)
                     case .liveSessionCard(let recording):
@@ -133,7 +128,7 @@ struct LiveConversationTimeline: View {
                 }
                 if let onSelectPersona {
                     VStack(spacing: 6) {
-                        HStack(spacing: 6) {
+                        WrappingFlowLayout(spacing: 6, lineSpacing: 6, alignment: .center) {
                             ForEach(availablePersonaTitles, id: \.self) { title in
                                 let selected = activePersonaTitle == title
                                 Button(title) { onSelectPersona(title) }
@@ -162,7 +157,7 @@ struct LiveConversationTimeline: View {
     @ViewBuilder
     private var modelLoadButtons: some View {
         let importsOmni = store.selectedModel.id == ModelCatalog.omni45.id &&
-            store.capabilities.allows(.localDirectoryImport) && !(store.runtime is SimulationRuntime)
+            store.capabilities.allows(.localDirectoryImport)
         if importsOmni, let folder = savedModelFolderName, let loadSaved = onLoadSavedModel {
             HStack(spacing: 10) {
                 Button("载入上次模型（\(folder)）", action: loadSaved)
@@ -188,8 +183,7 @@ struct LiveConversationTimeline: View {
             conversationID: media.scope.conversationID,
             replay: replay,
             isLive: store.isLiveNonEnded,
-            showsTechInfo: store.showsTechInfo,
-            isSimulation: store.runtime is SimulationRuntime
+            showsTechInfo: store.showsTechInfo
         )
     }
 
@@ -299,16 +293,7 @@ struct LiveConversationTimeline: View {
 
                             Menu {
                                 Button("换用其他模型重新生成", systemImage: "arrow.triangle.2.circlepath") {
-                                    if store.runtime is SimulationRuntime {
-                                        let other = store.availableModels.first { $0.shortName != message.modelShortName } ?? ModelCatalog.text15B
-                                        alternateReplies[message.id] = (
-                                            modelName: other.shortName,
-                                            text: "【\(other.displayName) 对照重答】已按同一上下文复核：建议将周四异常波动拆成“首次唤起”与“多图复核”两组分别观测，并附带原图对比。",
-                                            showingAlternate: true
-                                        )
-                                    } else {
-                                        onOpenModelSwitcher()
-                                    }
+                                    onOpenModelSwitcher()
                                 }
                                 .disabled(store.isLiveNonEnded)
 
@@ -358,13 +343,19 @@ struct LiveConversationTimeline: View {
     private func transcriptRow(_ entry: LiveTranscriptEntry, recording: DualTrackRecordingRef?, isHighlighted: Bool) -> some View {
         switch entry.kind {
         case .model(let text, let interrupted):
+            let showsCopy = !text.isEmpty
+            let reveal = showsCopy && revealsTranscriptActions(entry)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text("Sideband · 实时").font(.caption.weight(.semibold)).foregroundStyle(theme.jade)
                     if interrupted { Text("被你打断").font(.caption2).foregroundStyle(theme.amber) }
                     timestamp(entry, recording: recording)
                     Spacer(minLength: 0)
-                    if !text.isEmpty { CopyReplyButton(text: text) }
+                    if showsCopy {
+                        CopyReplyButton(text: text)
+                            .opacity(reveal ? 1 : 0)
+                            .allowsHitTesting(reveal)
+                    }
                 }
                 MarkdownView(text: text, replyFont: replyFont, customReplyFontFamily: customReplyFontFamily)
             }
@@ -375,6 +366,13 @@ struct LiveConversationTimeline: View {
                         .strokeBorder(theme.jade.opacity(0.35), lineWidth: 0.5)
                 }
             }
+            .contentShape(.rect)
+            .onHover { trackTranscriptHover(entry, $0) }
+            .accessibilityAction(named: "复制这条消息") {
+                guard showsCopy else { return }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            }
         case .gap(let reason, let seconds):
             HStack(spacing: 8) {
                 SidebandHairline()
@@ -383,12 +381,12 @@ struct LiveConversationTimeline: View {
                 SidebandHairline()
             }
         case .userNote(let label, let text, let hasSnapshot, let asset):
-            userEntry(text, timestamp: timestamp(entry, recording: recording), isHighlighted: isHighlighted) {
+            userEntry(text, entry: entry, timestamp: timestamp(entry, recording: recording), isHighlighted: isHighlighted) {
                 Label(label, systemImage: hasSnapshot ? "photo" : "note.text").font(.caption2).foregroundStyle(theme.ink2)
                 if let asset { imageButton(asset) }
             }
         case .userSpeech(let text):
-            userEntry(text, timestamp: timestamp(entry, recording: recording), isHighlighted: isHighlighted) { EmptyView() }
+            userEntry(text, entry: entry, timestamp: timestamp(entry, recording: recording), isHighlighted: isHighlighted) { EmptyView() }
         }
     }
 
@@ -430,14 +428,21 @@ struct LiveConversationTimeline: View {
         }
     }
 
-    private func userEntry<Timestamp: View, Leading: View>(_ text: String, timestamp: Timestamp, isHighlighted: Bool,
+    private func userEntry<Timestamp: View, Leading: View>(_ text: String, entry: LiveTranscriptEntry,
+                                                          timestamp: Timestamp, isHighlighted: Bool,
                                                           @ViewBuilder leading: () -> Leading) -> some View {
-        VStack(alignment: .trailing, spacing: 5) {
+        let showsCopy = !text.isEmpty
+        let reveal = showsCopy && revealsTranscriptActions(entry)
+        return VStack(alignment: .trailing, spacing: 5) {
             leading()
             Text(text).font(.callout).foregroundStyle(theme.ink).textSelection(.enabled)
             HStack(spacing: 6) {
                 timestamp
-                if !text.isEmpty { CopyReplyButton(text: text) }
+                if showsCopy {
+                    CopyReplyButton(text: text)
+                        .opacity(reveal ? 1 : 0)
+                        .allowsHitTesting(reveal)
+                }
             }
         }
         .padding(10)
@@ -447,6 +452,13 @@ struct LiveConversationTimeline: View {
             if isHighlighted { bubble.fill(theme.jadeSoft.opacity(0.45)).strokeBorder(theme.jade.opacity(0.42), lineWidth: 0.75) }
         }
         .padding(4).frame(maxWidth: .infinity, alignment: .trailing)
+        .contentShape(.rect)
+        .onHover { trackTranscriptHover(entry, $0) }
+        .accessibilityAction(named: "复制这条消息") {
+            guard showsCopy else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        }
     }
 
     private func pauseLabel(_ reason: LivePauseReason) -> String {

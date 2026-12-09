@@ -64,29 +64,24 @@ public final class DuplexSessionStore {
         modelCapabilities: Set<RuntimeCapability>? = nil,
         platformVerified: Set<RuntimeCapability>? = nil,
         selectedModel: ModelProfile? = nil,
-        simulatedMemoryCapGiB: Int? = nil,
+        deviceMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
         conversationsDirectory: URL? = nil,
         undoDeletionDelay: Duration = DuplexSessionStore.defaultUndoDeletionDelay
     ) {
         self.runtime = runtime
         self.mediaHost = mediaHost
         self.undoDeletionDelay = undoDeletionDelay
-        let simulation = runtime as? SimulationRuntime
-        let profile = selectedModel ?? simulation?.selectedModel ?? ModelCatalog.omni45
-        let effectiveSimCap = simulatedMemoryCapGiB ?? simulation?.simulatedMemoryCapGiB
-        if let simulatedMemoryCapGiB { simulation?.simulatedMemoryCapGiB = simulatedMemoryCapGiB }
+        let profile = selectedModel ?? ModelCatalog.omni45
         let capIntersection = CapabilityIntersection(
             model: modelCapabilities ?? profile.capabilities,
             engine: runtime.capabilities,
-            platformVerified: platformVerified ?? simulation?.capabilities ?? [.liveVoice, .localDirectoryImport]
+            platformVerified: platformVerified ?? [.liveVoice, .localDirectoryImport]
         )
         self.modelSlot = ModelSlotController(
             selectedModel: profile,
             capabilities: capIntersection,
-            simulatedMemoryCapGiB: effectiveSimCap
-        ) { [weak runtime] cap in
-            (runtime as? SimulationRuntime)?.simulatedMemoryCapGiB = cap
-        }
+            deviceMemoryBytes: deviceMemoryBytes
+        )
         self.live = LiveDuplexController(
             hardwareCapture: mediaHost.captureTruth,
             outputRoute: mediaHost.currentOutputRoute
@@ -109,7 +104,10 @@ public final class DuplexSessionStore {
     public var availableModels: [ModelProfile] { modelSlot.availableModels }
     public var selectedModel: ModelProfile { modelSlot.selectedModel }
     public var residentModelIDs: Set<String> { modelSlot.residentModelIDs }
-    public var simulatedMemoryCapGiB: Int? { get { modelSlot.simulatedMemoryCapGiB } set { modelSlot.simulatedMemoryCapGiB = newValue } }
+    var deviceMemoryBytes: UInt64 {
+        get { modelSlot.deviceMemoryBytes }
+        set { modelSlot.deviceMemoryBytes = newValue }
+    }
     public var voiceState: VoiceRuntimeState? { modelSlot.voiceState }
     public var capabilityGapPrompt: CapabilityGapPrompt? { modelSlot.capabilityGapPrompt }
 
@@ -1052,11 +1050,6 @@ public final class DuplexSessionStore {
         mediaHost.onPlayedFramesAdvanced = { [weak self] seq, epoch, frames in
             self?.observePlayedFrames((seq, epoch, frames))
         }
-    }
-
-    func seedSimulationHistory(from simulation: SimulationRuntime, points: [TelemetryPoint], records: [ModelBenchmarkRecord]) {
-        guard runtime === simulation else { return }
-        telemetry.seedSimulationHistory(points: points, records: records)
     }
 
     private func handleRuntimeEvent(_ event: RuntimeEvent) {

@@ -19,7 +19,6 @@ struct WorkspaceReplayCard: View {
     let replay: WorkspaceReplayPresentation
     let isLive: Bool
     let showsTechInfo: Bool
-    let isSimulation: Bool
 
     private var active: RecordingPlaybackProgress? { replay.progress?.recordingID == recording.id ? replay.progress : nil }
     private var isPlaying: Bool { active?.isPlaying == true }
@@ -87,9 +86,8 @@ struct WorkspaceReplayCard: View {
                        summary.listenUnits.map { "倾听单元 \($0.formatted())" },
                        summary.listenWithTailUnits.map { "带尾音倾听 \($0.formatted())" },
                        summary.droppedTurns.map { "丢弃轮次 \($0.formatted())" }]
-        var fields = Array(metrics.compactMap { $0 }.prefix(3))
+        let fields = Array(metrics.compactMap { $0 }.prefix(3))
         guard !fields.isEmpty else { return nil }
-        if isSimulation { fields.insert("模拟", at: 0) }
         return fields.joined(separator: " · ")
     }
 

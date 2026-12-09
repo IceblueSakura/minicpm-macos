@@ -113,7 +113,6 @@ public struct ModelSwitcherSheet: View {
     private var supportedModels: [ModelProfile] { store.availableModels.filter(isEngineSupported) }
     private var unavailableModels: [ModelProfile] { store.availableModels.filter { !isEngineSupported($0) } }
     private var keyboardTargets: [ModelProfile] { supportedModels.filter { activation(for: $0) != nil } }
-    private var isSimulation: Bool { store.runtime is SimulationRuntime }
     private var preview: ModelProfile {
         store.availableModels.first { $0.id == (hoveredID ?? keyboardID) } ?? store.selectedModel
     }
@@ -146,11 +145,11 @@ public struct ModelSwitcherSheet: View {
         if store.isModelLoaded, store.residentModelIDs.contains(profile.id) { return .dismiss }
         let level = store.memoryFit(for: profile).level
         guard level == .fits || level == .tight else { return nil }
-        if !isSimulation, let files = localFiles[profile.id], directoryAccess.load != nil {
+        if let files = localFiles[profile.id], directoryAccess.load != nil {
             return .loadFiles(files)
         }
         // The real Omni adapter needs a directory, not a catalog profile command.
-        if profile.family == .omniDuplex, !isSimulation, !store.capabilities.engine.contains(.turnBasedText) {
+        if profile.family == .omniDuplex, !store.capabilities.engine.contains(.turnBasedText) {
             return canChooseDirectory ? .chooseDirectory : nil
         }
         return .switchProfile
@@ -166,11 +165,6 @@ public struct ModelSwitcherSheet: View {
             }
             Text("切换时保留当前对话与草稿。方向键选择，回车确认。")
                 .font(.callout).foregroundStyle(theme.ink2)
-            if isSimulation {
-                SimulationMemoryPicker(store: store, actualLabel: "实际内存")
-                    .frame(maxWidth: 250, alignment: .leading).disabled(isBusy)
-                    .onChange(of: store.simulatedMemoryCapGiB) { failure = nil }
-            }
             // Memory readings are technical small print; the plain list keeps the fit badge only.
             if store.showsTechInfo { ModelBudgetRuler(store: store, profile: preview) }
             modelList
@@ -291,7 +285,6 @@ public struct ModelSwitcherSheet: View {
     }
 
     private func fileStatus(_ profile: ModelProfile, available: Bool) -> String {
-        if isSimulation { return "演示数据 · 不读取磁盘" }
         switch localFiles[profile.id] {
         case .remembered(let folder, _): return "已就绪 · \(folder)"
         case .downloaded: return "已下载"
@@ -413,12 +406,11 @@ private struct ModelBudgetRuler: View {
         let fit = store.memoryFit(for: profile)
         let resident = InstrumentText.residentHelperBytes(for: store.selectedModel, in: store)
         let measured = InstrumentText.residentHelperBytes(for: profile, in: store)
-        let simulated = fit.breakdown.isSimulatedCap ? "模拟 " : ""
-        let previewLabel = measured.map { "\(store.runtime is SimulationRuntime ? "模拟" : "实测") \(InstrumentText.memory($0))" }
+        let previewLabel = measured.map { "实测 \(InstrumentText.memory($0))" }
             ?? "预计 \(InstrumentText.memory(fit.estimatedTotalBytes))"
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
-                Text("\(simulated)\(InstrumentText.gib(fit.deviceMemoryBytes)) · 安全上限 \(InstrumentText.gib(fit.safeBudgetBytes))")
+                Text("\(InstrumentText.gib(fit.deviceMemoryBytes)) · 安全上限 \(InstrumentText.gib(fit.safeBudgetBytes))")
                     .foregroundStyle(theme.ink2)
                 Spacer(minLength: 8)
                 Text(previewLabel).foregroundStyle(waterColor(fit.level))

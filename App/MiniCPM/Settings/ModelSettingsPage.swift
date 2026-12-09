@@ -9,9 +9,6 @@ struct ModelSettingsPage: View {
     @State private var switchingID: String?
     @State private var savedDirectorySize: DirectorySize = .estimating
     @State private var showAdvancedParams = false
-    @State private var simulatedDownloadProgress: [String: Double] = [:]
-    @State private var simulatedPausedIDs: Set<String> = []
-    @State private var simulatedVerifiedIDs: Set<String> = []
 
     @Bindable var prefs: AppPreferences
     @Bindable var store: DuplexSessionStore
@@ -46,44 +43,13 @@ struct ModelSettingsPage: View {
         (.turnBasedVisionDocs, "图片与文档理解")
     ]
 
-    private var isSimulation: Bool { store.runtime is SimulationRuntime }
-
-    private var supportedModels: [ModelProfile] {
-        store.availableModels.filter(isEngineSupported)
-    }
-
-    private var unavailableModels: [ModelProfile] {
-        store.availableModels.filter { !isEngineSupported($0) }
-    }
-
-    private var contextLengths: [Int] {
-        let standard = [2048, 4096, 8192, 16384, 32768, 65536, 131072]
-        return Set(standard.filter { $0 <= store.selectedModel.contextLengthMax } + [store.params.nCtx]).sorted()
-    }
-
-    private var bundleStatusText: String {
-        if store.pendingReloadRequired { return "需重载" }
-        switch store.bundleState {
-        case .unloaded: return "未加载"
-        case .loading(let stage, _): return RuntimeCopy.loadingStage(stage, technical: store.showsTechInfo)
-        case .loaded: return "已就绪"
-        case .unloading: return "释放中"
-        case .quarantined(_, let waiting): return waiting ? "正在重置服务" : "服务已重置"
-        case .failed: return "加载失败"
-        }
-    }
-
     var body: some View {
         Form {
             currentSlotSection
             catalogSection
-            if !isSimulation {
-                savedDirectorySection
-            }
+            savedDirectorySection
             routingAndPresetSection
-            if !isSimulation {
-                launchSection
-            }
+            launchSection
             collapsedAdvancedSection
         }
         .formStyle(.grouped)
@@ -115,11 +81,11 @@ struct ModelSettingsPage: View {
             }
             HStack(spacing: 10) {
                 // With a remembered folder, 更换目录… lives in that section instead.
-                if store.capabilities.allows(.localDirectoryImport), isSimulation || savedModels.savedInfo == nil {
+                if store.capabilities.allows(.localDirectoryImport), savedModels.savedInfo == nil {
                     Button("选择模型目录", action: onChooseModelDirectory)
                         .disabled(store.isLiveNonEnded || store.isGeneratingTurn || !store.canReloadOrStartModel)
                 }
-                if !isSimulation, savedModels.savedInfo != nil, !store.isModelLoaded {
+                if savedModels.savedInfo != nil, !store.isModelLoaded {
                     Button("载入上次模型", action: onLoadSavedModel)
                         .disabled(store.isLiveNonEnded || store.isGeneratingTurn || !store.canReloadOrStartModel)
                 }
@@ -195,11 +161,33 @@ struct ModelSettingsPage: View {
         }
     }
 
+    private var supportedModels: [ModelProfile] {
+        store.availableModels.filter(isEngineSupported)
+    }
+
+    private var unavailableModels: [ModelProfile] {
+        store.availableModels.filter { !isEngineSupported($0) }
+    }
+
+    private var contextLengths: [Int] {
+        let standard = [2048, 4096, 8192, 16384, 32768, 65536, 131072]
+        return Set(standard.filter { $0 <= store.selectedModel.contextLengthMax } + [store.params.nCtx]).sorted()
+    }
+
+    private var bundleStatusText: String {
+        if store.pendingReloadRequired { return "需重载" }
+        switch store.bundleState {
+        case .unloaded: return "未加载"
+        case .loading(let stage, _): return RuntimeCopy.loadingStage(stage, technical: store.showsTechInfo)
+        case .loaded: return "已就绪"
+        case .unloading: return "释放中"
+        case .quarantined(_, let waiting): return waiting ? "正在重置服务" : "服务已重置"
+        case .failed: return "加载失败"
+        }
+    }
+
     private var catalogSection: some View {
         Section {
-            if isSimulation {
-                SimulationMemoryPicker(store: store, actualLabel: "实际内存")
-            }
             ForEach(supportedModels) { profile in
                 catalogRow(profile, available: true)
             }
@@ -218,9 +206,6 @@ struct ModelSettingsPage: View {
         let fit = store.memoryFit(for: profile)
         let selected = store.selectedModel.id == profile.id
         let resident = store.residentModelIDs.contains(profile.id)
-        let needsSimulatedDownload = isSimulation && available && profile.family == .ocrDocs && !simulatedVerifiedIDs.contains(profile.id) && !selected
-        let progress = simulatedDownloadProgress[profile.id]
-        let isPaused = simulatedPausedIDs.contains(profile.id)
 
         HStack(spacing: 10) {
             Image(systemName: profile.family.symbolName)
@@ -249,25 +234,11 @@ struct ModelSettingsPage: View {
                         Text("运行中")
                             .font(.caption2)
                             .foregroundStyle(theme.jade)
-                    } else if simulatedVerifiedIDs.contains(profile.id) {
-                        Text("已校验")
-                            .font(.caption2)
-                            .foregroundStyle(theme.jade)
                     }
                 }
                 Text(profile.summary)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                if let progress {
-                    HStack(spacing: 8) {
-                        ProgressView(value: progress)
-                            .frame(maxWidth: 140)
-                        Text(isPaused ? "已暂停 · \(Int(progress * 100))%" : "下载中 · \(Int(progress * 100))%")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(isPaused ? theme.amber : theme.ink2)
-                    }
-                    .padding(.top, 2)
-                }
                 if store.showsTechInfo {
                     Text("\(profile.family.roleTitle) · \(profile.parameterLabel) · \(profile.quantizationLabel)")
                         .font(.caption2.monospacedDigit())
@@ -293,35 +264,6 @@ struct ModelSettingsPage: View {
                     } else if selected {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundStyle(theme.jade)
-                    } else if needsSimulatedDownload {
-                        if progress != nil {
-                            HStack(spacing: 4) {
-                                Button(isPaused ? "继续" : "暂停") {
-                                    if isPaused {
-                                        simulatedPausedIDs.remove(profile.id)
-                                        simulatedDownloadProgress[profile.id] = min(0.92, (simulatedDownloadProgress[profile.id] ?? 0.62) + 0.25)
-                                    } else {
-                                        simulatedPausedIDs.insert(profile.id)
-                                    }
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-
-                                Button("校验") {
-                                    simulatedDownloadProgress.removeValue(forKey: profile.id)
-                                    simulatedPausedIDs.remove(profile.id)
-                                    simulatedVerifiedIDs.insert(profile.id)
-                                }
-                                .minicpmProminentPill()
-                                .controlSize(.small)
-                            }
-                        } else {
-                            Button("下载") {
-                                simulatedDownloadProgress[profile.id] = 0.62
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
                     } else {
                         Button("切换") {
                             switchModel(profile)
@@ -491,10 +433,6 @@ struct ModelSettingsPage: View {
                     if tech {
                         Divider()
 
-                        LabeledContent("运行模式") {
-                            Text(store.runtime is SimulationRuntime ? "演示模式" : "标准模式")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
                         ForEach(Self.auditedCapabilities, id: \.capability) { item in
                             let ready = store.capabilities.allows(item.capability)
                             LabeledContent(item.label) {

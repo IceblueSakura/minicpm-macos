@@ -113,13 +113,17 @@ public struct LocalRedactionView: View {
         }
         .fileImporter(isPresented: $showsImagePicker, allowedContentTypes: [.image], allowsMultipleSelection: false) { result in
             if case .success(let urls) = result, let url = urls.first {
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                if let img = NSImage(contentsOf: url) {
-                    selectedImage = img
-                    masks = []
-                    statusBanner = "已载入图片，导出前不会改动原图。"
-                }
+                loadImageFile(url)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard mode == .image, let url = urls.first else { return false }
+            return loadImageFile(url)
+        }
+        .background {
+            WorkspaceImagePaste(composerHasFocus: mode == .image) { bytes in
+                guard mode == .image else { return false }
+                return loadImageData(bytes, banner: "已从剪贴板载入图片，导出前不会改动原图。")
             }
         }
     }
@@ -172,11 +176,6 @@ public struct LocalRedactionView: View {
                     .font(.caption)
                     .foregroundStyle(theme.ink2)
                 Spacer()
-                Button("填入示例") {
-                    sourceText = "联系人：张某 13812345678，邮箱 zhang@example.com，证件 110101199001011234，主机 192.168.10.24，路径 /Users/sakura/Documents/合同.pdf，密钥 sk-demo1234567890abcdef。"
-                    applyLocalTextRedaction()
-                }
-                .minicpmSecondaryPill()
                 Button("执行脱敏") {
                     applyLocalTextRedaction()
                 }
@@ -289,10 +288,6 @@ public struct LocalRedactionView: View {
             HStack(spacing: 8) {
                 Button("选取图片") { showsImagePicker = true }
                     .buttonStyle(.bordered)
-                Button("自动识别") {
-                    statusBanner = "自动识别暂未开放，可以在图片上拖动来添加遮罩。"
-                }
-                .buttonStyle(.bordered)
                 Button("撤销") {
                     if !masks.isEmpty { masks.removeLast() }
                 }
@@ -310,41 +305,41 @@ public struct LocalRedactionView: View {
                         Image(nsImage: selectedImage)
                             .resizable()
                             .scaledToFit()
-                    } else {
-                        sampleImageCanvas
-                    }
 
-                    ForEach(masks) { item in
-                        let rect = denormalize(item.normalizedRect, in: proxy.size)
-                        Rectangle()
-                            .fill(Color.black)
-                            .frame(width: rect.width, height: rect.height)
-                            .overlay(alignment: .topTrailing) {
-                                Button {
-                                    masks.removeAll { $0.id == item.id }
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .font(.caption)
-                                        .foregroundStyle(.white, Color.black.opacity(0.75))
+                        ForEach(masks) { item in
+                            let rect = denormalize(item.normalizedRect, in: proxy.size)
+                            Rectangle()
+                                .fill(Color.black)
+                                .frame(width: rect.width, height: rect.height)
+                                .overlay(alignment: .topTrailing) {
+                                    Button {
+                                        masks.removeAll { $0.id == item.id }
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .font(.caption)
+                                            .foregroundStyle(.white, Color.black.opacity(0.75))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .padding(3)
                                 }
-                                .buttonStyle(.plain)
-                                .padding(3)
-                            }
-                            .position(x: rect.midX, y: rect.midY)
-                    }
+                                .position(x: rect.midX, y: rect.midY)
+                        }
 
-                    if let start = dragStart, let current = dragCurrent {
-                        let rect = CGRect(x: min(start.x, current.x),
-                                          y: min(start.y, current.y),
-                                          width: abs(current.x - start.x),
-                                          height: abs(current.y - start.y))
-                        Rectangle()
-                            .fill(Color.black.opacity(0.6))
-                            .overlay {
-                                Rectangle().strokeBorder(theme.cinnabar, lineWidth: max(1, 1 / max(displayScale, 1)))
-                            }
-                            .frame(width: rect.width, height: rect.height)
-                            .position(x: rect.midX, y: rect.midY)
+                        if let start = dragStart, let current = dragCurrent {
+                            let rect = CGRect(x: min(start.x, current.x),
+                                              y: min(start.y, current.y),
+                                              width: abs(current.x - start.x),
+                                              height: abs(current.y - start.y))
+                            Rectangle()
+                                .fill(Color.black.opacity(0.6))
+                                .overlay {
+                                    Rectangle().strokeBorder(theme.cinnabar, lineWidth: max(1, 1 / max(displayScale, 1)))
+                                }
+                                .frame(width: rect.width, height: rect.height)
+                                .position(x: rect.midX, y: rect.midY)
+                        }
+                    } else {
+                        emptyImageCanvas
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -353,10 +348,16 @@ public struct LocalRedactionView: View {
                 .gesture(
                     DragGesture(minimumDistance: 6)
                         .onChanged { value in
+                            guard selectedImage != nil else { return }
                             if dragStart == nil { dragStart = value.startLocation }
                             dragCurrent = value.location
                         }
                         .onEnded { value in
+                            guard selectedImage != nil else {
+                                dragStart = nil
+                                dragCurrent = nil
+                                return
+                            }
                             let rect = CGRect(
                                 x: min(value.startLocation.x, value.location.x),
                                 y: min(value.startLocation.y, value.location.y),
@@ -377,37 +378,31 @@ public struct LocalRedactionView: View {
                 )
             }
 
-            Text("拖拽矩形可手动增删实心遮罩；导出时自动合成遮罩并剥离 EXIF / GPS 元数据。")
+            Text("选取、拖入或按 ⌘V 粘贴图片后，拖拽矩形可增删实心遮罩；导出时自动合成遮罩并剥离 EXIF / GPS 元数据。")
                 .font(.caption2)
                 .foregroundStyle(theme.ink3)
         }
     }
 
-    private var sampleImageCanvas: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("报销票据示例图（可在上方拖拽新增实心遮罩）")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(theme.ink2)
-                Spacer()
-                Text("EXIF: 待剥离")
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(theme.ink3)
-            }
-            SidebandHairline()
-            Text("收款人：李某   账号：6222 **** **** 8842")
-                .font(.callout.monospaced())
-            Text("开票单位：示例科技有限公司   税号：91110108MA00XXXX12")
-                .font(.callout.monospaced())
-            Text("金额合计：¥ 1,280.00   日期：2026-12-08")
-                .font(.callout.monospaced())
+    private var emptyImageCanvas: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "photo.badge.plus")
+                .font(.title2)
+                .foregroundStyle(theme.ink3)
+            Text("选取、拖入图片，或按 ⌘V 粘贴剪贴板图片")
+                .font(.callout)
+                .foregroundStyle(theme.ink2)
+            Button("选取图片") { showsImagePicker = true }
+                .minicpmSecondaryPill()
+                .controlSize(.small)
         }
         .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var footerActions: some View {
-        HStack(spacing: 10) {
+        let canExport = (mode == .text && !redactedText.isEmpty) || (mode == .image && selectedImage != nil)
+        return HStack(spacing: 10) {
             Spacer()
             Button("关闭") { closeWindow() }
                 .minicpmSecondaryPill()
@@ -415,11 +410,11 @@ public struct LocalRedactionView: View {
 
             Button(mode == .text ? "复制脱敏内容" : "复制脱敏图片") { copyRedacted() }
                 .minicpmSecondaryPill()
-                .disabled(mode == .text && redactedText.isEmpty)
+                .disabled(!canExport)
 
             Button("另存脱敏副本") { saveRedactedCopy() }
                 .minicpmProminentPill()
-                .disabled(mode == .text && redactedText.isEmpty)
+                .disabled(!canExport)
         }
         .controlSize(.regular)
     }
@@ -555,6 +550,35 @@ public struct LocalRedactionView: View {
         } catch {
             statusBanner = "保存失败：\(error.localizedDescription)"
         }
+    }
+
+    @discardableResult
+    private func loadImageFile(_ url: URL) -> Bool {
+        guard url.isFileURL else { return false }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let values = try? url.resourceValues(forKeys: [.contentTypeKey, .isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true,
+              values.contentType?.conforms(to: .image) == true,
+              let data = try? Data(contentsOf: url) else {
+            statusBanner = "无法读取该图片文件，请选择常规图片。"
+            return false
+        }
+        return loadImageData(data, banner: "已载入图片，导出前不会改动原图。")
+    }
+
+    @discardableResult
+    private func loadImageData(_ data: Data, banner: String) -> Bool {
+        guard let img = NSImage(data: data) else {
+            statusBanner = "无法解析图片内容，请重试。"
+            return false
+        }
+        selectedImage = img
+        masks = []
+        dragStart = nil
+        dragCurrent = nil
+        statusBanner = banner
+        return true
     }
 
     private func denormalize(_ normalized: CGRect, in size: CGSize) -> CGRect {

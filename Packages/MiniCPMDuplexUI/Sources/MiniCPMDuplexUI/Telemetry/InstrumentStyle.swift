@@ -90,12 +90,11 @@ public enum InstrumentText {
     @MainActor
     public static func modelMemoryLabel(for profile: ModelProfile, fit: MemoryFitAssessment, in store: DuplexSessionStore) -> String {
         guard let bytes = residentHelperBytes(for: profile, in: store) else { return "预估 \(memory(fit.estimatedTotalBytes))" }
-        return "\(store.runtime is SimulationRuntime ? "模拟" : "实测") \(memory(bytes))"
+        return "实测 \(memory(bytes))"
     }
 
-    static func processFootprintTitle(isSimulation: Bool, showsTechInfo: Bool) -> String {
-        if isSimulation { return "模拟进程占用" }
-        return showsTechInfo ? "实测进程占用 · phys_footprint" : "实测进程占用"
+    static func processFootprintTitle(showsTechInfo: Bool) -> String {
+        showsTechInfo ? "实测进程占用 · phys_footprint" : "实测进程占用"
     }
 }
 
@@ -142,30 +141,6 @@ public struct MemoryFitBadge: View {
             .padding(.horizontal, 7).padding(.vertical, 3)
             .background(theme.sunken, in: .capsule)
             .help(fit.summaryText)
-    }
-}
-
-public struct SimulationMemoryPicker: View {
-    @Bindable var store: DuplexSessionStore
-    let actualLabel: String
-
-    public init(store: DuplexSessionStore, actualLabel: String) {
-        self.store = store
-        self.actualLabel = actualLabel
-    }
-
-    public var body: some View {
-        if store.runtime is SimulationRuntime {
-            Picker("内存预算", selection: $store.simulatedMemoryCapGiB) {
-                Text(actualLabel).tag(nil as Int?)
-                Text("模拟 16 GiB").tag(16 as Int?)
-                if let cap = store.simulatedMemoryCapGiB, cap != 16 {
-                    Text("模拟 \(cap) GiB").tag(cap as Int?)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-        }
     }
 }
 

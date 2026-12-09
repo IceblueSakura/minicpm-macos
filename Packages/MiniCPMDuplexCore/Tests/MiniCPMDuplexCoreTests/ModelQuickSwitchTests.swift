@@ -5,14 +5,14 @@ import Testing
 struct ModelQuickSwitchTests {
     @Test func memoryRulerUsesEffectiveCapacityAndClampsThePhysicalScale() {
         let gib: UInt64 = 1 << 30
-        let real = UnifiedMemoryEstimator.assess(profile: ModelCatalog.omni45, deviceMemoryBytes: 32 * gib)
-        let simulated = UnifiedMemoryEstimator.assess(profile: ModelCatalog.omni45, deviceMemoryBytes: 32 * gib, simulatedMemoryCapGiB: 16)
-        #expect(real.deviceMemoryBytes == 32 * gib)
-        #expect(simulated.deviceMemoryBytes == 16 * gib && simulated.breakdown.isSimulatedCap)
-        #expect(abs(real.deviceFraction(for: real.safeBudgetBytes) - 0.70) < 0.000_001)
-        #expect(abs(simulated.deviceFraction(for: simulated.safeBudgetBytes) - 0.65) < 0.000_001)
-        #expect(simulated.deviceFraction(for: 4 * gib) == 0.25)
-        #expect(simulated.deviceFraction(for: 40 * gib) == 1)
+        let thirtyTwo = UnifiedMemoryEstimator.assess(profile: ModelCatalog.omni45, deviceMemoryBytes: 32 * gib)
+        let sixteen = UnifiedMemoryEstimator.assess(profile: ModelCatalog.omni45, deviceMemoryBytes: 16 * gib)
+        #expect(thirtyTwo.deviceMemoryBytes == 32 * gib)
+        #expect(sixteen.deviceMemoryBytes == 16 * gib)
+        #expect(abs(thirtyTwo.deviceFraction(for: thirtyTwo.safeBudgetBytes) - 0.70) < 0.000_001)
+        #expect(abs(sixteen.deviceFraction(for: sixteen.safeBudgetBytes) - 0.65) < 0.000_001)
+        #expect(sixteen.deviceFraction(for: 4 * gib) == 0.25)
+        #expect(sixteen.deviceFraction(for: 40 * gib) == 1)
         let unavailable = UnifiedMemoryEstimator.assess(profile: ModelCatalog.omni45, deviceMemoryBytes: 0)
         #expect(unavailable.deviceFraction(for: gib) == 0)
     }
@@ -36,12 +36,12 @@ struct ModelQuickSwitchTests {
 
     @Test func eligibleLocalStartupCanOnlyClaimOneLoad() {
         var gate = ModelLaunchAutoloadGate()
-        let first = gate.claim(isSimulation: false, enabled: true, hasSavedDirectory: true, bundleState: .unloaded)
-        let reopened = gate.claim(isSimulation: false, enabled: true, hasSavedDirectory: true, bundleState: .unloaded)
+        let first = gate.claim(enabled: true, hasSavedDirectory: true, bundleState: .unloaded)
+        let reopened = gate.claim(enabled: true, hasSavedDirectory: true, bundleState: .unloaded)
         #expect(first && !reopened)
     }
 
-    enum Blocker: CaseIterable { case simulation, disabled, missingDirectory, alreadyLoading, alreadyLoaded }
+    enum Blocker: CaseIterable { case disabled, missingDirectory, alreadyLoading, alreadyLoaded }
 
     @Test(arguments: Blocker.allCases)
     func ineligibleStartupDoesNotLoadOrRetryWhenReopening(_ blocker: Blocker) {
@@ -51,9 +51,9 @@ struct ModelQuickSwitchTests {
         case .alreadyLoading: .loading(stage: "validating", progress: nil)
         default: .unloaded
         }
-        let first = gate.claim(isSimulation: blocker == .simulation, enabled: blocker != .disabled,
+        let first = gate.claim(enabled: blocker != .disabled,
                                hasSavedDirectory: blocker != .missingDirectory, bundleState: state)
-        let reopened = gate.claim(isSimulation: false, enabled: true, hasSavedDirectory: true, bundleState: .unloaded)
+        let reopened = gate.claim(enabled: true, hasSavedDirectory: true, bundleState: .unloaded)
         #expect(!first && !reopened)
     }
 }

@@ -1,6 +1,6 @@
 # Sideband 工程集成现状、悬空接线对照与反馈闭环
 
-本文是 `minicpm-macos` 仓库唯一的**工程实现状态、前后端悬空接线台账、双引擎落地决策与 `omni-duplex` 需求反馈闭环**权威文档。产品定位、安全不变式（`I1–I12` / `L1–L5`）与视觉/交互定版规范以 [`minicpm-design` 需求核对总表](../../minicpm-design/docs/product/requirements-checklist.md) 为唯一权威，本文不重复定义产品规则。
+本文是 `minicpm-macos` 仓库唯一的**工程实现状态、前后端悬空接线台账、双引擎落地决策与 `omni-duplex` 需求反馈闭环**权威文档。产品定位、安全不变式（`I1–I12` / `L1–L5`）与视觉/交互定版规范以 [`minicpm-design` 需求核对总表](../../minicpm-design/docs/product/requirements-checklist.md) 为唯一权威，本文不重复定义产品规则。去 `-sim` 后的全量功能缺口与后续补全清单见 [功能缺口台账](feature-gaps.md)。
 
 ---
 
@@ -20,21 +20,20 @@ flowchart LR
 
 ## 2. 当前工程落地 vs. UI 悬空接线对照表（诚实状态）
 
-为使后续引擎与系统权限开发直接对接一份完整、无内部矛盾的桌面界面，主 App 界面已按定版 **Sideband** 五类表面与均衡 8 页设置先期完成装配，各能力当前真实接线状态如下：
+> 生产源码已彻底移除 `-sim` 演示入口与 `SimulationRuntime`；完整缺口明细与保留未挂载的 UI 空壳清单见 [功能缺口台账](feature-gaps.md)。
 
 | 能力域 | UI / 状态容器位置 | 当前落地程度 | 说明与后续接入依赖 |
 |---|---|---|---|
-| **DTCG 3 表面 × 4 强调色 / 字体 / 品牌波形** | `MiniCPMDesign`、`FontRegistry` | **已真机闭环** | 1,600 组门禁同步就绪；系统与模型强调色正交解耦（零私有键探测）；正文使用 macOS 原生无衬线/衬线/本机字体 |
+| **DTCG 3 表面 × 4 强调色 / 字体 / 品牌波形** | `MiniCPMDesign`、`FontRegistry`、`WrappingFlowLayout` | **已真机闭环** | 1,600 组门禁同步就绪；系统与模型强调色正交解耦（零私有键探测）；正文使用 macOS 原生无衬线/衬线/本机字体；空态人设条支持自适应居中折行 |
 | **每会话 Workspace / 宏观流图 / 7 秒撤销** | `ConversationPersistenceStore`、`ConversationSidebarView` | **已真机闭环** | 独立目录持久化、多段通话互不覆盖、`I5` 临时旁路、`I9` 7 秒撤销与存储管理已实机验证 |
 | **音频 AEC / `L3` 路由暂停 / 双轨录播 / 离线转写** | `MiniCPMMacMedia` | **部分闭环** | `VoiceProcessingIO` 9 声道混缩修复、`L3` 路由与双轨回放已通过测试；真实权重下中文离线 `SpeechAnalyzer` **[待实测]** |
 | **`MiniCPM-o` 全双工 `OmniDuplexAdapter`** | `OmniDuplexAdapter.swift` | **接口就绪（真机权重待测）** | 已接入 `E1` 多切片 / `E2` 换音色 / `VisionPolicy`；打包沙盒 `inherit` entitlement 冲突待按 Spike 1 拆分 |
-| **非 Omni 多模型库（`MiniCPM5` / `V 4.7` / `OCR` / `SALA`）** | `ModelCatalog`、`ModelSettingsPage`、`⌘K` | **UI + `SimulationRuntime` 就位（真实 TurnBased Helper 悬空）** | 界面完整呈现四角色与 UMA 四档拟合；`MiniCPM-SALA 9B` 标注 `待引擎支持后开放`；真实推理需独立 `sideband-turnbased-helper` |
-| **单一助理自动派发专才（类 subagent）与弱化手动切模** | `ModelReadinessDot`、`ActionTraceGroupView`、`LiveConversationTimeline` | **界面呈现就位（真实派发悬空）** | 工具栏模型胶囊改为单个就绪状态点（悬停说明、点击或菜单「显示 → 选择模型…」`⌘K`）；参与模型写入折叠步骤行（如「已请 MiniCPM-V 4.7 看图」，目前仅演示卡片）；回答旁模型名仅在「显示技术信息」开启时显示；「换用其他模型重新生成」收进回答「更多」菜单；逐条消息操作在最新一问一答常显、其余悬停显现；实时控制条收为两行（倾听方式进「更多」，打字补充按需展开，「停下回应」仅说话时可用）；实时通话本段尚无转写时主区呈现陪伴态（大号双轨波形 + 白话状态 + 一行提示，静音/暂停时半透明基线，控制条此时不重复画波形）；每次新通话都从麦克风开启开始；流图默认只按对话阶段呈现，模型徽章与交接节点仅技术模式；侧栏底部就绪行只在需要注意时出现；输入框语音听写接通前主钮为弱化 `↑`，「深度思考」为本对话开关；真实派发与冷启准备进度需 `sideband-turnbased-helper` 与路由实现后接入 |
-| **极简主窗（去检查器）+ `⌥⌘P` 诊断与性能窗** | `MacMainWindowView`、`PerformanceMonitorView` | **已收敛完成** | 已移除右侧 `.inspector` 与 `⌘I`；瀑布条、KV 分配与「导出脱敏诊断包…」均统一收口至 `⌥⌘P` 独立窗口；工具栏「诊断与性能」按钮图标即 SF Symbols 指针负载仪表（分档指针 + 琥珀/朱砂着色，无数字），输入区负载细线与其设置开关已移除；实时通道胶囊改为朱砂点 + 通道 SF Symbols（麦克风/摄像头/屏幕录制 `record.circle`） |
-| **精简状态与捕获 HUD（`⇧⌘L`）** | `CompanionHUDView`、`MacCompanionPanelController` | **已收敛完成** | 零输入框、零切模、零内存提醒与零脱敏入口；收起态点击胶囊本体展开；按键倾听模式下以「按住倾听」替代「先听我说 / 静音」；桌面捕获只留「附画面」（原「圈注」「识字」与其为同一动作，已移除，待各自接通后再加回）；捕获结果直接交付主窗当前对话草稿（实时态直接融入原通话） |
-| **独立隐私脱敏浮动窗** | `LocalRedactionView`、`local-redaction` SwiftUI 窗口 | **交互可用（规则真实 + 视觉遮罩/EXIF 悬空）** | 独立 SwiftUI `.windowLevel(.floating)` 默认置顶可切换（不关联会话与 HUD）；文本正则脱敏与内存还原对照表可用（关闭/息屏即清）；图片 Apple `Vision` / `ImageIO` 原生管线 **[待实测]** 接入 |
-| **极简圈注 / 本地视频时间戳 / 共听系统音 / 短时回录** | `AnnotateSheetView`、`LiveWorkspaceView`、`LiveControlsBar` | **仅演示模式可见（媒体采集悬空）** | 圈注画布未把标注合成到真实画面、视频只记文件名、看屏取景条与系统音共听均无真实采集，因此只在 `-sim` 演示中出现；系统音共听菜单已从控制条移除（曾在无采集时点亮 `L1` 朱砂胶囊）。接通 `AVFoundation` 抽帧、Process Taps 与圈注合成后再放回主界面 **[待实测]** |
-| **均衡 8 页原生设置** | `MacSettingsView` 及 7 个子页 | **只保留有实际作用的控件** | 「显示技术信息」默认关闭（恢复默认也保持关闭）；登录启动接 `SMAppService`；回答语言偏好写入实时系统提示；系统权限只读查询真实授权。未接通能力不再摆禁用但看似开启的控件：应用隐私锁、访问与联网记录、隐私窗口自动遮蔽、分轨录音、自动清理与 Spotlight、个人偏好记忆、iCloud、导入导出均以一行「暂未开放」说明。已移除只持久化、不生效的控件（待对应能力实现后按规格加回）：界面语言、附现场捕获快捷键、系统快捷服务、预置参考音色、打断方式、默认收听来源、主动提醒冷却、闲置自动释放内存（及菜单栏对应文案）、省电档、导入方式、调度模式 |
+| **非 Omni 多模型库（`MiniCPM5` / `V 4.7` / `OCR` / `SALA`）** | `ModelCatalog`、`ModelSettingsPage`、`⌘K` | **UI 就位（真实 TurnBased Helper 悬空）** | 模型库按实际引擎能力区分可用与暂未开放状态；`MiniCPM-SALA 9B` 标注 `后续版本开放`；真实推理需独立 `sideband-turnbased-helper` |
+| **单一助理与极简双栏主窗 / HUD 对齐** | `ModelReadinessDot`、`LiveConversationTimeline`、`LiveWorkspaceView`、`CompanionHUDView` | **UI 已收口定版（自动派发悬空）** | 工具栏模型状态改为单个 `ModelReadinessDot`（`⌘K` 切模）；回答旁模型名仅在「显示技术信息」开启时显示；消息与实时转写条操作均为最新常显、历史悬停显现；实时控制条与伴侣浮条（`⇧⌘L`）对齐（`capsule` 图标、「停下」仅回应中可用、纯图标静音按钮）；实时通话本段尚无转写时呈现陪伴态（历史非空时自动滚入视野），每次新通话从开麦开始；未挂载的多卡片空壳保留在 `ReviewCardComponents.swift` |
+| **极简主窗（去检查器）+ `⌥⌘P` 诊断与性能窗** | `MacMainWindowView`、`PerformanceMonitorView` | **已收敛完成** | 已移除右侧 `.inspector` 与 `⌘I`；工具栏与菜单栏统一使用指针负载仪表 `LoadGaugeSymbol`；`⌥⌘P` 导出真实 3 文件脱敏诊断目录（`hardware-signature.json`、`runtime-timings.json`、`engine-counters-sanitized.log`） |
+| **独立隐私脱敏浮动窗** | `LocalRedactionView`、`local-redaction` SwiftUI 窗口 | **交互可用（视觉自动识别悬空）** | 独立 SwiftUI `.windowLevel(.floating)` 默认置顶可切换；纯真实模式（无示例文本/票据图与空图导出），支持文本正则脱敏 + 内存对照表与图片选取/拖入/`⌘V` 粘贴 + 手动矩形遮罩 + EXIF/GPS 剥离导出；Apple `Vision` 自动识别遮罩待接通 |
+| **空壳保留能力（圈注 / 共听 / 视频 / 隐私锁）** | `AnnotateSheetView`、`OnboardingAndLockViews`、`ReviewCardComponents` | **已撤下入口，组件空壳保留** | 圈注画布、应用锁遮罩与 6 类评审卡片组件保留在 `MiniCPMDuplexUI` 中但不挂载到主界面，待后端与采集能力接入后启用（见 [功能缺口台账](feature-gaps.md)） |
+| **均衡 8 页原生设置** | `MacSettingsView` 及 7 个子页 | **只保留有实际作用的控件** | 「显示技术信息」默认关闭；登录启动接 `SMAppService`；回答语言偏好写入实时系统提示；系统权限只读查询真实授权；未接通能力统一以「暂未开放」说明；欢迎页链接真实 `AppLinks` 并按引擎能力禁用未接通模型 |
 
 ---
 

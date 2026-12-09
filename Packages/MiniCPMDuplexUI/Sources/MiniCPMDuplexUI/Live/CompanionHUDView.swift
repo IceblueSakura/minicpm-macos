@@ -222,13 +222,15 @@ public struct CompanionHUDView: View {
         .background(.primary.opacity(0.05), in: .rect(cornerRadius: 8, style: .continuous))
     }
 
+    private var isModelResponding: Bool { store.turnState == .responding || store.turnState == .overlap }
+
     private var liveControlsRow: some View {
         HStack(spacing: 6) {
             Button { runHUDAction { try await store.interruptResponse() } } label: {
                 Label("停下", systemImage: "hand.raised.fill")
             }
             .minicpmSecondaryPill()
-            .disabled(store.lifecycle != .active)
+            .disabled(store.lifecycle != .active || !isModelResponding)
 
             // Mirror the main control bar: push-to-listen replaces 先听我说 / mute with a hold button.
             if isPushToListen {
@@ -243,9 +245,13 @@ public struct CompanionHUDView: View {
                 .disabled(store.lifecycle != .active)
 
                 Button { store.setMicMuted(store.micOn) } label: {
-                    Label(store.micOn ? "静音" : "取消静音", systemImage: store.micOn ? "mic.fill" : "mic.slash.fill")
+                    Label(store.micOn ? "静音" : "取消静音", systemImage: store.micOn ? "mic" : "mic.slash.fill")
+                        .labelStyle(.iconOnly)
+                        .foregroundStyle(store.micOn ? theme.ink : theme.amber)
                 }
                 .minicpmSecondaryPill()
+                .disabled(!store.isLiveNonEnded)
+                .help(store.micOn ? "静音麦克风" : "取消静音")
             }
 
             if store.capabilities.allows(.visionStillFrame), let onCaptureFrame {

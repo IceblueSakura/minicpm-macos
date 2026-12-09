@@ -4,11 +4,11 @@ public struct ModelLaunchAutoloadGate: Sendable {
 
     public init() {}
 
-    public mutating func claim(isSimulation: Bool, enabled: Bool, hasSavedDirectory: Bool,
+    public mutating func claim(enabled: Bool, hasSavedDirectory: Bool,
                                bundleState: ModelBundleState) -> Bool {
         guard !evaluated else { return false }
         evaluated = true
-        guard !isSimulation, enabled, hasSavedDirectory, case .unloaded = bundleState else { return false }
+        guard enabled, hasSavedDirectory, case .unloaded = bundleState else { return false }
         return true
     }
 }

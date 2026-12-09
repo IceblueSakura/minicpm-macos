@@ -22,7 +22,7 @@ struct VoiceAndPersonaSettingsPage: View {
     private var voiceDisabled: Bool {
         !store.canModifyLoadedModel ||
             isPerformingVoiceAction ||
-            (store.isTemporary && !(store.runtime is SimulationRuntime))
+            store.isTemporary
     }
 
     private var voiceFooterText: String {
@@ -32,7 +32,7 @@ struct VoiceAndPersonaSettingsPage: View {
         if !store.isModelLoaded {
             return "请先加载支持音色参考的模型（MiniCPM-o）后再选择参考音色或离线音色包。"
         }
-        if store.isTemporary && !(store.runtime is SimulationRuntime) {
+        if store.isTemporary {
             return "临时对话下无法保存自定义音色，请先切换到普通对话。"
         }
         return "自定义音色只留在这台 Mac 上，不同步云端。请确认已获得声音本人授权。"

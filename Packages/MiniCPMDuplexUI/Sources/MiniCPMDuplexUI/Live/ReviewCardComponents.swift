@@ -4,74 +4,15 @@ import MiniCPMDuplexCore
 import Observation
 import SwiftUI
 
-/// Drives interactive team-review showcase cards & all 11 banner states in `-sim` without polluting production logic.
-@MainActor
-@Observable
-public final class ReviewShowcaseState {
-    public enum BannerDemo: Int, CaseIterable, Identifiable, Sendable {
-        case none = 0
-        case permissionDenied = 1
-        case offlineBlocked = 2
-        case engineUnresponsive = 3
-        case modelDownloading = 4
-        case swapFailed = 5
-        case crashedLoading = 6
-        case preparing = 7
-        case switchingModel = 8
-        case otherLiveOccupied = 9
-        case unexpectedLiveEnded = 10
-        case crashReportOptIn = 11
+public enum WebSearchConfirmationState: Equatable, Sendable {
+    case pending, allowed, fallbackLocal, offlineBlocked
+}
 
-        public var id: Int { rawValue }
-
-        public var title: String {
-            switch self {
-            case .none: "关闭横幅演示"
-            case .permissionDenied: "#1 系统权限未开启"
-            case .offlineBlocked: "#2 离线模式拦截联网"
-            case .engineUnresponsive: "#3 模型无响应"
-            case .modelDownloading: "#4 模型下载与校验中"
-            case .swapFailed: "#5 内存不足换模型失败"
-            case .crashedLoading: "#6 上次载入异常退出"
-            case .preparing: "#7 正在准备模型"
-            case .switchingModel: "#8 正在切换模型"
-            case .otherLiveOccupied: "#9 其他对话正在实时通话"
-            case .unexpectedLiveEnded: "#10 上次实时通话意外结束"
-            case .crashReportOptIn: "#11 崩溃报告发送确认"
-            }
-        }
-    }
-
-    public var showsDifferentiatedCards: Bool
-    public var activeBannerDemo: BannerDemo = .none
-    public var showsLiveViewfinderPreview: Bool = false
-    public var simulatesSensitiveMask: Bool = false
-    public var showsLiveHandoffSuggestion: Bool = false
-    public var rememberedPreference: String? = "日常讨论优先给结论，使用简体中文"
-    public var rememberedPreferenceForgotten: Bool = false
-    public var webSearchState: WebSearchState = .pending
-    public var selectedProposalKind: ProposalKind = .photosTriage
-    public var proposalAppliedUndoable: Bool = false
-    public var quotedText: String? = nil
-
-    public enum WebSearchState: Equatable {
-        case pending, allowed, fallbackLocal, offlineBlocked
-    }
-
-    public enum ProposalKind: String, CaseIterable, Identifiable {
-        case photosTriage = "相册整理"
-        case folderArchive = "文件夹归档"
-        case calendarDraft = "日程与邮件草稿"
-        public var id: String { rawValue }
-    }
-
-    /// Review/demo build (`-sim`): demo-only affordances are reachable only when this is true.
-    public let isDemo: Bool
-
-    public init(enabled: Bool = false) {
-        self.isDemo = enabled
-        self.showsDifferentiatedCards = enabled
-    }
+public enum PersonalProposalKind: String, CaseIterable, Identifiable, Sendable {
+    case photosTriage = "相册整理"
+    case folderArchive = "文件夹归档"
+    case calendarDraft = "日程与邮件草稿"
+    public var id: String { rawValue }
 }
 
 /// Carrier 1 (Borderless Hairline Stream): collapsible ActionTrace steps without card-in-card borders.
@@ -336,12 +277,12 @@ public struct LiveHandoffSuggestionBar: View {
 /// Carrier 3 (Single-Border Confirmation Card): High-risk personal action proposal + native Batch Review Sheet.
 public struct PersonalActionProposalCard: View {
     @Environment(\.minicpmTheme) private var theme
-    @Binding var selectedKind: ReviewShowcaseState.ProposalKind
+    @Binding var selectedKind: PersonalProposalKind
     @Binding var appliedUndoable: Bool
     @State private var showsBatchSheet = false
     @State private var statusMessage: String?
 
-    public init(selectedKind: Binding<ReviewShowcaseState.ProposalKind>, appliedUndoable: Binding<Bool>) {
+    public init(selectedKind: Binding<PersonalProposalKind>, appliedUndoable: Binding<Bool>) {
         _selectedKind = selectedKind
         _appliedUndoable = appliedUndoable
     }
@@ -395,7 +336,7 @@ public struct PersonalActionProposalCard: View {
                     .foregroundStyle(theme.amber)
                 Spacer()
                 Picker("提案示例", selection: $selectedKind) {
-                    ForEach(ReviewShowcaseState.ProposalKind.allCases) { kind in
+                    ForEach(PersonalProposalKind.allCases) { kind in
                         Text(kind.rawValue).tag(kind)
                     }
                 }
@@ -495,12 +436,12 @@ public struct BatchProposalReviewSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.minicpmTheme) private var theme
     @Environment(\.minicpmMetrics) private var metrics
-    let kind: ReviewShowcaseState.ProposalKind
+    let kind: PersonalProposalKind
     let onApply: (Int) -> Void
 
     @State private var items: [Item]
 
-    public init(kind: ReviewShowcaseState.ProposalKind, onApply: @escaping (Int) -> Void) {
+    public init(kind: PersonalProposalKind, onApply: @escaping (Int) -> Void) {
         self.kind = kind
         self.onApply = onApply
         switch kind {
@@ -600,9 +541,9 @@ public struct WebSearchConfirmationCard: View {
     @Environment(\.minicpmTheme) private var theme
     let query: String
     let isOffline: Bool
-    @Binding var state: ReviewShowcaseState.WebSearchState
+    @Binding var state: WebSearchConfirmationState
 
-    public init(query: String, isOffline: Bool, state: Binding<ReviewShowcaseState.WebSearchState>) {
+    public init(query: String, isOffline: Bool, state: Binding<WebSearchConfirmationState>) {
         self.query = query
         self.isOffline = isOffline
         _state = state

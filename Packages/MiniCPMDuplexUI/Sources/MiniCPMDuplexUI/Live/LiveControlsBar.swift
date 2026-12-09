@@ -8,11 +8,9 @@ struct LiveControlsBar: View {
     @Environment(\.minicpmTheme) private var theme
     let store: DuplexSessionStore
     let media: WorkspaceMediaAccess
-    @Bindable var showcase: ReviewShowcaseState
     let liveListenMode: Binding<String>?
     let onCaptureHDScreenFrame: (() async throws -> Data)?
     let onChooseHDImageFrame: (() async throws -> Data)?
-    let onOpenAnnotate: (() -> Void)?
     /// Off while the main window's presence stage already draws the large waveform.
     let showsWaveform: Bool
     let onFailure: (String?) -> Void
@@ -28,21 +26,17 @@ struct LiveControlsBar: View {
     init(
         store: DuplexSessionStore,
         media: WorkspaceMediaAccess,
-        showcase: ReviewShowcaseState = ReviewShowcaseState(),
         liveListenMode: Binding<String>? = nil,
         onCaptureHDScreenFrame: (() async throws -> Data)?,
         onChooseHDImageFrame: (() async throws -> Data)?,
-        onOpenAnnotate: (() -> Void)? = nil,
         showsWaveform: Bool = true,
         onFailure: @escaping (String?) -> Void
     ) {
         self.store = store
         self.media = media
-        self.showcase = showcase
         self.liveListenMode = liveListenMode
         self.onCaptureHDScreenFrame = onCaptureHDScreenFrame
         self.onChooseHDImageFrame = onChooseHDImageFrame
-        self.onOpenAnnotate = onOpenAnnotate
         self.showsWaveform = showsWaveform
         self.onFailure = onFailure
     }
@@ -67,7 +61,7 @@ struct LiveControlsBar: View {
         var channels: [CaptureChannel] = []
         if store.hardwareCapture.micCapturing { channels.append(.microphone) }
         if store.hardwareCapture.cameraSending { channels.append(.camera) }
-        if store.hardwareCapture.screenSending || store.l1VisionStatus?.isModelSeeingFrames == true || showsViewfinderDemo {
+        if store.hardwareCapture.screenSending || store.l1VisionStatus?.isModelSeeingFrames == true {
             channels.append(.screen)
         }
         return channels
@@ -83,10 +77,6 @@ struct LiveControlsBar: View {
                 } else {
                     Spacer(minLength: 0)
                 }
-            }
-
-            if showsViewfinderDemo {
-                liveViewfinderStrip
             }
 
             if store.lifecycle == .paused {
@@ -147,70 +137,6 @@ struct LiveControlsBar: View {
             store.setMicMuted(mode == "pushToListen")
         }
         .onDisappear { clearPending() }
-    }
-
-    private var liveViewfinderStrip: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                if showcase.simulatesSensitiveMask {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.black.opacity(0.86))
-                    VStack(spacing: 4) {
-                        Image(systemName: "eye.slash.fill")
-                            .font(.callout)
-                            .foregroundStyle(theme.amber)
-                        Text("已自动遮蔽敏感画面")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.white)
-                    }
-                } else {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(theme.sunken)
-                    VStack(spacing: 3) {
-                        Image(systemName: "macwindow")
-                            .font(.callout)
-                            .foregroundStyle(theme.jade)
-                        Text("选定窗口 · 1 fps")
-                            .font(.caption2)
-                            .foregroundStyle(theme.ink2)
-                    }
-                }
-            }
-            .frame(width: 148, height: 64)
-            .overlay {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(showcase.simulatesSensitiveMask ? theme.amber : theme.line, lineWidth: 1)
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(showcase.simulatesSensitiveMask ? "检测到敏感窗口，已自动遮蔽画面" : "每秒看 1 帧 · 可定格圈注")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(showcase.simulatesSensitiveMask ? theme.amber : theme.ink)
-                HStack(spacing: 8) {
-                    Button(showcase.simulatesSensitiveMask ? "恢复普通画面" : "模拟命中敏感窗") {
-                        showcase.simulatesSensitiveMask.toggle()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-
-                    if let onOpenAnnotate {
-                        Button("定格圈注", action: onOpenAnnotate)
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
-                    }
-
-                    Button("关闭画面") {
-                        showcase.showsLiveViewfinderPreview = false
-                        showcase.simulatesSensitiveMask = false
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(8)
-        .sidebandCard()
     }
 
     private func pendingCard(_ frame: PendingFrame) -> some View {
@@ -292,18 +218,8 @@ struct LiveControlsBar: View {
                 if let captureScreen {
                     Button("截取当前屏幕", systemImage: "macwindow") { acquireFrame("屏幕截图.jpg", using: captureScreen) }
                 }
-                if let onOpenAnnotate {
-                    Button("定格并圈注…", systemImage: "pencil.tip.crop.circle", action: onOpenAnnotate)
-                }
                 if let onChooseHDImageFrame {
                     Button("选取图片", systemImage: "photo") { acquireFrame("高清图片.jpg", using: onChooseHDImageFrame) }
-                }
-                if showcase.isDemo {
-                    Divider()
-                    Button(showcase.showsLiveViewfinderPreview ? "停止看屏预览（演示）" : "持续看屏预览（演示）",
-                           systemImage: "rectangle.inset.filled.and.person.filled") {
-                        showcase.showsLiveViewfinderPreview.toggle()
-                    }
                 }
             } label: {
                 Label("画面", systemImage: "photo.on.rectangle")
@@ -321,9 +237,6 @@ struct LiveControlsBar: View {
         }
         moreMenu
     }
-
-    /// The continuous viewfinder is a review demo only; real screen capture state comes from `hardwareCapture`.
-    private var showsViewfinderDemo: Bool { showcase.isDemo && showcase.showsLiveViewfinderPreview }
 
     private var endLiveButton: some View {
         Button("结束会话") { Task { await store.endLiveSession() } }

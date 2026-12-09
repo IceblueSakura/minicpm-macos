@@ -2,7 +2,6 @@ import AppKit
 import MiniCPMDesign
 import MiniCPMDuplexCore
 import MiniCPMDuplexUI
-import PDFKit
 import SwiftUI
 
 struct MacMainWindowView: View {
@@ -13,7 +12,6 @@ struct MacMainWindowView: View {
     @State private var displayMode: WorkspaceDisplayMode = .conversation
     @State private var showsModelSwitcher = false
     @State private var showsOnboarding = false
-    @State private var showsPermissionPreview = false
     @State private var actionErrorMessage: String?
 
     let launch: LaunchArguments
@@ -23,90 +21,76 @@ struct MacMainWindowView: View {
     let companion: MacCompanionPanelController
     @Bindable var workspace: MacWorkspaceController
     let settingsRouter: SettingsNavigationRouter
-    @Bindable var showcase: ReviewShowcaseState
 
     private var hasFlowHistory: Bool { !store.timeline.isEmpty || !store.recordings.isEmpty }
 
     var body: some View {
-        let isSim = workspace.isSimulation
-
-        ZStack {
-            NavigationSplitView(columnVisibility: $columnVisibility) {
-                ConversationSidebarView(
-                    store: store,
-                    pinnedIDs: $prefs.pinnedConversationIDs,
-                    onOpenPerformanceMonitor: openPerformanceMonitor,
-                    onOpenModelLibrary: { openSettingsPage(.models) },
-                    onOpenSettings: { openSettingsPage(.general) },
-                    onNewConversation: { isTemporary in
-                        try? store.createNewConversation(
-                            isTemporary: (isTemporary || prefs.defaultTemporary) && !store.isLiveNonEnded
-                        )
-                    },
-                    onToggleTemporary: {
-                        try? store.toggleTemporaryConversation()
-                    },
-                    onDeleteConversation: deleteConversation,
-                    mediaBridge: workspace.mediaBridge
-                )
-                .navigationSplitViewColumnWidth(min: 208, ideal: 236, max: 280)
-            } detail: {
-                LiveWorkspaceView(
-                    store: store,
-                    displayMode: $displayMode,
-                    showsModelSwitcher: $showsModelSwitcher,
-                    onChooseModelDirectory: {
-                        Task {
-                            if let message = await MacDesktopActions.pickModelDirectory(store: store, savedStore: savedModels) {
-                                actionErrorMessage = message
-                            }
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            ConversationSidebarView(
+                store: store,
+                pinnedIDs: $prefs.pinnedConversationIDs,
+                onOpenPerformanceMonitor: openPerformanceMonitor,
+                onOpenModelLibrary: { openSettingsPage(.models) },
+                onOpenSettings: { openSettingsPage(.general) },
+                onNewConversation: { isTemporary in
+                    try? store.createNewConversation(
+                        isTemporary: (isTemporary || prefs.defaultTemporary) && !store.isLiveNonEnded
+                    )
+                },
+                onToggleTemporary: {
+                    try? store.toggleTemporaryConversation()
+                },
+                onDeleteConversation: deleteConversation,
+                mediaBridge: workspace.mediaBridge
+            )
+            .navigationSplitViewColumnWidth(min: 208, ideal: 236, max: 280)
+        } detail: {
+            LiveWorkspaceView(
+                store: store,
+                displayMode: $displayMode,
+                showsModelSwitcher: $showsModelSwitcher,
+                onChooseModelDirectory: {
+                    Task {
+                        if let message = await MacDesktopActions.pickModelDirectory(store: store, savedStore: savedModels) {
+                            actionErrorMessage = message
                         }
-                    },
-                    onOpenModelLibrary: { openSettingsPage(.models) },
-                    onCaptureHDScreenFrame: {
-                        try await MacDesktopActions.captureHDScreenFrame(isSimulation: isSim)
-                    },
-                    onChooseHDImageFrame: {
-                        try await MacDesktopActions.chooseHDImageFrame()
-                    },
-                    replyFont: prefs.replyFont,
-                    customReplyFontFamily: prefs.customReplyFontName.isEmpty ? nil : prefs.customReplyFontName,
-                    defaultDeepThinking: prefs.defaultDeepThinking,
-                    liveListenMode: $prefs.liveListenMode,
-                    activePersonaTitle: prefs.activePersonaTitle,
-                    availablePersonaTitles: prefs.personaPresets.map(\.title),
-                    onSelectPersona: { title in prefs.applyPersonaByTitle(title) },
-                    savedModelFolderName: isSim ? nil : savedModels.savedInfo?.folderName,
-                    onLoadSavedModel: {
-                        Task {
-                            if let message = await MacDesktopActions.loadSavedDirectory(store: store, savedStore: savedModels) {
-                                actionErrorMessage = message
-                            }
+                    }
+                },
+                onOpenModelLibrary: { openSettingsPage(.models) },
+                onCaptureHDScreenFrame: {
+                    try await MacDesktopActions.captureHDScreenFrame()
+                },
+                onChooseHDImageFrame: {
+                    try await MacDesktopActions.chooseHDImageFrame()
+                },
+                replyFont: prefs.replyFont,
+                customReplyFontFamily: prefs.customReplyFontName.isEmpty ? nil : prefs.customReplyFontName,
+                defaultDeepThinking: prefs.defaultDeepThinking,
+                liveListenMode: $prefs.liveListenMode,
+                activePersonaTitle: prefs.activePersonaTitle,
+                availablePersonaTitles: prefs.personaPresets.map(\.title),
+                onSelectPersona: { title in prefs.applyPersonaByTitle(title) },
+                savedModelFolderName: savedModels.savedInfo?.folderName,
+                onLoadSavedModel: {
+                    Task {
+                        if let message = await MacDesktopActions.loadSavedDirectory(store: store, savedStore: savedModels) {
+                            actionErrorMessage = message
                         }
-                    },
-                    onReloadModel: {
-                        Task {
-                            if let message = await MacDesktopActions.reloadCurrentDirectory(store: store, savedStore: savedModels) {
-                                actionErrorMessage = message
-                            }
+                    }
+                },
+                onReloadModel: {
+                    Task {
+                        if let message = await MacDesktopActions.reloadCurrentDirectory(store: store, savedStore: savedModels) {
+                            actionErrorMessage = message
                         }
-                    },
-                    replayProgress: workspace.progress,
-                    mediaBridge: workspace.mediaBridge,
-                    replayBridge: workspace.replayBridge { actionErrorMessage = $0 },
-                    modelSwitcherDirectories: modelSwitcherDirectories,
-                    showsContextRing: prefs.showsContextRing,
-                    showcase: showcase
-                )
-            }
-            .accessibilityHidden(prefs.isAppLocked)
-            .allowsHitTesting(!prefs.isAppLocked)
-
-            if prefs.isAppLocked {
-                AppLockOverlayView {
-                    prefs.isAppLocked = false
-                }
-            }
+                    }
+                },
+                replayProgress: workspace.progress,
+                mediaBridge: workspace.mediaBridge,
+                replayBridge: workspace.replayBridge { actionErrorMessage = $0 },
+                modelSwitcherDirectories: modelSwitcherDirectories,
+                showsContextRing: prefs.showsContextRing
+            )
         }
         .frame(minWidth: 820, minHeight: 540)
         .focusedSceneValue(\.showsModelSwitcher, $showsModelSwitcher)
@@ -134,11 +118,7 @@ struct MacMainWindowView: View {
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
-                if isSim {
-                    reviewShowcaseMenu
-                }
-
-                Button(companion.isVisible ? "隐藏伴侣浮条" : "显示伴侣浮条", systemImage: "macwindow.on.rectangle", action: toggleCompanion)
+                Button(companion.isVisible ? "隐藏伴侣浮条" : "显示伴侣浮条", systemImage: "capsule", action: toggleCompanion)
                     .help("伴侣浮条 (⇧⌘L)")
 
                 // The button icon is the always-on load gauge (no separate hairline or badge).
@@ -162,7 +142,6 @@ struct MacMainWindowView: View {
         .sheet(isPresented: $showsOnboarding) {
             WelcomeOnboardingSheet(
                 store: store,
-                isDemo: isSim,
                 onChooseModelDirectory: {
                     Task {
                         if let message = await MacDesktopActions.pickModelDirectory(store: store, savedStore: savedModels) {
@@ -176,29 +155,14 @@ struct MacMainWindowView: View {
                 }
             )
         }
-        .sheet(isPresented: $showsPermissionPreview) {
-            PermissionPrePromptSheet()
-        }
         .onChange(of: store.isLiveNonEnded) { _, _ in
             companion.syncAutoPresence()
         }
         .onChange(of: store.activeConversationID) { workspace.reconcileActiveTranscriptionState() }
-        .sheet(item: $workspace.simulatedPDF) { preview in
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text(preview.title).font(.headline)
-                    Spacer()
-                    Button("关闭") { workspace.simulatedPDF = nil }.keyboardShortcut(.cancelAction)
-                }
-                .padding(12)
-                SimulatedPDFView(data: preview.data)
-            }
-            .frame(minWidth: 520, minHeight: 400)
-        }
         .task {
             workspace.reconcileActiveTranscriptionState()
             configureCompanion()
-            if !prefs.isAppLocked, launch.contains("-onboarding") || (!isSim && !prefs.hasCompletedOnboarding) {
+            if launch.contains("-onboarding") || !prefs.hasCompletedOnboarding {
                 showsOnboarding = true
             }
             if launch.contains("-perf") { openPerformanceMonitor() }
@@ -206,11 +170,7 @@ struct MacMainWindowView: View {
                 if mode == "collapsed" { companion.show(expanded: false, summonedByUser: true) }
                 if mode == "expanded" { companion.show(expanded: true, summonedByUser: true) }
             }
-            if store.runtime is SimulationRuntime, store.bundleState == .unloaded {
-                let request = MacDesktopActions.simulationLoadRequest(directory: URL(fileURLWithPath: "/tmp/minicpm-sim"),
-                                                                      store: store)
-                try? await store.loadModel(request)
-            } else if prefs.claimModelAutoloadOnLaunch(store: store, hasSavedDirectory: savedModels.savedInfo != nil) {
+            if prefs.claimModelAutoloadOnLaunch(store: store, hasSavedDirectory: savedModels.savedInfo != nil) {
                 if let message = await MacDesktopActions.loadSavedDirectory(store: store, savedStore: savedModels) {
                     actionErrorMessage = message
                 }
@@ -218,50 +178,8 @@ struct MacMainWindowView: View {
         }
     }
 
-    /// Shown ONLY under `-sim` to give team reviewers 1-click access to all journeys, states, and themes.
-    private var reviewShowcaseMenu: some View {
-        Menu {
-            Section("评审演示场景") {
-                Toggle("展示 6 类对话流卡片", isOn: $showcase.showsDifferentiatedCards)
-                Toggle("实时通话话轮边界转交建议", isOn: $showcase.showsLiveHandoffSuggestion)
-                Toggle("输入框显示对话容量圆环", isOn: $prefs.showsContextRing)
-                Button("预览首次欢迎引导") { showsOnboarding = true }
-                Button("预览应用隐私锁") { prefs.isAppLocked = true }
-                Button("预览首次权限说明") { showsPermissionPreview = true }
-                Button("打开隐私脱敏窗口") { openLocalRedactionWindow() }
-            }
-            Section("状态横幅演示") {
-                ForEach(ReviewShowcaseState.BannerDemo.allCases) { item in
-                    Button {
-                        showcase.activeBannerDemo = item
-                    } label: {
-                        HStack {
-                            Text(item.title)
-                            if showcase.activeBannerDemo == item { Image(systemName: "checkmark") }
-                        }
-                    }
-                }
-            }
-            Section("外观快速切换") {
-                Picker("表面", selection: $prefs.surfaceID) {
-                    ForEach(SurfaceCatalog.all) { s in Text(s.name).tag(s.id) }
-                }
-                Picker("模型强调色", selection: $prefs.accentID) {
-                    ForEach(ModelAccentCatalog.all) { a in Text(a.name).tag(a.id) }
-                }
-                Picker("深浅外观", selection: $prefs.appearance) {
-                    ForEach(AppAppearance.allCases) { mode in Text(mode.label).tag(mode) }
-                }
-            }
-        } label: {
-            Label("评审剧本", systemImage: "sparkles.rectangle.stack")
-        }
-        .help("仅演示模式可见：切换各类卡片、状态横幅与外观主题")
-    }
-
     private var modelSwitcherDirectories: ModelSwitcherDirectoryAccess {
         ModelSwitcherDirectoryAccess(readFiles: {
-            guard !workspace.isSimulation else { return [:] }
             var files: [String: ModelWeightFiles] = [:]
             for profile in store.availableModels where MacDesktopActions.managedModelDirectory(for: profile) != nil {
                 files[profile.id] = .downloaded
@@ -295,11 +213,6 @@ struct MacMainWindowView: View {
         NSApp.activate()
     }
 
-    private func openLocalRedactionWindow() {
-        openWindow(id: "local-redaction")
-        NSApp.activate()
-    }
-
     private func configureCompanion() {
         companion.configure(
             store: store,
@@ -325,19 +238,6 @@ struct MacMainWindowView: View {
         configureCompanion()
         companion.toggle()
     }
-}
-
-private struct SimulatedPDFView: NSViewRepresentable {
-    let data: Data
-
-    func makeNSView(context: Context) -> PDFView {
-        let view = PDFView()
-        view.document = PDFDocument(data: data)
-        view.autoScales = true
-        return view
-    }
-
-    func updateNSView(_ view: PDFView, context: Context) {}
 }
 
 private struct MainWindowVisibilityObserver: NSViewRepresentable {

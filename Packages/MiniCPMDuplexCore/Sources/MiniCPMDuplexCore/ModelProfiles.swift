@@ -141,7 +141,6 @@ public struct UnifiedMemoryBreakdown: Sendable, Equatable {
     public let freeHeadroomBytes: UInt64
     public let totalBytes: UInt64
     public let safeBudgetBytes: UInt64
-    public let isSimulatedCap: Bool
 
     fileprivate var baseBytes: UInt64 {
         UnifiedMemoryEstimator.saturatingAdd(weightsBytes, multimodalEncodersBytes, appShellBytes)
@@ -153,11 +152,9 @@ public enum UnifiedMemoryEstimator {
     public static let bytesPerGiB: UInt64 = 1 << 30
 
     public static func assess(
-        profile: ModelProfile, nCtx: Int = 4096, deviceMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
-        simulatedMemoryCapGiB: Int? = nil
+        profile: ModelProfile, nCtx: Int = 4096, deviceMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
     ) -> MemoryFitAssessment {
-        let memory = breakdown(profile: profile, nCtx: nCtx, deviceMemoryBytes: deviceMemoryBytes,
-                               simulatedMemoryCapGiB: simulatedMemoryCapGiB)
+        let memory = breakdown(profile: profile, nCtx: nCtx, deviceMemoryBytes: deviceMemoryBytes)
         let level: MemoryFitLevel
         let summary: String
         let badge: String
@@ -186,10 +183,9 @@ public enum UnifiedMemoryEstimator {
     }
 
     public static func breakdown(
-        profile: ModelProfile, nCtx: Int = 4096, deviceMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
-        simulatedMemoryCapGiB: Int? = nil
+        profile: ModelProfile, nCtx: Int = 4096, deviceMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
     ) -> UnifiedMemoryBreakdown {
-        let total = simulatedMemoryCapGiB.map { saturatingMultiply(UInt64(max(0, $0)), bytesPerGiB) } ?? deviceMemoryBytes
+        let total = deviceMemoryBytes
         let budget = UInt64(Double(total) * (total >= 32 * bytesPerGiB ? 0.70 : 0.65))
         // Conservative planning coefficients for quantized KV; replace with measured/model-specific costs when available.
         let kv = saturatingMultiply(UInt64(max(0, nCtx)), kvBytesPerToken(profile))
@@ -199,7 +195,7 @@ public enum UnifiedMemoryEstimator {
             weightsBytes: profile.estimatedWeightBytes, kvCacheBytes: kv,
             multimodalEncodersBytes: profile.estimatedVisionEncoderBytes, appShellBytes: shell,
             systemOtherBytes: total - budget, freeHeadroomBytes: budget - min(workload, budget),
-            totalBytes: total, safeBudgetBytes: budget, isSimulatedCap: simulatedMemoryCapGiB != nil
+            totalBytes: total, safeBudgetBytes: budget
         )
     }
 

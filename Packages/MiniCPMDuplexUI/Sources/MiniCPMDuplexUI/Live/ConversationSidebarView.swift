@@ -420,7 +420,7 @@ public struct ConversationSidebarView: View {
         }
         lines.append("KV Cache \(InstrumentText.memory(memory.kvCacheBytes))")
         if let helperBytes {
-            lines.append("Helper \(store.runtime is SimulationRuntime ? "模拟" : "实测") \(InstrumentText.memory(helperBytes))")
+            lines.append("Helper 实测 \(InstrumentText.memory(helperBytes))")
         }
         if let appBytes = store.footprint.appBytes { lines.append("App 实测 \(InstrumentText.memory(appBytes))") }
         lines.append("点击可直达模型库、释放内存或打开诊断窗")

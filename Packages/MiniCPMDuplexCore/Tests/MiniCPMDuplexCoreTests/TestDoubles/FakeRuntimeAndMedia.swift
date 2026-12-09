@@ -1,26 +1,38 @@
 import Foundation
+@testable import MiniCPMDuplexCore
+
+extension VoiceProfileRequest {
+    func simulatedState(reusing previous: Self?) -> VoiceRuntimeState {
+        let hit = referenceAudioURL == previous?.referenceAudioURL && promptCacheURL == previous?.promptCacheURL
+            && promptBundleDirectoryURL == previous?.promptBundleDirectoryURL
+        return VoiceRuntimeState(displayName: displayName, referenceAudioPath: referenceAudioURL.path,
+                                 promptSource: promptBundleDirectoryURL != nil ? "prompt_bundle" :
+                                     (promptCacheURL != nil ? "prompt_cache" : "default"),
+                                 lastTransitionMs: hit ? 0.2 : 22)
+    }
+}
 
 /// Deterministic runtime for testing store actions and event ordering.
 @MainActor
-public final class FakeAssistantRuntime: AssistantRuntime {
-    public var capabilities: Set<RuntimeCapability>
-    public var onEvent: (@MainActor (RuntimeEvent) -> Void)?
+final class FakeAssistantRuntime: AssistantRuntime {
+    var capabilities: Set<RuntimeCapability>
+    var onEvent: (@MainActor (RuntimeEvent) -> Void)?
 
-    public private(set) var loadedRequests: [BundleLoadRequest] = []
-    public private(set) var suspendCount = 0
-    public private(set) var resumeCount = 0
-    public private(set) var interruptCount = 0
-    public private(set) var finishCount = 0
-    public private(set) var latestListenProbScale: Double?
-    public var failNextLoadWith: (any Error)?
-    public private(set) var pushedAudioUnits: [Data] = []
-    public private(set) var ackedPlaybacks: [(unitSeq: UInt64, epoch: UInt64, playedFrames: UInt64)] = []
-    public private(set) var pressureUpdates: [PressureLevel] = []
-    public private(set) var visionTiers: [(tier: VisionTier, stride: Int?)] = []
-    public private(set) var visionPolicies: [VisionPolicyConfig] = []
-    public private(set) var sentTurnRequests: [TurnMessageRequest] = []
-    public private(set) var selectedProfiles: [ModelProfile] = []
-    public private(set) var cancelTurnCount = 0
+    private(set) var loadedRequests: [BundleLoadRequest] = []
+    private(set) var suspendCount = 0
+    private(set) var resumeCount = 0
+    private(set) var interruptCount = 0
+    private(set) var finishCount = 0
+    private(set) var latestListenProbScale: Double?
+    var failNextLoadWith: (any Error)?
+    private(set) var pushedAudioUnits: [Data] = []
+    private(set) var ackedPlaybacks: [(unitSeq: UInt64, epoch: UInt64, playedFrames: UInt64)] = []
+    private(set) var pressureUpdates: [PressureLevel] = []
+    private(set) var visionTiers: [(tier: VisionTier, stride: Int?)] = []
+    private(set) var visionPolicies: [VisionPolicyConfig] = []
+    private(set) var sentTurnRequests: [TurnMessageRequest] = []
+    private(set) var selectedProfiles: [ModelProfile] = []
+    private(set) var cancelTurnCount = 0
 
     // Test synchronization at command receipt, before a simulated reply.
     var onAudioPush: (@MainActor (Data) async -> Void)?
@@ -33,11 +45,11 @@ public final class FakeAssistantRuntime: AssistantRuntime {
     private var liveSessionID: String?
     private var voiceProfile: VoiceProfileRequest?
 
-    public init(capabilities: Set<RuntimeCapability> = Set(ModelCatalog.all.flatMap(\.capabilities))) {
+    init(capabilities: Set<RuntimeCapability> = Set(ModelCatalog.all.flatMap(\.capabilities))) {
         self.capabilities = capabilities
     }
 
-    public func loadBundle(_ request: BundleLoadRequest) async throws {
+    func loadBundle(_ request: BundleLoadRequest) async throws {
         if let err = failNextLoadWith {
             failNextLoadWith = nil
             throw err
@@ -49,30 +61,30 @@ public final class FakeAssistantRuntime: AssistantRuntime {
         onEvent?(.bundleReady(modelName: request.modelFilename, helperFootprintBytes: nil))
     }
 
-    public func unloadBundle() async throws {
+    func unloadBundle() async throws {
         voiceProfile = nil
         onEvent?(.bundleUnloaded(helperFootprintBytes: nil))
     }
 
-    public func setVoice(_ profile: VoiceProfileRequest) async throws {
+    func setVoice(_ profile: VoiceProfileRequest) async throws {
         let state = profile.simulatedState(reusing: voiceProfile)
         voiceProfile = profile
         onEvent?(.voiceState(state, footprintBytes: nil))
     }
 
-    public func startLiveSession(_ request: SessionStartRequest) async throws {
+    func startLiveSession(_ request: SessionStartRequest) async throws {
         liveSessionID = request.sessionID
         epoch = 0
         let kv = LiveKvTelemetry(used: 180, capacity: request.params.nCtx, systemPreserved: 180, droppedTurns: 0, droppedUnits: 0)
         onEvent?(.sessionReady(sessionID: request.sessionID, kv: kv, helperFootprintBytes: nil))
     }
 
-    public func pushAudioUnit(_ pcm16k: Data, imageJPEG: Data?, forceListen: Bool) async throws {
+    func pushAudioUnit(_ pcm16k: Data, imageJPEG: Data?, forceListen: Bool) async throws {
         pushedAudioUnits.append(pcm16k)
         await onAudioPush?(pcm16k)
     }
 
-    public func pushMediaUnit(pcm16k: Data?, imageJPEG: Data?, maxSliceNums: Int, userText: String?, forceListen: Bool) async throws {
+    func pushMediaUnit(pcm16k: Data?, imageJPEG: Data?, maxSliceNums: Int, userText: String?, forceListen: Bool) async throws {
         guard pcm16k != nil || imageJPEG?.isEmpty == false || userText?.isEmpty == false else {
             throw StoreActionRejection.invalidState
         }
@@ -89,82 +101,82 @@ public final class FakeAssistantRuntime: AssistantRuntime {
         onEvent?(.unitMetrics(metrics, helperFootprintBytes: nil))
     }
 
-    public func interrupt() async throws {
+    func interrupt() async throws {
         interruptCount += 1
         onInterrupt?()
         epoch += 1
         onEvent?(.interrupted(newEpoch: epoch))
     }
 
-    public func setForceListen(_ enabled: Bool) async throws { onForceListen?(enabled) }
+    func setForceListen(_ enabled: Bool) async throws { onForceListen?(enabled) }
 
-    public func ackPlayback(unitSeq: UInt64, epoch: UInt64, playedFrames: UInt64) async throws {
+    func ackPlayback(unitSeq: UInt64, epoch: UInt64, playedFrames: UInt64) async throws {
         try await onPlaybackAck?()
         ackedPlaybacks.append((unitSeq, epoch, playedFrames))
         onEvent?(.playbackAcked(unitSeq: unitSeq, epoch: epoch, playedFrames: playedFrames))
     }
 
-    public func setVisionTier(_ tier: VisionTier, stride: Int?) async throws {
+    func setVisionTier(_ tier: VisionTier, stride: Int?) async throws {
         visionTiers.append((tier, stride))
         await onVisionTier?()
     }
-    public func setVisionPolicy(_ policy: VisionPolicyConfig) async throws { visionPolicies.append(policy) }
-    public func setPressure(_ level: PressureLevel) async throws { pressureUpdates.append(level) }
-    public func sendTurnMessage(_ request: TurnMessageRequest) async throws { sentTurnRequests.append(request) }
+    func setVisionPolicy(_ policy: VisionPolicyConfig) async throws { visionPolicies.append(policy) }
+    func setPressure(_ level: PressureLevel) async throws { pressureUpdates.append(level) }
+    func sendTurnMessage(_ request: TurnMessageRequest) async throws { sentTurnRequests.append(request) }
 
-    public func cancelTurnGeneration() async {
+    func cancelTurnGeneration() async {
         cancelTurnCount += 1
         await onCancelTurn?()
     }
 
-    public func selectModelProfile(_ profile: ModelProfile) async throws {
+    func selectModelProfile(_ profile: ModelProfile) async throws {
         selectedProfiles.append(profile)
         voiceProfile = nil
         onEvent?(.bundleReady(modelName: profile.displayName, helperFootprintBytes: nil))
     }
 
-    public func updateLiveParams(listenProbScale: Double) async throws { latestListenProbScale = listenProbScale }
+    func updateLiveParams(listenProbScale: Double) async throws { latestListenProbScale = listenProbScale }
 
-    public func suspend() async throws {
+    func suspend() async throws {
         suspendCount += 1
         onEvent?(.suspended(kv: nil))
     }
 
-    public func resume() async throws {
+    func resume() async throws {
         resumeCount += 1
         onEvent?(.resumed(kv: nil, helperFootprintBytes: nil))
     }
 
-    public func finish() async throws {
+    func finish() async throws {
         finishCount += 1
         guard let id = liveSessionID else { return }
         liveSessionID = nil
         onEvent?(.closed(sessionID: id, summary: nil, helperFootprintBytes: nil))
     }
 
-    public func abortAndTerminate() async {
+    func abortAndTerminate() async {
         liveSessionID = nil
         voiceProfile = nil
         onEvent?(.processReaped)
     }
-    public func emit(_ event: RuntimeEvent) { onEvent?(event) }
+    func emit(_ event: RuntimeEvent) { onEvent?(event) }
 }
 
-/// Deterministic fake MediaHost. Opt into an in-memory capture/playback clock for previews.
+/// Deterministic fake MediaHost. Opt into an in-memory capture/playback clock for tests.
 @MainActor
-public final class FakeMediaHost: MediaHost {
-    public private(set) var captureTruth = HardwareCaptureTruth()
-    public private(set) var currentOutputRoute: AudioOutputRoute
-    public var onCaptureTruthChanged: (@MainActor (HardwareCaptureTruth) -> Void)?
-    public var onRouteTransition: (@MainActor (AudioRouteTransition) -> Void)?
-    public var onWaveSample: (@MainActor (WaveLevelSample) -> Void)?
-    public var onCapturedAudioUnit: (@MainActor (Data) -> Void)?
-    public var onPlayedFramesAdvanced: (@MainActor (UInt64, UInt64, UInt64) -> Void)?
+final class FakeMediaHost: MediaHost {
+    private(set) var captureTruth = HardwareCaptureTruth()
+    private(set) var currentOutputRoute: AudioOutputRoute
+    var onCaptureTruthChanged: (@MainActor (HardwareCaptureTruth) -> Void)?
+    var onRouteTransition: (@MainActor (AudioRouteTransition) -> Void)?
+    var onWaveSample: (@MainActor (WaveLevelSample) -> Void)?
+    var onCapturedAudioUnit: (@MainActor (Data) -> Void)?
+    var onPlayedFramesAdvanced: (@MainActor (UInt64, UInt64, UInt64) -> Void)?
 
-    public private(set) var playbackFlushCount = 0
-    public private(set) var recorderOpenedCount = 0
-    public private(set) var reclaimedRecordings: [DualTrackRecordingRef] = []
-    public private(set) var latestEnqueuedPlayback: (data: Data, unitSeq: UInt64, epoch: UInt64)?
+    private(set) var playbackFlushCount = 0
+    private(set) var recorderOpenedCount = 0
+    private(set) var reclaimedRecordings: [DualTrackRecordingRef] = []
+    private(set) var latestEnqueuedPlayback: (data: Data, unitSeq: UInt64, epoch: UInt64)?
     var onPlaybackFlush: (@MainActor () -> Void)?
     private var recordingTemporaryBypass = true
     private var recordingSessionID: UUID?
@@ -176,16 +188,16 @@ public final class FakeMediaHost: MediaHost {
     private var playbackQueue: [(unitSeq: UInt64, epoch: UInt64, frames: UInt64)] = []
     private var playbackPosition: (unitSeq: UInt64, epoch: UInt64, frames: UInt64)?
 
-    public init(initialRoute: AudioOutputRoute = .privateHeadphones, simulatesAudio: Bool = false) {
+    init(initialRoute: AudioOutputRoute = .privateHeadphones, simulatesAudio: Bool = false) {
         self.currentOutputRoute = initialRoute
         self.simulatesAudio = simulatesAudio
     }
 
-    public func startAudioCapture(isTemporary: Bool) throws {
+    func startAudioCapture(isTemporary: Bool) throws {
         try startAudioCapture(isTemporary: isTemporary, conversationID: nil, sessionID: nil)
     }
 
-    public func startAudioCapture(isTemporary: Bool, conversationID: UUID?, sessionID: UUID?) throws {
+    func startAudioCapture(isTemporary: Bool, conversationID: UUID?, sessionID: UUID?) throws {
         if !audioCaptureStarted { playbackPosition = nil }
         audioCaptureStarted = true
         recordingTemporaryBypass = isTemporary
@@ -195,7 +207,7 @@ public final class FakeMediaHost: MediaHost {
         beginCaptureTask()
     }
 
-    public func pauseAudioCapture() {
+    func pauseAudioCapture() {
         audioCaptureStarted = false
         captureTask?.cancel()
         captureTask = nil
@@ -203,7 +215,7 @@ public final class FakeMediaHost: MediaHost {
         onCaptureTruthChanged?(captureTruth)
     }
 
-    public func resumeAudioCapture() throws {
+    func resumeAudioCapture() throws {
         audioCaptureStarted = true
         beginCaptureTask()
     }
@@ -227,7 +239,7 @@ public final class FakeMediaHost: MediaHost {
         }
     }
 
-    public func stopAudioCapture() {
+    func stopAudioCapture() {
         audioCaptureStarted = false
         captureTask?.cancel()
         captureTask = nil
@@ -235,12 +247,12 @@ public final class FakeMediaHost: MediaHost {
         onCaptureTruthChanged?(captureTruth)
     }
 
-    public func setMicMuted(_ muted: Bool) {
+    func setMicMuted(_ muted: Bool) {
         captureTruth.micCapturing = audioCaptureStarted && !muted
         onCaptureTruthChanged?(captureTruth)
     }
 
-    public func enqueueModelPlayback(_ pcm24k: Data, unitSeq: UInt64, epoch: UInt64) {
+    func enqueueModelPlayback(_ pcm24k: Data, unitSeq: UInt64, epoch: UInt64) {
         latestEnqueuedPlayback = (pcm24k, unitSeq, epoch)
         guard simulatesAudio else { return }
         playbackQueue.append((unitSeq, epoch, UInt64(pcm24k.count / 2)))
@@ -272,7 +284,7 @@ public final class FakeMediaHost: MediaHost {
         simulatePlayedFramesAdvanced(unitSeq: position.unitSeq, epoch: position.epoch, playedFrames: position.frames)
     }
 
-    public func flushPlaybackImmediately() {
+    func flushPlaybackImmediately() {
         playbackFlushCount += 1
         playbackTask?.cancel()
         playbackTask = nil
@@ -280,30 +292,30 @@ public final class FakeMediaHost: MediaHost {
         onPlaybackFlush?()
     }
 
-    public func finalizeRecording() -> DualTrackRecordingRef? {
+    func finalizeRecording() -> DualTrackRecordingRef? {
         guard !recordingTemporaryBypass, let id = recordingSessionID else { return nil }
         recordingSessionID = nil
         return DualTrackRecordingRef(id: id, userTrackFilename: "user-16k.pcm", modelTrackFilename: "model-24k.pcm",
                                      durationSeconds: 95, conversationID: recordingConversationID)
     }
 
-    public func reclaimRecording(_ ref: DualTrackRecordingRef) { reclaimedRecordings.append(ref) }
+    func reclaimRecording(_ ref: DualTrackRecordingRef) { reclaimedRecordings.append(ref) }
 
-    public func simulateRouteChange(to next: AudioOutputRoute) {
+    func simulateRouteChange(to next: AudioOutputRoute) {
         let transition = AudioRouteTransition.classify(from: currentOutputRoute, to: next)
         currentOutputRoute = next
         onRouteTransition?(transition)
     }
 
-    public func simulateCapturedAudioUnit(_ data: Data) {
+    func simulateCapturedAudioUnit(_ data: Data) {
         if captureTruth.micCapturing { onCapturedAudioUnit?(data) }
     }
 
-    public func simulatePlayedFramesAdvanced(unitSeq: UInt64, epoch: UInt64, playedFrames: UInt64) {
+    func simulatePlayedFramesAdvanced(unitSeq: UInt64, epoch: UInt64, playedFrames: UInt64) {
         onPlayedFramesAdvanced?(unitSeq, epoch, playedFrames)
     }
 
-    public func simulateVisionCapture(screen: Bool = false, camera: Bool = false) {
+    func simulateVisionCapture(screen: Bool = false, camera: Bool = false) {
         captureTruth.screenSending = screen
         captureTruth.cameraSending = camera
         onCaptureTruthChanged?(captureTruth)

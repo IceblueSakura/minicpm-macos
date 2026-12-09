@@ -17,11 +17,12 @@ public struct LiveWorkspaceView: View {
     @Binding private var displayMode: WorkspaceDisplayMode
     @Binding private var showsModelSwitcher: Bool
     @State private var showsPermissionPrePrompt = false
-    @State private var annotateTitle: String?
-    @State private var videoTimestampTitle: String?
+    @State private var quotedText: String?
     @State private var failure: String?
     @State private var scrollTarget: UUID?
     @State private var lightbox: MediaLightboxSelection?
+
+    private static let presenceStageAnchorID = "live-presence-stage"
 
     private let store: DuplexSessionStore
     private let onChooseModelDirectory: () -> Void
@@ -44,7 +45,6 @@ public struct LiveWorkspaceView: View {
     private let replayBridge: WorkspaceReplayBridge
     private let modelSwitcherDirectories: ModelSwitcherDirectoryAccess
     private let showsContextRing: Bool
-    private let showcase: ReviewShowcaseState
 
     public init(
         store: DuplexSessionStore,
@@ -70,8 +70,7 @@ public struct LiveWorkspaceView: View {
         mediaBridge: WorkspaceMediaBridge = .init(),
         replayBridge: WorkspaceReplayBridge = .init(),
         modelSwitcherDirectories: ModelSwitcherDirectoryAccess = .init(),
-        showsContextRing: Bool = false,
-        showcase: ReviewShowcaseState = ReviewShowcaseState()
+        showsContextRing: Bool = false
     ) {
         self.store = store
         self._displayMode = displayMode
@@ -98,7 +97,6 @@ public struct LiveWorkspaceView: View {
         self.replayBridge = replay
         self.modelSwitcherDirectories = modelSwitcherDirectories
         self.showsContextRing = showsContextRing
-        self.showcase = showcase
     }
 
     public var body: some View {
@@ -129,40 +127,22 @@ public struct LiveWorkspaceView: View {
             VStack(alignment: .leading, spacing: 8) {
                 WorkspaceStatusBanner(
                     store: store,
-                    showcase: showcase,
                     failure: $failure,
                     savedModelFolderName: savedModelFolderName,
                     onChooseModelDirectory: onChooseModelDirectory,
                     onLoadSavedModel: onLoadSavedModel,
-                    onReloadModel: onReloadModel,
-                    onOpenPermissionPrePrompt: { showsPermissionPrePrompt = true }
+                    onReloadModel: onReloadModel
                 )
 
                 if store.isViewingOtherConversationDuringLive {
                     ReadOnlyOtherLiveBar(store: store) { failure = $0 }
                 } else if store.isLiveNonEnded {
-                    if showcase.showsLiveHandoffSuggestion, store.lifecycle == .active {
-                        LiveHandoffSuggestionBar(
-                            targetModelName: ModelCatalog.text15B.displayName,
-                            reason: "文档与文字模型",
-                            onHandoff: {
-                                showcase.showsLiveHandoffSuggestion = false
-                                Task {
-                                    await store.endLiveSession()
-                                    try? await store.switchModel(to: ModelCatalog.text15B)
-                                }
-                            },
-                            onDismiss: { showcase.showsLiveHandoffSuggestion = false }
-                        )
-                    }
                     LiveControlsBar(
                         store: store,
                         media: media,
-                        showcase: showcase,
                         liveListenMode: liveListenMode,
                         onCaptureHDScreenFrame: onCaptureHDScreenFrame,
                         onChooseHDImageFrame: onChooseHDImageFrame,
-                        onOpenAnnotate: showcase.isDemo ? { annotateTitle = "实时画面 · 圈注" } : nil,
                         showsWaveform: !showsPresenceStage,
                         onFailure: { failure = $0 }
                     )
@@ -171,11 +151,9 @@ public struct LiveWorkspaceView: View {
                         store: store,
                         media: media,
                         showImage: { openLightbox($0, in: media) },
-                        onOpenAnnotate: showcase.isDemo ? { attachment in annotateTitle = "圈注：\(attachment.filename)" } : nil,
-                        onOpenVideoPreview: { videoName in videoTimestampTitle = videoName },
                         defaultDeepThinking: defaultDeepThinking,
                         showsContextRing: showsContextRing,
-                        quotedText: Bindable(showcase).quotedText,
+                        quotedText: $quotedText,
                         onFailure: { failure = $0 }
                     )
                 } else {
@@ -207,18 +185,12 @@ public struct LiveWorkspaceView: View {
         .sheet(isPresented: $showsPermissionPrePrompt) {
             PermissionPrePromptSheet()
         }
-        .sheet(isPresented: Binding(get: { annotateTitle != nil }, set: { if !$0 { annotateTitle = nil } })) {
-            // Demo only until annotations are rendered onto the real frame and attached.
-            AnnotateSheetView(title: annotateTitle ?? "圈注重点") { _ in }
-        }
-        .sheet(isPresented: Binding(get: { videoTimestampTitle != nil }, set: { if !$0 { videoTimestampTitle = nil } })) {
-            videoTimestampPreviewSheet(title: videoTimestampTitle ?? "视频时间轴")
-        }
         .sheet(item: $lightbox) { selection in
             MediaLightboxView(selection: selection, media: .init(bridge: mediaBridge, store: store, scope: selection.scope))
         }
         .onChange(of: scope) {
             lightbox = nil
+            quotedText = nil
             displayMode = .conversation
             scrollTarget = nil
             failure = nil
@@ -251,14 +223,13 @@ public struct LiveWorkspaceView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             LiveConversationTimeline(
                                 store: store,
-                                showcase: showcase,
                                 onChooseModelDirectory: onChooseModelDirectory,
                                 onOpenModelSwitcher: {
                                     guard !store.isLiveNonEnded else { return }
                                     showsModelSwitcher = true
                                 },
                                 onQuoteText: { text in
-                                    showcase.quotedText = text
+                                    quotedText = text
                                 },
                                 replyFont: replyFont,
                                 customReplyFontFamily: customReplyFontFamily,
@@ -275,6 +246,7 @@ public struct LiveWorkspaceView: View {
                             if let isPushToListen = presenceStage {
                                 LivePresenceStage(store: store, isPushToListen: isPushToListen)
                                     .padding(.vertical, 40)
+                                    .id(Self.presenceStageAnchorID)
                                     .transition(.opacity)
                             }
                         }
@@ -291,6 +263,14 @@ public struct LiveWorkspaceView: View {
                 guard !Task.isCancelled, media.isCurrent else { return }
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { reader.scrollTo(target, anchor: .top) }
                 scrollTarget = nil
+            }
+            .task(id: presenceStage != nil) {
+                guard presenceStage != nil, displayMode == .conversation else { return }
+                await Task.yield()
+                guard !Task.isCancelled, media.isCurrent else { return }
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+                    reader.scrollTo(Self.presenceStageAnchorID, anchor: .bottom)
+                }
             }
         }
     }
@@ -313,77 +293,20 @@ public struct LiveWorkspaceView: View {
     }
 
     private var hasFlowHistory: Bool { !store.timeline.isEmpty || !store.recordings.isEmpty }
-
-    private func videoTimestampPreviewSheet(title: String) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label(title, systemImage: "film")
-                    .font(.headline)
-                Spacer()
-                Button("关闭") { videoTimestampTitle = nil }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .keyboardShortcut(.cancelAction)
-            }
-            Text("只保存关键帧缩略图和时间摘要，不复制原视频；临时对话关闭后全部清空。")
-                .font(.caption)
-                .foregroundStyle(theme.ink2)
-            VStack(alignment: .leading, spacing: 8) {
-                timestampRow("00:08", "出现启动日志与错误弹窗（点击可查看高清原帧或 OCR 提字）")
-                timestampRow("00:24", "在终端切换配置并复现错误")
-                timestampRow("00:41", "恢复完成，状态栏恢复正常")
-            }
-            .padding(12)
-            .sidebandCard()
-
-            HStack(spacing: 8) {
-                Spacer()
-                Button("圈注原帧") {
-                    videoTimestampTitle = nil
-                    annotateTitle = "视频原帧圈注：\(title)"
-                }
-                .minicpmProminentPill()
-                .controlSize(.regular)
-            }
-        }
-        .padding(18)
-        .frame(idealWidth: metrics.dialogIdealWidth)
-        .presentationSizing(.fitted)
-        .background(theme.surface)
-        .foregroundStyle(theme.ink)
-    }
-
-    private func timestampRow(_ time: String, _ desc: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(time)
-                .font(.caption.monospacedDigit().weight(.semibold))
-                .foregroundStyle(theme.jade)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(theme.jadeSoft, in: .capsule)
-            Text(desc)
-                .font(.caption)
-                .foregroundStyle(theme.ink)
-        }
-    }
 }
 
-/// Complete 11-level priority status banner (`docs/product/state-and-invariants.md`), showing strictly one top item.
+/// Complete priority status banner (`docs/product/state-and-invariants.md`), showing strictly one top item.
 private struct WorkspaceStatusBanner: View {
     @Environment(\.minicpmTheme) private var theme
     let store: DuplexSessionStore
-    @Bindable var showcase: ReviewShowcaseState
     @Binding var failure: String?
     let savedModelFolderName: String?
     let onChooseModelDirectory: () -> Void
     let onLoadSavedModel: (() -> Void)?
     let onReloadModel: (() -> Void)?
-    let onOpenPermissionPrePrompt: () -> Void
 
     var body: some View {
-        if showcase.activeBannerDemo != .none {
-            demoBanner(showcase.activeBannerDemo)
-        } else if store.isViewingOtherConversationDuringLive {
+        if store.isViewingOtherConversationDuringLive {
             bannerRow(
                 icon: "waveform",
                 tint: theme.jade,
@@ -491,82 +414,6 @@ private struct WorkspaceStatusBanner: View {
             }
         } else if !store.isLiveNonEnded {
             CapabilityGapBanner(store: store) { failure = $0 }
-        }
-    }
-
-    @ViewBuilder
-    private func demoBanner(_ demo: ReviewShowcaseState.BannerDemo) -> some View {
-        let dismissButton = Button("关闭演示") { showcase.activeBannerDemo = .none }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-        switch demo {
-        case .none:
-            EmptyView()
-        case .permissionDenied:
-            bannerRow(icon: "hand.raised.fill", tint: theme.cinnabar, background: theme.cinnabarSoft, border: theme.cinnabar.opacity(0.35),
-                      text: "屏幕录制权限未开启。当前无法看屏幕，文字和语音对话照常可用。") {
-                Button("查看权限说明", action: onOpenPermissionPrePrompt)
-                    .minicpmProminentPill().controlSize(.small)
-                dismissButton
-            }
-        case .offlineBlocked:
-            bannerRow(icon: "wifi.slash", tint: theme.amber, background: theme.amberSoft, border: theme.amber.opacity(0.4),
-                      text: "离线模式已开启，已取消本次联网请求，其他功能照常可用。") {
-                dismissButton
-            }
-        case .engineUnresponsive:
-            bannerRow(icon: "exclamationmark.triangle", tint: theme.cinnabar, background: theme.cinnabarSoft, border: theme.cinnabar.opacity(0.35),
-                      text: "模型没有响应。你写的内容和附件会留在这里，可以重试。") {
-                Button("重试") { showcase.activeBannerDemo = .none }
-                    .minicpmProminentPill().controlSize(.small)
-                dismissButton
-            }
-        case .modelDownloading:
-            bannerRow(icon: "arrow.down.circle", tint: theme.jade, background: theme.jadeSoft, border: theme.jade.opacity(0.35),
-                      text: "正在下载并校验 MiniCPM5（62%），期间可继续浏览历史对话。") {
-                dismissButton
-            }
-        case .swapFailed:
-            bannerRow(icon: "exclamationmark.circle", tint: theme.cinnabar, background: theme.cinnabarSoft, border: theme.cinnabar.opacity(0.35),
-                      text: "目标模型超出当前可用内存，已保留 MiniCPM-o，草稿未丢失。") {
-                dismissButton
-            }
-        case .crashedLoading:
-            bannerRow(icon: "arrow.uturn.backward.circle", tint: theme.amber, background: theme.amberSoft, border: theme.amber.opacity(0.4),
-                      text: "上次载入模型时意外退出，本次已跳过自动载入，你可以重试或换个规格。") {
-                Button("换个规格") { showcase.activeBannerDemo = .none }
-                    .minicpmProminentPill().controlSize(.small)
-                dismissButton
-            }
-        case .preparing:
-            bannerRow(icon: "hourglass", tint: theme.ink2, background: theme.raised, border: theme.line,
-                      text: "正在准备 MiniCPM-o，你可以先在下方写好问题。") {
-                dismissButton
-            }
-        case .switchingModel:
-            bannerRow(icon: "arrow.triangle.2.circlepath", tint: theme.jade, background: theme.jadeSoft, border: theme.jade.opacity(0.35),
-                      text: "正在切换至 MiniCPM-V 4.7…") {
-                dismissButton
-            }
-        case .otherLiveOccupied:
-            bannerRow(icon: "waveform", tint: theme.amber, background: theme.amberSoft, border: theme.amber.opacity(0.4),
-                      text: "「周四复盘」正在实时通话。切换模型前请先结束原通话。") {
-                Button("结束原通话并切换") { showcase.activeBannerDemo = .none }
-                    .minicpmDangerPill().controlSize(.small)
-                dismissButton
-            }
-        case .unexpectedLiveEnded:
-            bannerRow(icon: "waveform.badge.exclamationmark", tint: theme.amber, background: theme.amberSoft, border: theme.amber.opacity(0.4),
-                      text: "上次实时通话意外结束，已保留转写与录音，现在没有在听。") {
-                dismissButton
-            }
-        case .crashReportOptIn:
-            bannerRow(icon: "doc.badge.gearshape", tint: theme.ink2, background: theme.raised, border: theme.line,
-                      text: "上次应用意外退出。是否发送脱敏崩溃报告（不含对话内容与个人路径）？") {
-                Button("预览并发送") { showcase.activeBannerDemo = .none }
-                    .minicpmProminentPill().controlSize(.small)
-                dismissButton
-            }
         }
     }
 

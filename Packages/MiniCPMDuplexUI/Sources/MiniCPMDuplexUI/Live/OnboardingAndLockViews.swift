@@ -10,24 +10,18 @@ public struct WelcomeOnboardingSheet: View {
     @Environment(\.minicpmMetrics) private var metrics
 
     private let store: DuplexSessionStore
-    /// Demo-only previews (simulated iCloud restore, disk-tight warning); never shown to real users.
-    private let isDemo: Bool
     private let onChooseModelDirectory: () -> Void
     private let onComplete: () -> Void
 
     @State private var step = 0
-    @State private var restoredFromICloud = false
     @State private var selectedStarterID: String = ModelCatalog.omni45.id
-    @State private var diskTightWarning = false
 
     public init(
         store: DuplexSessionStore,
-        isDemo: Bool = false,
         onChooseModelDirectory: @escaping () -> Void,
         onComplete: @escaping () -> Void
     ) {
         self.store = store
-        self.isDemo = isDemo
         self.onChooseModelDirectory = onChooseModelDirectory
         self.onComplete = onComplete
     }
@@ -83,32 +77,20 @@ public struct WelcomeOnboardingSheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .sidebandCard(cornerRadius: 12)
 
-            if isDemo {
-                HStack(spacing: 10) {
-                    Image(systemName: "icloud.and.arrow.down")
-                        .foregroundStyle(theme.jade)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(restoredFromICloud ? "已选择从 iCloud 恢复记录" : "检测到你的 iCloud 同步记录")
-                            .font(.callout.weight(.medium))
-                        Text("存在你自己的 iCloud，开发者看不到；模型文件与自定义音色只留在这台 Mac 上。")
-                            .font(.caption)
-                            .foregroundStyle(theme.ink2)
-                    }
-                    Spacer(minLength: 8)
-                    Button(restoredFromICloud ? "已选择恢复" : "恢复记录") {
-                        restoredFromICloud.toggle()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-                .padding(12)
-                .sidebandCard(fill: theme.jadeSoft.opacity(0.65), borderColor: theme.jade.opacity(0.35))
-            }
-
             Text("你在和 AI 模型对话，它可能出错，重要信息请核实。")
                 .font(.caption)
                 .foregroundStyle(theme.ink3)
         }
+    }
+
+    private func isEngineSupported(_ profile: ModelProfile) -> Bool {
+        guard profile.availabilityNote == nil else { return false }
+        let workload: RuntimeCapability = switch profile.family {
+        case .omniDuplex: .liveVoice
+        case .textCode: .turnBasedText
+        case .visionDocs, .ocrDocs: .turnBasedVisionDocs
+        }
+        return store.capabilities.engine.contains(workload) && store.capabilities.platformVerified.contains(workload)
     }
 
     private var modelStep: some View {
@@ -124,13 +106,14 @@ public struct WelcomeOnboardingSheet: View {
             VStack(spacing: 8) {
                 ForEach(store.availableModels.prefix(4)) { model in
                     let fit = store.memoryFit(for: model)
-                    let selected = selectedStarterID == model.id
+                    let supported = isEngineSupported(model)
+                    let selected = supported && selectedStarterID == model.id
                     Button {
                         selectedStarterID = model.id
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: model.family.symbolName)
-                                .foregroundStyle(selected ? theme.jade : theme.ink2)
+                                .foregroundStyle(selected ? theme.jade : (supported ? theme.ink2 : theme.ink3))
                                 .frame(width: 20)
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
@@ -140,15 +123,24 @@ public struct WelcomeOnboardingSheet: View {
                                         .font(.caption2)
                                         .foregroundStyle(theme.ink2)
                                 }
-                                Text(fit.summaryText)
+                                Text(supported ? fit.summaryText : (model.availabilityNote ?? "当前版本暂未开放"))
                                     .font(.caption)
                                     .foregroundStyle(theme.ink2)
                                     .lineLimit(1)
                             }
                             Spacer(minLength: 8)
-                            MemoryFitBadge(fit: fit)
-                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(selected ? theme.jade : theme.ink3)
+                            if supported {
+                                MemoryFitBadge(fit: fit)
+                                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(selected ? theme.jade : theme.ink3)
+                            } else {
+                                Text(model.availabilityNote ?? "暂未开放")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(theme.ink3)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(theme.sunken, in: .capsule)
+                            }
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 9)
@@ -158,20 +150,9 @@ public struct WelcomeOnboardingSheet: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .disabled(!supported)
+                    .opacity(supported ? 1 : 0.65)
                 }
-            }
-
-            if diskTightWarning {
-                HStack(spacing: 8) {
-                    Image(systemName: "externaldrive.badge.exclamationmark")
-                        .foregroundStyle(theme.amber)
-                    Text("磁盘可用空间不足（示例：还差 3.2 GB）。可改选更小规格，或先清理空间后导入。")
-                        .font(.caption)
-                        .foregroundStyle(theme.ink)
-                    Spacer()
-                }
-                .padding(10)
-                .sidebandCard(fill: theme.amberSoft, borderColor: theme.amber.opacity(0.4))
             }
 
             HStack(spacing: 10) {
@@ -180,23 +161,19 @@ public struct WelcomeOnboardingSheet: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-
-                if isDemo {
-                    Button(diskTightWarning ? "隐藏空间不足提示" : "预览空间不足提示") {
-                        diskTightWarning.toggle()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
             }
         }
     }
 
     private var footer: some View {
         HStack(spacing: 10) {
-            Text("隐私政策 · 使用条款")
-                .font(.caption)
-                .foregroundStyle(theme.ink3)
+            HStack(spacing: 6) {
+                Link("隐私政策", destination: AppLinks.privacyURL)
+                Text("·").foregroundStyle(theme.ink3)
+                Link("使用条款", destination: AppLinks.termsURL)
+            }
+            .font(.caption)
+            .foregroundStyle(theme.ink3)
             Spacer()
             if step == 0 {
                 Button("下一步：选择模型") { step = 1 }

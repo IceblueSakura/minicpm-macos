@@ -20,11 +20,8 @@ enum MacDesktopActions {
     }
 
     @MainActor
-    static func captureHDScreenFrame(isSimulation: Bool) async throws -> Data {
-        guard isSimulation else {
-            return try await ScreenFrameCapture.captureDisplayJPEG()
-        }
-        return try SimulatedWorkspaceMedia.drawJPEG(snapshot: true)
+    static func captureHDScreenFrame() async throws -> Data {
+        try await ScreenFrameCapture.captureDisplayJPEG()
     }
 
     @MainActor
@@ -79,33 +76,21 @@ enum MacDesktopActions {
     @MainActor
     static func pickVoiceFile(store: DuplexSessionStore) async throws {
         guard store.canModifyLoadedModel else { throw StoreActionRejection.invalidState }
-        let isSimulation = store.runtime is SimulationRuntime
-        guard isSimulation || !store.isTemporary else { throw ActionError.temporaryVoiceCache }
+        guard !store.isTemporary else { throw ActionError.temporaryVoiceCache }
         let url = try await chooseFile(title: "选择参考音色 WAV", allowedContentTypes: [.wav])
         defer { url.stopAccessingSecurityScopedResource() }
         let displayName = url.deletingPathExtension().lastPathComponent
-        let referenceURL: URL
-        if isSimulation {
-            referenceURL = url
-        } else {
-            guard !store.isTemporary else { throw ActionError.temporaryVoiceCache }
-            referenceURL = try cacheVoiceFile(url, named: displayName)
-        }
+        guard !store.isTemporary else { throw ActionError.temporaryVoiceCache }
+        let referenceURL = try cacheVoiceFile(url, named: displayName)
         try await store.setVoiceProfile(VoiceProfileRequest(displayName: displayName, referenceAudioURL: referenceURL))
     }
 
     @MainActor
     static func resetDefaultVoice(store: DuplexSessionStore) async throws {
-        let url: URL
-        if store.runtime is SimulationRuntime {
-            url = URL(fileURLWithPath: "/tmp/minicpm-sim/default_ref_audio.wav")
-        } else {
-            guard let bundled = Bundle.main.url(forResource: "default_ref_audio", withExtension: "wav") else {
-                throw OmniDuplexAdapter.AdapterError.missingReferenceAudio
-            }
-            url = bundled
+        guard let bundled = Bundle.main.url(forResource: "default_ref_audio", withExtension: "wav") else {
+            throw OmniDuplexAdapter.AdapterError.missingReferenceAudio
         }
-        try await store.setVoiceProfile(VoiceProfileRequest(displayName: "默认参考音色", referenceAudioURL: url))
+        try await store.setVoiceProfile(VoiceProfileRequest(displayName: "默认参考音色", referenceAudioURL: bundled))
     }
 
     private static func cacheVoiceFile(_ url: URL, named displayName: String) throws -> URL {
@@ -173,14 +158,6 @@ enum MacDesktopActions {
                 }
                 return error.localizedDescription
             }
-        } else if store.runtime is SimulationRuntime {
-            defer { directory.stopAccessingSecurityScopedResource() }
-            do {
-                try await store.loadModel(simulationLoadRequest(directory: directory, store: store))
-                return nil
-            } catch {
-                return error.localizedDescription
-            }
         } else {
             directory.stopAccessingSecurityScopedResource()
             return "当前版本暂不支持导入此模型。"
@@ -189,14 +166,6 @@ enum MacDesktopActions {
 
     @MainActor
     static func loadSavedDirectory(store: DuplexSessionStore, savedStore: SavedModelDirectoryStore) async -> String? {
-        if store.runtime is SimulationRuntime {
-            do {
-                try await store.loadModel(simulationLoadRequest(directory: URL(fileURLWithPath: "/tmp/minicpm-sim"), store: store))
-                return nil
-            } catch {
-                return error.localizedDescription
-            }
-        }
         guard store.runtime is OmniDuplexAdapter else {
             return "当前版本暂不支持载入已保存目录。"
         }
@@ -232,15 +201,6 @@ enum MacDesktopActions {
 
     @MainActor
     static func reloadCurrentDirectory(store: DuplexSessionStore, savedStore: SavedModelDirectoryStore) async -> String? {
-        if store.runtime is SimulationRuntime {
-            do {
-                if store.isModelLoaded { try await store.unloadModel() }
-                try await store.loadModel(simulationLoadRequest(directory: URL(fileURLWithPath: "/tmp/minicpm-sim"), store: store))
-                return nil
-            } catch {
-                return error.localizedDescription
-            }
-        }
         guard savedStore.savedInfo != nil else {
             return await pickModelDirectory(store: store, savedStore: savedStore)
         }
@@ -286,14 +246,4 @@ enum MacDesktopActions {
     }
     static func voiceCacheDirectory() -> URL { appSupportDirectory().appendingPathComponent("VoiceCache", isDirectory: true) }
     static func recordingsDirectory() -> URL { appSupportDirectory().appendingPathComponent("Recordings", isDirectory: true) }
-
-    @MainActor
-    static func simulationLoadRequest(directory: URL, store: DuplexSessionStore) -> BundleLoadRequest {
-        BundleLoadRequest(
-            directoryURL: directory,
-            modelFilename: store.selectedModel.id,
-            params: store.params,
-            enableVision: store.selectedModel.capabilities.contains(.visionStillFrame)
-        )
-    }
 }
