@@ -200,6 +200,11 @@ final class AppPreferences {
         let style = customSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         var parts: [String] = []
         if !name.isEmpty { parts.append("请称呼用户为「\(name)」。") }
+        switch replyLanguagePreference {
+        case "简体中文": parts.append("请优先使用简体中文回答。")
+        case "英文优先": parts.append("Please reply in English unless asked otherwise.")
+        default: break
+        }
         if !style.isEmpty { parts.append(style) }
         return parts.joined(separator: "\n")
     }
@@ -289,7 +294,8 @@ final class AppPreferences {
         let savedAppLock = defaults?.object(forKey: Keys.appLockEnabled) as? Bool ?? false
         self.appLockEnabled = savedAppLock
         self.appLockTimeoutMinutes = defaults?.object(forKey: Keys.appLockTimeoutMinutes) as? Int ?? 5
-        self.isAppLocked = launch.contains("-locked") || (savedAppLock && !(launch.contains("-sim") || launch.contains("-fake")))
+        // The lock screen has no LocalAuthentication yet; only the review flag shows it, never a saved preference.
+        self.isAppLocked = launch.contains("-locked")
         self.retainUserMicAudio = defaults?.object(forKey: Keys.retainUserMicAudio) as? Bool ?? true
         self.retainModelVoiceAudio = defaults?.object(forKey: Keys.retainModelVoiceAudio) as? Bool ?? true
         self.retainSystemCoListenAudio = defaults?.object(forKey: Keys.retainSystemCoListenAudio) as? Bool ?? true
@@ -377,7 +383,7 @@ final class AppPreferences {
         pinnedConversationIDs = []
         preset = .balanced
         tuningParams = .forPreset(.balanced)
-        saveShowsTechInfo(true)
+        saveShowsTechInfo(false)
     }
 }
 

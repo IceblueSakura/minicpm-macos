@@ -132,12 +132,6 @@ struct MacMenuBarView: View {
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
             }
-
-            if store.isModelLoaded, prefs.idleAutoUnloadMinutes > 0 {
-                Text("闲置 \(prefs.idleAutoUnloadMinutes) 分钟自动释放内存")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-            }
         }
     }
 

@@ -76,12 +76,14 @@ struct ModelSettingsPage: View {
     var body: some View {
         Form {
             currentSlotSection
-            memoryAndPowerSection
+            catalogSection
             if !isSimulation {
                 savedDirectorySection
             }
-            catalogSection
             routingAndPresetSection
+            if !isSimulation {
+                launchSection
+            }
             collapsedAdvancedSection
         }
         .formStyle(.grouped)
@@ -93,15 +95,17 @@ struct ModelSettingsPage: View {
                 Text(store.selectedModel.displayName)
                     .fontWeight(.medium)
             }
-            LabeledContent("能力角色") {
-                Text(store.selectedModel.family.roleTitle)
-                    .foregroundStyle(.secondary)
+            if store.showsTechInfo {
+                LabeledContent("能力角色") {
+                    Text(store.selectedModel.family.roleTitle)
+                        .foregroundStyle(.secondary)
+                }
             }
             LabeledContent("模型状态") {
                 Text(bundleStatusText)
                     .foregroundStyle(store.isModelLoaded ? theme.jade : .secondary)
             }
-            if store.isModelLoaded {
+            if store.isModelLoaded, store.showsTechInfo {
                 let profile = store.selectedModel
                 LabeledContent("运行内存") {
                     Text(InstrumentText.modelMemoryLabel(for: profile, fit: store.memoryFit(for: profile), in: store))
@@ -110,7 +114,8 @@ struct ModelSettingsPage: View {
                 }
             }
             HStack(spacing: 10) {
-                if store.capabilities.allows(.localDirectoryImport) {
+                // With a remembered folder, 更换目录… lives in that section instead.
+                if store.capabilities.allows(.localDirectoryImport), isSimulation || savedModels.savedInfo == nil {
                     Button("选择模型目录", action: onChooseModelDirectory)
                         .disabled(store.isLiveNonEnded || store.isGeneratingTurn || !store.canReloadOrStartModel)
                 }
@@ -132,30 +137,13 @@ struct ModelSettingsPage: View {
         } footer: {
             Text(store.isLiveNonEnded
                  ? "实时通话中无法切换或释放模型，结束后可再操作。"
-                 : "导入外部模型时默认复制到应用管理目录（同磁盘秒速克隆，不占双份空间），不会改动原文件。")
+                 : "导入模型不会改动原文件。")
         }
     }
 
-    private var memoryAndPowerSection: some View {
-        Section {
-            Picker("闲置自动释放内存", selection: $prefs.idleAutoUnloadMinutes) {
-                Text("15 分钟").tag(15)
-                Text("30 分钟（默认）").tag(30)
-                Text("60 分钟").tag(60)
-                Text("从不释放").tag(0)
-            }
-            Toggle("未接电源时切至省电档", isOn: $prefs.batteryPowerSaveOnUnplugged)
-            Picker("导入方式", selection: $prefs.externalImportCopiesToManaged) {
-                Text("复制到应用目录（推荐，不改动原文件）").tag(true)
-                Text("仅关联原文件夹（只读）").tag(false)
-            }
-            if !isSimulation {
-                Toggle("启动时自动载入上次模型", isOn: $prefs.autoLoadLastModelOnLaunch)
-            }
-        } header: {
-            Text("内存、导入与供电")
-        } footer: {
-            Text("无活跃对话达到设定时间后自动释放内存；不接电源时的省电模式默认关闭。")
+    private var launchSection: some View {
+        Section("启动") {
+            Toggle("启动时自动载入上次模型", isOn: $prefs.autoLoadLastModelOnLaunch)
         }
     }
 
@@ -290,9 +278,11 @@ struct ModelSettingsPage: View {
             Spacer()
 
             VStack(alignment: .trailing, spacing: 4) {
-                Text(InstrumentText.modelMemoryLabel(for: profile, fit: fit, in: store))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(available ? .primary : .secondary)
+                if store.showsTechInfo {
+                    Text(InstrumentText.modelMemoryLabel(for: profile, fit: fit, in: store))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(available ? .primary : .secondary)
+                }
                 MemoryFitBadge(fit: fit)
             }
 
@@ -352,11 +342,6 @@ struct ModelSettingsPage: View {
     private var routingAndPresetSection: some View {
         let modified = store.params.modifiedCount(comparedTo: store.preset)
         return Section {
-            Picker("调度模式", selection: $prefs.routingMode) {
-                Text("自动按任务路由").tag("auto")
-                Text("锁定当前模型").tag("locked")
-            }
-
             Toggle("文字回答默认开启深度思考", isOn: $prefs.defaultDeepThinking)
 
             Picker("运行方式", selection: Binding(
@@ -389,7 +374,7 @@ struct ModelSettingsPage: View {
                 }
             }
         } header: {
-            Text("调度与运行")
+            Text("运行")
         } footer: {
             Text(presetFooterText)
         }
@@ -397,11 +382,10 @@ struct ModelSettingsPage: View {
 
     private var collapsedAdvancedSection: some View {
         let tech = store.showsTechInfo
-        let unitLabel = tech ? "单元" : "秒"
         let fit = store.memoryFit(for: store.selectedModel)
 
-        return Section("高级参数") {
-            DisclosureGroup("展开高级参数", isExpanded: $showAdvancedParams) {
+        return Section {
+            DisclosureGroup("高级参数", isExpanded: $showAdvancedParams) {
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
@@ -425,18 +409,6 @@ struct ModelSettingsPage: View {
                     }
 
                     Divider()
-
-                    LabeledContent(tech ? "下次会话 · 开局先听 (startup_listen_units)" : "下次会话 · 开局先听") {
-                        HStack(spacing: 8) {
-                            Text("\(store.params.startupListenUnits) \(unitLabel)")
-                                .monospacedDigit().foregroundStyle(.secondary)
-                            Stepper("", value: Binding(
-                                get: { store.params.startupListenUnits },
-                                set: { next in store.updateTuningParams { $0.startupListenUnits = next } }
-                            ), in: 0...10)
-                            .labelsHidden()
-                        }
-                    }
 
                     LabeledContent(tech ? "下次会话 · 单段上限 (max_speak_tokens)" : "下次会话 · 单次发言长度") {
                         HStack(spacing: 8) {
@@ -516,18 +488,20 @@ struct ModelSettingsPage: View {
                         }
                     }
 
-                    Divider()
+                    if tech {
+                        Divider()
 
-                    LabeledContent("运行模式") {
-                        Text(store.runtime is SimulationRuntime ? "演示模式" : "标准模式")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    ForEach(Self.auditedCapabilities, id: \.capability) { item in
-                        let ready = store.capabilities.allows(item.capability)
-                        LabeledContent(item.label) {
-                            Text(ready ? "已就绪" : "暂未开放")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(ready ? theme.jade : theme.ink3)
+                        LabeledContent("运行模式") {
+                            Text(store.runtime is SimulationRuntime ? "演示模式" : "标准模式")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        ForEach(Self.auditedCapabilities, id: \.capability) { item in
+                            let ready = store.capabilities.allows(item.capability)
+                            LabeledContent(item.label) {
+                                Text(ready ? "已就绪" : "暂未开放")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(ready ? theme.jade : theme.ink3)
+                            }
                         }
                     }
                 }

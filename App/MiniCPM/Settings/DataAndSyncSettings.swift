@@ -24,9 +24,6 @@ struct DataAndSyncSettingsPage: View {
     @State private var actionError: String?
     @State private var refresh = 0
     @State private var confirmation: Confirmation?
-    @State private var newPreferenceText = ""
-    @State private var forgottenNotice: String?
-    @State private var scheduledNotifications: [(id: String, time: String, title: String)] = []
 
     private struct ScanRequest: Equatable {
         let refresh: Int
@@ -67,12 +64,10 @@ struct DataAndSyncSettingsPage: View {
 
     var body: some View {
         Form {
-            historyAndNotificationsSection
-            globalPreferencesSection
-            iCloudAndPortableSection
             storageOverview
             downloadedModels
             conversationWorkspaces
+            unavailableSection
 
             Section {
                 Button("在访达中显示数据文件夹", action: revealAppSupportDirectory).disabled(isSimulation)
@@ -103,108 +98,23 @@ struct DataAndSyncSettingsPage: View {
         } message: { Text(actionError ?? "") }
     }
 
-    private var historyAndNotificationsSection: some View {
+    /// Unshipped data features, stated once instead of as disabled-but-on controls.
+    private var unavailableSection: some View {
         Section {
-            Group {
-                Toggle("保存普通对话历史", isOn: $prefs.saveHistory)
-                Picker("自动清理历史周期", selection: $prefs.autoCleanDays) {
-                    Text("从不自动清理").tag(0)
-                    Text("7 天后清理").tag(7)
-                    Text("30 天后清理").tag(30)
-                    Text("90 天后清理").tag(90)
-                }
-                Toggle("将普通会话索引到系统 Spotlight", isOn: $prefs.spotlightIndexEnabled)
-            }
-            .disabled(true)
-            if scheduledNotifications.isEmpty {
-                LabeledContent("待触发通知") {
-                    Text("暂无")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            } else {
-                ForEach(scheduledNotifications, id: \.id) { item in
-                    LabeledContent {
-                        Button("取消") {
-                            scheduledNotifications.removeAll { $0.id == item.id }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    } label: {
-                        Text(item.title)
-                        Text("待触发通知 · \(item.time)")
-                    }
-                }
-            }
+            unavailableRow("自动清理与系统搜索")
+            unavailableRow("个人偏好记忆")
+            unavailableRow("iCloud 同步")
+            unavailableRow("导入与导出")
         } header: {
-            Text("历史与索引")
+            Text("同步与记忆")
         } footer: {
-            Text("历史保存、自动清理与系统搜索暂未开放；普通对话目前会一直保存在这台 Mac 上，可随时手动删除。")
+            Text("普通对话目前会一直保存在这台 Mac 上，可随时手动删除。")
         }
     }
 
-    private var globalPreferencesSection: some View {
-        Section {
-            Toggle("自动记住少量个人偏好", isOn: $prefs.autoRememberPreferences)
-                .disabled(true)
-
-            if let forgottenNotice {
-                Text(forgottenNotice)
-                    .font(.caption)
-                    .foregroundStyle(theme.jade)
-            }
-
-            ForEach(Array(prefs.globalPreferences.enumerated()), id: \.offset) { index, item in
-                HStack {
-                    Text(item)
-                    Spacer()
-                    Button("忘掉这条") {
-                        prefs.globalPreferences.remove(at: index)
-                        forgottenNotice = "已删除，不再记住这条偏好"
-                    }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(theme.cinnabar)
-                }
-            }
-
-            HStack(spacing: 8) {
-                TextField("手工新增一条个人偏好…", text: $newPreferenceText)
-                Button("添加") {
-                    let trimmed = newPreferenceText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !trimmed.isEmpty else { return }
-                    prefs.globalPreferences.append(trimmed)
-                    newPreferenceText = ""
-                    forgottenNotice = nil
-                }
-                .disabled(newPreferenceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        } header: {
-            Text("个人偏好（临时对话不读取也不写入）")
-        }
-    }
-
-    private var iCloudAndPortableSection: some View {
-        Section {
-            LabeledContent("iCloud 同步") {
-                Text("暂未开放").font(.caption).foregroundStyle(.secondary)
-            }
-
-            HStack(spacing: 10) {
-                Button("导出数据") {
-                    actionError = "数据导出暂未开放。"
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
-
-                Button("导入数据") {
-                    actionError = "数据导入暂未开放。"
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
-            }
-        } header: {
-            Text("iCloud 同步与导入导出")
-        } footer: {
-            Text("所有记录目前只保存在这台 Mac 上。")
+    private func unavailableRow(_ title: String) -> some View {
+        LabeledContent(title) {
+            Text("暂未开放").font(.caption).foregroundStyle(.secondary)
         }
     }
 

@@ -16,8 +16,8 @@ struct VoiceAndPersonaSettingsPage: View {
     @State private var newPresetTitle = ""
     @State private var newPresetPrompt = ""
     @State private var showsImportPreset = false
+    @State private var showsNewPreset = false
 
-    private static let presetVoices = ["温和自然", "清澈明亮", "沉稳播报"]
 
     private var voiceDisabled: Bool {
         !store.canModifyLoadedModel ||
@@ -40,22 +40,10 @@ struct VoiceAndPersonaSettingsPage: View {
 
     var body: some View {
         Form {
-            Section {
-                Picker("预置参考音色", selection: $prefs.selectedPresetVoice) {
-                    ForEach(Self.presetVoices, id: \.self) { voice in
-                        Text(voice).tag(voice)
-                    }
-                }
-            } header: {
-                Text("预置音色")
-            } footer: {
-                Text("语音模型运行时使用上述音色，否则使用系统声音朗读。")
-            }
-
             if store.capabilities.allows(.voiceCloning) {
                 Section {
                     LabeledContent("当前自定义音色") {
-                        Text(store.voiceState?.displayName ?? "未选择（使用预置音色）")
+                        Text(store.voiceState?.displayName ?? "未选择（使用默认音色）")
                             .foregroundStyle(.secondary)
                     }
                     if store.showsTechInfo, let source = store.voiceState?.promptSource {
@@ -86,7 +74,7 @@ struct VoiceAndPersonaSettingsPage: View {
                 Picker("回答语言偏好", selection: $prefs.replyLanguagePreference) {
                     Text("跟随用户输入").tag("跟随输入")
                     Text("简体中文优先").tag("简体中文")
-                    Text("English Preferred").tag("英文优先")
+                    Text("英文优先").tag("英文优先")
                 }
 
                 TextField("怎么称呼你", text: $prefs.userCallName, prompt: Text("留空则不指定"))
@@ -107,51 +95,58 @@ struct VoiceAndPersonaSettingsPage: View {
             }
 
             Section {
+                // Clicking a row selects it; export/delete live in the row's menu and context menu.
                 ForEach(prefs.personaPresets) { item in
                     let isSelected = prefs.selectedPersonaID == item.id
                     HStack(spacing: 10) {
+                        Image(systemName: "checkmark")
+                            .foregroundStyle(theme.jade)
+                            .opacity(isSelected ? 1 : 0)
+                            .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(item.title).fontWeight(isSelected ? .semibold : .regular)
-                                if isSelected {
-                                    Text("当前选用").font(.caption2).foregroundStyle(theme.jade)
-                                }
-                            }
+                            Text(item.title).fontWeight(isSelected ? .semibold : .regular)
                             Text(item.systemPrompt)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
                         Spacer()
-                        Button(isSelected ? "已选用" : "选用") {
-                            prefs.applyPersonaByTitle(item.title)
+                        Menu {
+                            personaActions(item)
+                        } label: {
+                            Image(systemName: "ellipsis")
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .disabled(isSelected)
-
-                        Button("导出") { exportPersonaPreset(item) }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-
-                        if item.id != "companion" {
-                            Button("删除", role: .destructive) {
-                                prefs.personaPresets.removeAll { $0.id == item.id }
-                                if prefs.selectedPersonaID == item.id, let first = prefs.personaPresets.first {
-                                    prefs.applyPersonaByTitle(first.title)
-                                }
-                            }
-                            .buttonStyle(.borderless)
-                            .foregroundStyle(theme.cinnabar)
-                            .controlSize(.small)
-                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .accessibilityLabel("\(item.title) 的更多操作")
                     }
+                    .contentShape(.rect)
+                    .onTapGesture { prefs.applyPersonaByTitle(item.title) }
+                    .contextMenu { personaActions(item) }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
+                    .accessibilityAction { prefs.applyPersonaByTitle(item.title) }
+                }
+
+                if showsNewPreset {
+                    TextField("人设名", text: $newPresetTitle)
+                    TextField("指令摘要（留空则使用当前场景指令）", text: $newPresetPrompt)
                 }
 
                 HStack(spacing: 8) {
-                    TextField("新建人设名", text: $newPresetTitle)
-                    TextField("指令摘要", text: $newPresetPrompt)
-                    Button("保存为预设") {
+                    if showsNewPreset {
+                        Button("取消") {
+                            withAnimation(.snappy(duration: 0.2)) { showsNewPreset = false }
+                            newPresetTitle = ""
+                            newPresetPrompt = ""
+                        }
+                    }
+                    Button(showsNewPreset ? "保存" : "新建人设…") {
+                        guard showsNewPreset else {
+                            withAnimation(.snappy(duration: 0.2)) { showsNewPreset = true }
+                            return
+                        }
                         let title = newPresetTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                         let prompt = newPresetPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !title.isEmpty else { return }
@@ -169,12 +164,14 @@ struct VoiceAndPersonaSettingsPage: View {
                         prefs.selectedPersonaID = created.id
                         newPresetTitle = ""
                         newPresetPrompt = ""
+                        withAnimation(.snappy(duration: 0.2)) { showsNewPreset = false }
                     }
-                    .buttonStyle(.bordered)
-                    .disabled(newPresetTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(showsNewPreset && newPresetTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                    Button("导入人设") { showsImportPreset = true }
-                        .buttonStyle(.bordered)
+                    Spacer()
+                    if !showsNewPreset {
+                        Button("导入人设…") { showsImportPreset = true }
+                    }
                 }
             } header: {
                 Text("人设预设")
@@ -196,6 +193,18 @@ struct VoiceAndPersonaSettingsPage: View {
                 prefs.applyPersonaByTitle(imported.title)
             } catch {
                 onReportError("无法读取人设文件：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    @ViewBuilder private func personaActions(_ item: PersonaPresetItem) -> some View {
+        Button("导出…") { exportPersonaPreset(item) }
+        if item.id != "companion" {
+            Button("删除", role: .destructive) {
+                prefs.personaPresets.removeAll { $0.id == item.id }
+                if prefs.selectedPersonaID == item.id, let first = prefs.personaPresets.first {
+                    prefs.applyPersonaByTitle(first.title)
+                }
             }
         }
     }

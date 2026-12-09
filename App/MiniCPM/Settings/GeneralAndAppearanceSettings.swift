@@ -1,91 +1,74 @@
+import AppKit
 import MiniCPMDesign
 import MiniCPMDuplexCore
 import MiniCPMDuplexUI
+import ServiceManagement
 import SwiftUI
 
 struct GeneralSettingsPage: View {
     @Bindable var prefs: AppPreferences
     @Bindable var store: DuplexSessionStore
+    @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var launchAtLoginError: String?
 
-    private static let shortcuts: [(scope: String, key: String, label: String)] = [
-        ("全局（默认）", "⇧⌘L", "显示或隐藏伴侣浮条"),
-        ("应用内", "⌘N", "新建对话"),
-        ("主对话窗内", "⌘K", "手动选择模型"),
-        ("应用内", "⌥⌘P", "诊断与性能"),
-        ("输入区", "⌘V", "粘贴图片 / 文档 / 视频"),
-        ("应用内", "⌘,", "打开设置")
+    /// App-specific shortcuts only; standard macOS ones (⌘V, ⌘,) are not repeated here.
+    private static let shortcuts: [(key: String, label: String)] = [
+        ("⇧⌘L", "显示或隐藏伴侣浮条（全局）"),
+        ("⌘N", "新建对话"),
+        ("⌘K", "手动选择模型"),
+        ("⌥⌘P", "诊断与性能")
     ]
 
     var body: some View {
         Form {
             Section {
-                Picker("界面语言", selection: $prefs.appLanguage) {
-                    Text("简体中文 (zh-Hans)").tag("zh-Hans")
-                    Text("English (en)").tag("en")
-                }
-            } header: {
-                Text("语言")
-            } footer: {
-                Text("界面语言与模型回答语言相互独立；当前版本专注简中与英文双语。")
-            }
-
-            Section {
                 Toggle("在菜单栏保留图标", isOn: $prefs.keepInMenuBar)
-                Toggle("登录 Mac 时自动启动", isOn: $prefs.launchAtLogin)
+                Toggle("登录 Mac 时自动启动", isOn: Binding(get: { launchAtLogin }, set: setLaunchAtLogin))
             } header: {
                 Text("桌面常驻与启动")
             } footer: {
-                Text("关闭主窗口后留在菜单栏，随时按 ⇧⌘L 或点击菜单栏图标继续。")
+                if let launchAtLoginError {
+                    Text(launchAtLoginError)
+                } else {
+                    Text("关闭主窗口后留在菜单栏，随时按 ⇧⌘L 或点击菜单栏图标继续。")
+                }
             }
 
             Section {
                 Toggle("显示技术信息", isOn: $store.showsTechInfo)
-                Toggle("输入框显示对话容量圆环", isOn: $prefs.showsContextRing)
-                Toggle("输入区底部显示负载细线", isOn: $prefs.showsLoadHairline)
+                Toggle("对话容量圆环", isOn: $prefs.showsContextRing)
+                Toggle("负载细线", isOn: $prefs.showsLoadHairline)
             } header: {
                 Text("界面提示")
             } footer: {
-                Text("默认保持安静简洁，按需开启状态提示或技术参数。")
+                Text("默认保持安静。技术信息显示模型名与运行数据；容量圆环和负载细线显示在输入框里。")
             }
 
-            Section {
-                ForEach(Self.shortcuts, id: \.label) { item in
-                    LabeledContent {
+            Section("快捷键") {
+                ForEach(Self.shortcuts, id: \.key) { item in
+                    LabeledContent(item.label) {
                         Text(item.key)
                             .font(.body.monospaced())
                             .foregroundStyle(.secondary)
-                    } label: {
-                        Text(item.label)
-                        Text(item.scope)
                     }
-                }
-
-                Picker("附现场捕获（全局可选）", selection: $prefs.customContextShortcut) {
-                    Text("未绑定（默认）").tag("")
-                    Text("⌥⌘L").tag("⌥⌘L")
-                    Text("⌃⇧L").tag("⌃⇧L")
-                    Text("⌥Space").tag("⌥Space")
-                }
-            } header: {
-                Text("快捷键")
-            } footer: {
-                Text("仅「显示或隐藏伴侣浮条」默认全局绑定 ⇧⌘L，避免与其他软件冲突。")
-            }
-
-            Section("系统快捷服务") {
-                LabeledContent("选区 / 访达解释与提字") {
-                    Text("暂未开放")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                LabeledContent("快速隐私脱敏") {
-                    Text("暂未开放")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
             }
         }
         .formStyle(.grouped)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            launchAtLogin = SMAppService.mainApp.status == .enabled
+        }
+    }
+
+    private func setLaunchAtLogin(_ enabled: Bool) {
+        launchAtLoginError = nil
+        do {
+            if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            launchAtLoginError = "无法更改登录启动：\(error.localizedDescription)"
+        }
+        launchAtLogin = SMAppService.mainApp.status == .enabled
+        prefs.launchAtLogin = launchAtLogin
     }
 }
 
@@ -122,7 +105,7 @@ struct AppearanceSettingsPage: View {
             } header: {
                 Text("表面与模型强调色")
             } footer: {
-                Text("系统标准控件遵循 macOS 原生强调色；4 档模型强调色仅用于模型主操作、徽章、下轨波形与偏好提示，彼此正交隔离。")
+                Text("强调色只用于 Sideband 自己的主要按钮和波形，系统控件仍跟随 macOS 强调色。")
             }
         }
         .formStyle(.grouped)

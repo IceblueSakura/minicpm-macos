@@ -128,13 +128,7 @@ struct MacSettingsView: View {
                 onReportError: { actionErrorMessage = $0 }
             )
         case .liveSession:
-            LiveSessionSettingsPage(
-                prefs: prefs,
-                store: store,
-                companion: companion,
-                lifecycleMonitor: lifecycleMonitor,
-                onToggleCompanion: toggleCompanion
-            )
+            LiveSessionSettingsPage(prefs: prefs, store: store)
         case .models:
             ModelSettingsPage(
                 prefs: prefs,
@@ -213,20 +207,6 @@ struct MacSettingsView: View {
                 actionErrorMessage = error.localizedDescription
             }
         }
-    }
-
-    private func toggleCompanion() {
-        companion.configure(
-            store: store,
-            prefs: prefs,
-            workspace: workspace,
-            openMainWindow: {
-                openWindow(id: "main")
-                NSApp.activate()
-            },
-            onError: { actionErrorMessage = $0 }
-        )
-        companion.toggle()
     }
 
     private func openPerformanceMonitor() {

@@ -12,7 +12,6 @@ struct PrivacyAndSecuritySettingsPage: View {
     @Bindable var prefs: AppPreferences
     let store: DuplexSessionStore
 
-    @State private var newBlacklistEntry = ""
     @State private var previewPermissionKind: PermissionPrePromptSheet.PermissionKind?
     @State private var permissions = PermissionSnapshot()
 
@@ -101,98 +100,36 @@ struct PrivacyAndSecuritySettingsPage: View {
             }
 
             Section {
-                Toggle("应用隐私锁（Touch ID / Apple Watch / 密码）", isOn: $prefs.appLockEnabled)
-                if prefs.appLockEnabled {
-                    Picker("离开后自动锁定", selection: $prefs.appLockTimeoutMinutes) {
-                        Text("切至后台立即锁定").tag(0)
-                        Text("5 分钟无操作").tag(5)
-                        Text("15 分钟无操作").tag(15)
-                    }
+                Toggle("新建对话默认使用临时对话", isOn: $prefs.defaultTemporary)
+                LabeledContent("通话录音") {
+                    Text("保存你和 Sideband 的声音").font(.caption).foregroundStyle(.secondary)
                 }
-                HStack(spacing: 10) {
-                    Toggle("新建对话默认使用临时对话", isOn: $prefs.defaultTemporary)
-                }
-                HStack {
-                    Text("锁屏遮蔽预览")
-                        .font(.callout)
-                    Spacer()
-                    Button("立即锁定") {
-                        prefs.isAppLocked = true
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                LabeledContent("应用隐私锁") {
+                    Text("暂未开放").font(.caption).foregroundStyle(.secondary)
                 }
             } header: {
-                Text("访问锁与临时对话")
+                Text("记录与锁定")
             } footer: {
-                Text("锁定后会立即隐藏对话内容，并清空隐私脱敏对照表。")
-            }
-
-            Section {
-                Group {
-                    Toggle("保存我的麦克风原声", isOn: $prefs.retainUserMicAudio)
-                    Toggle("保存模型的回答原声", isOn: $prefs.retainModelVoiceAudio)
-                    Toggle("保存系统共听原声", isOn: $prefs.retainSystemCoListenAudio)
-                }
-                .disabled(true)
-            } header: {
-                Text("普通通话录音留存")
-            } footer: {
-                Text("分轨选择暂未开放：普通通话目前会保存你和 Sideband 的声音，临时对话始终不录音。")
+                Text("临时对话不留记录、不录音；分轨录音选择暂未开放。")
             }
 
             Section {
                 permissionRow(title: "麦克风", detail: "用于实时语音通话。", status: permissions.microphone, anchor: "Privacy_Microphone", previewKind: nil)
-                permissionRow(title: "屏幕与系统音频录制", detail: "用于看屏、圈注和一起听系统声音。", status: permissions.screen, anchor: "Privacy_ScreenCapture", previewKind: .screenRecording)
-                permissionRow(title: "摄像头", detail: "用于实时画面识别，支持 iPhone 相机。", status: .unavailable, anchor: "Privacy_Camera", previewKind: nil)
+                permissionRow(title: "屏幕与系统音频录制", detail: "用于截取屏幕给它看。", status: permissions.screen, anchor: "Privacy_ScreenCapture", previewKind: .screenRecording)
+                permissionRow(title: "摄像头", detail: "用于实时画面识别。", status: .unavailable, anchor: "Privacy_Camera", previewKind: nil)
                 permissionRow(title: "语音识别", detail: "用于系统离线语音转文字。", status: permissions.speech, anchor: "Privacy_SpeechRecognition", previewKind: nil)
                 permissionRow(title: "辅助功能", detail: "仅在你触发时读取普通窗口文字，自动跳过密码框。", status: permissions.accessibility, anchor: "Privacy_Accessibility", previewKind: .accessibility)
                 permissionRow(title: "照片", detail: "用于找图与相册整理预览，照片不会上传。", status: .unavailable, anchor: "Privacy_Photos", previewKind: .photos)
                 permissionRow(title: "日历与提醒事项", detail: "仅在你确认后创建或修改日程与待办。", status: .unavailable, anchor: "Privacy_Calendars", previewKind: .calendarReminders)
             } header: {
-                HStack {
-                    Text("系统权限")
-                    Spacer()
-                    Button("预览首次权限说明") {
-                        previewPermissionKind = .accessibility
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
-                    .foregroundStyle(theme.jade)
-                }
+                Text("系统权限")
             }
 
-            Section {
-                ForEach(prefs.privacyWindowBlacklist, id: \.self) { appName in
-                    HStack {
-                        Text(appName)
-                        Spacer()
-                        Button("移除") {
-                            prefs.privacyWindowBlacklist.removeAll { $0 == appName }
-                        }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(theme.cinnabar)
-                    }
+            Section("审计") {
+                LabeledContent("访问与联网记录") {
+                    Text("暂未开放").font(.caption).foregroundStyle(.secondary)
                 }
-                HStack(spacing: 8) {
-                    TextField("添加自动遮蔽的应用或窗口名…", text: $newBlacklistEntry)
-                    Button("添加") {
-                        let trimmed = newBlacklistEntry.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !trimmed.isEmpty, !prefs.privacyWindowBlacklist.contains(trimmed) else { return }
-                        prefs.privacyWindowBlacklist.append(trimmed)
-                        newBlacklistEntry = ""
-                    }
-                    .disabled(newBlacklistEntry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            } header: {
-                Text("隐私窗口黑名单")
-            } footer: {
-                Text("自动遮蔽暂未开放。")
-            }
-            .disabled(true)
-
-            Section("访问与联网记录") {
-                LabeledContent("本机访问与联网记录") {
+                LabeledContent("隐私窗口自动遮蔽") {
                     Text("暂未开放").font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -223,7 +160,8 @@ struct PrivacyAndSecuritySettingsPage: View {
                     .padding(.vertical, 2)
                     .background(statusFill(status), in: .capsule)
 
-                if let previewKind {
+                // Explanations only before asking; nothing to open for capabilities that are not shipped.
+                if let previewKind, status == .notRequested || status == .denied {
                     Button("说明") {
                         previewPermissionKind = previewKind
                     }
@@ -231,13 +169,15 @@ struct PrivacyAndSecuritySettingsPage: View {
                     .controlSize(.small)
                 }
 
-                Button("系统设置") {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") {
-                        NSWorkspace.shared.open(url)
+                if status != .unavailable {
+                    Button("系统设置") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") {
+                            NSWorkspace.shared.open(url)
+                        }
                     }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
         } label: {
             Text(title)
