@@ -71,7 +71,7 @@ struct MacMainWindowView: View {
                     },
                     replyFont: prefs.replyFont,
                     customReplyFontFamily: prefs.customReplyFontName.isEmpty ? nil : prefs.customReplyFontName,
-                    isDeepThinking: $prefs.defaultDeepThinking,
+                    defaultDeepThinking: prefs.defaultDeepThinking,
                     liveListenMode: $prefs.liveListenMode,
                     activePersonaTitle: prefs.activePersonaTitle,
                     availablePersonaTitles: prefs.personaPresets.map(\.title),

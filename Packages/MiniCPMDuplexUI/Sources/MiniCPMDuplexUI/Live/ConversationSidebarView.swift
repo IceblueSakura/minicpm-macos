@@ -249,15 +249,18 @@ public struct ConversationSidebarView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            Text(rowSubtitle(summary, isLive: isLive))
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            if let subtitle = rowSubtitle(summary, isLive: isLive) {
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
         }
         .padding(.vertical, 2)
     }
 
-    private func rowSubtitle(_ summary: ConversationSummary, isLive: Bool) -> String {
+    /// Empty conversations get no subtitle rather than repeating the 新对话 title.
+    private func rowSubtitle(_ summary: ConversationSummary, isLive: Bool) -> String? {
         if isLive { return "实时通话进行中" }
         let media = [
             summary.callCount > 0 ? "\(summary.callCount) 段通话" : nil,
@@ -265,7 +268,7 @@ public struct ConversationSidebarView: View {
             summary.documentCount > 0 ? "\(summary.documentCount) 份文档" : nil,
         ].compactMap { $0 }
         if !media.isEmpty { return media.joined(separator: " · ") }
-        if summary.messageCount == 0 { return "新对话" }
+        if summary.messageCount == 0 { return nil }
         return "\(summary.messageCount) 条记录"
     }
 

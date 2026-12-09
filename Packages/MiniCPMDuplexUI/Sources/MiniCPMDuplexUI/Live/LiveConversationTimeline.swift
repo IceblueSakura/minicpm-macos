@@ -24,6 +24,22 @@ struct LiveConversationTimeline: View {
     let onFailure: (String) -> Void
 
     @State private var alternateReplies: [UUID: (modelName: String, text: String, showingAlternate: Bool)] = [:]
+    @State private var hoveredMessageID: UUID?
+
+    /// Per-message actions stay visible on the latest question/answer and reveal on hover elsewhere,
+    /// so long histories are not a wall of buttons. They keep their space to avoid layout jumps.
+    private var latestMessageIDs: Set<UUID> {
+        let messages = store.messages
+        return Set([messages.last { $0.role == .user }?.id, messages.last { $0.role == .assistant }?.id].compactMap { $0 })
+    }
+
+    private func revealsActions(_ message: TurnMessage) -> Bool {
+        hoveredMessageID == message.id || latestMessageIDs.contains(message.id)
+    }
+
+    private func trackHover(_ message: TurnMessage, _ hovering: Bool) {
+        if hovering { hoveredMessageID = message.id } else if hoveredMessageID == message.id { hoveredMessageID = nil }
+    }
 
     var body: some View {
         let bySession = Dictionary(store.recordings.map { ($0.liveSessionID, $0) }, uniquingKeysWith: { _, newer in newer })
@@ -223,9 +239,14 @@ struct LiveConversationTimeline: View {
                     }
                     .buttonStyle(.plain)
                     .help("把原问题放回输入框修改后重发")
+                    .opacity(revealsActions(message) ? 1 : 0)
+                    .allowsHitTesting(revealsActions(message))
                 }
             }
             .padding(.leading, 48).frame(maxWidth: .infinity, alignment: .trailing)
+            .contentShape(.rect)
+            .onHover { trackHover(message, $0) }
+            .accessibilityAction(named: "编辑重问") { store.draftText = message.text }
         } else {
             let alt = alternateReplies[message.id]
             let shownText = (alt?.showingAlternate == true) ? (alt?.text ?? message.text) : message.text
@@ -266,50 +287,50 @@ struct LiveConversationTimeline: View {
 
                 HStack(spacing: 10) {
                     if !message.isStreaming, !shownText.isEmpty {
-                        CopyReplyButton(text: shownText)
+                        HStack(spacing: 10) {
+                            CopyReplyButton(text: shownText)
 
-                        Button {
-                            onQuoteText(String(shownText.prefix(64)))
-                        } label: {
-                            Label("引用追问", systemImage: "quote.opening").font(.caption2).foregroundStyle(theme.ink3)
-                        }
-                        .buttonStyle(.plain)
+                            Button {
+                                onQuoteText(String(shownText.prefix(64)))
+                            } label: {
+                                Label("引用追问", systemImage: "quote.opening").font(.caption2).foregroundStyle(theme.ink3)
+                            }
+                            .buttonStyle(.plain)
 
-                        Menu {
-                            Button("换用其他模型重新生成", systemImage: "arrow.triangle.2.circlepath") {
-                                if store.runtime is SimulationRuntime {
-                                    let other = store.availableModels.first { $0.shortName != message.modelShortName } ?? ModelCatalog.text15B
-                                    alternateReplies[message.id] = (
-                                        modelName: other.shortName,
-                                        text: "【\(other.displayName) 对照重答】已按同一上下文复核：建议将周四异常波动拆成“首次唤起”与“多图复核”两组分别观测，并附带原图对比。",
-                                        showingAlternate: true
-                                    )
-                                } else {
-                                    onOpenModelSwitcher()
+                            Menu {
+                                Button("换用其他模型重新生成", systemImage: "arrow.triangle.2.circlepath") {
+                                    if store.runtime is SimulationRuntime {
+                                        let other = store.availableModels.first { $0.shortName != message.modelShortName } ?? ModelCatalog.text15B
+                                        alternateReplies[message.id] = (
+                                            modelName: other.shortName,
+                                            text: "【\(other.displayName) 对照重答】已按同一上下文复核：建议将周四异常波动拆成“首次唤起”与“多图复核”两组分别观测，并附带原图对比。",
+                                            showingAlternate: true
+                                        )
+                                    } else {
+                                        onOpenModelSwitcher()
+                                    }
                                 }
-                            }
-                            .disabled(store.isLiveNonEnded)
+                                .disabled(store.isLiveNonEnded)
 
-                            Button("朗读", systemImage: "speaker.wave.2") {
-                                onFailure("朗读暂未开放。")
-                            }
-
-                            Button("另存为…", systemImage: "square.and.arrow.down") {
-                                let panel = NSSavePanel()
-                                panel.nameFieldStringValue = "sideband-reply.md"
-                                if panel.runModal() == .OK, let url = panel.url {
-                                    try? shownText.write(to: url, atomically: true, encoding: .utf8)
+                                Button("另存为…", systemImage: "square.and.arrow.down") {
+                                    let panel = NSSavePanel()
+                                    panel.nameFieldStringValue = "sideband-reply.md"
+                                    if panel.runModal() == .OK, let url = panel.url {
+                                        try? shownText.write(to: url, atomically: true, encoding: .utf8)
+                                    }
                                 }
+                            } label: {
+                                Image(systemName: "ellipsis").font(.caption2).foregroundStyle(theme.ink3)
                             }
-                        } label: {
-                            Image(systemName: "ellipsis").font(.caption2).foregroundStyle(theme.ink3)
+                            .menuStyle(.button)
+                            .buttonStyle(.plain)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .help("更多操作")
+                            .accessibilityLabel("更多操作")
                         }
-                        .menuStyle(.button)
-                        .buttonStyle(.plain)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .help("更多操作")
-                        .accessibilityLabel("更多操作")
+                        .opacity(revealsActions(message) ? 1 : 0)
+                        .allowsHitTesting(revealsActions(message))
                     }
                     if store.showsTechInfo, let metrics = message.metrics {
                         let values = [metrics.ttftMs.map { "首字 \(InstrumentText.ms($0))" },
@@ -327,6 +348,9 @@ struct LiveConversationTimeline: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+            .onHover { trackHover(message, $0) }
+            .accessibilityAction(named: "引用追问") { onQuoteText(String(shownText.prefix(64))) }
         }
     }
 

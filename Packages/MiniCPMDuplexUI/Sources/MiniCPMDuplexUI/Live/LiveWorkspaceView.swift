@@ -30,7 +30,7 @@ public struct LiveWorkspaceView: View {
     private let onChooseHDImageFrame: (() async throws -> Data)?
     private let replyFont: ReplyFont
     private let customReplyFontFamily: String?
-    private let isDeepThinking: Binding<Bool>?
+    private let defaultDeepThinking: Bool
     private let liveListenMode: Binding<String>?
     private let activePersonaTitle: String
     private let availablePersonaTitles: [String]
@@ -57,7 +57,7 @@ public struct LiveWorkspaceView: View {
         onChooseHDImageFrame: (() async throws -> Data)? = nil,
         replyFont: ReplyFont = .system,
         customReplyFontFamily: String? = nil,
-        isDeepThinking: Binding<Bool>? = nil,
+        defaultDeepThinking: Bool = false,
         liveListenMode: Binding<String>? = nil,
         activePersonaTitle: String = "日常伴侣",
         availablePersonaTitles: [String] = ["日常伴侣", "口语陪练", "文档导读", "看屏讨论搭档", "简洁直答"],
@@ -84,7 +84,7 @@ public struct LiveWorkspaceView: View {
         self.onChooseHDImageFrame = onChooseHDImageFrame
         self.replyFont = replyFont
         self.customReplyFontFamily = customReplyFontFamily
-        self.isDeepThinking = isDeepThinking
+        self.defaultDeepThinking = defaultDeepThinking
         self.liveListenMode = liveListenMode
         self.activePersonaTitle = activePersonaTitle
         self.availablePersonaTitles = availablePersonaTitles
@@ -163,7 +163,7 @@ public struct LiveWorkspaceView: View {
                         showImage: { openLightbox($0, in: media) },
                         onOpenAnnotate: showcase.isDemo ? { attachment in annotateTitle = "圈注：\(attachment.filename)" } : nil,
                         onOpenVideoPreview: { videoName in videoTimestampTitle = videoName },
-                        isDeepThinking: isDeepThinking,
+                        defaultDeepThinking: defaultDeepThinking,
                         showsContextRing: showsContextRing,
                         quotedText: Bindable(showcase).quotedText,
                         onFailure: { failure = $0 }

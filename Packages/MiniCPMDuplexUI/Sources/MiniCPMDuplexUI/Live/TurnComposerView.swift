@@ -13,7 +13,7 @@ struct TurnComposerView: View {
     let showImage: (MediaAssetRef) -> Void
     let onOpenAnnotate: ((TurnAttachment) -> Void)?
     let onOpenVideoPreview: ((String) -> Void)?
-    let isDeepThinking: Binding<Bool>?
+    let defaultDeepThinking: Bool
     let showsContextRing: Bool
     let quotedText: Binding<String?>?
     let onFailure: (String?) -> Void
@@ -21,10 +21,10 @@ struct TurnComposerView: View {
     @State private var showsAttachmentPicker = false
     @State private var showsVideoPicker = false
     @State private var attachmentTask: Task<Void, Never>?
-    @State private var localDeepThinking = false
+    /// Per-conversation override (the composer is re-identified per conversation); seeded from the settings default.
+    @State private var deepThinkingOverride: Bool?
     @State private var draftVideoNames: [String] = []
     @State private var hasContextChips = false
-    @State private var isHoldingVoice = false
 
     init(
         store: DuplexSessionStore,
@@ -32,7 +32,7 @@ struct TurnComposerView: View {
         showImage: @escaping (MediaAssetRef) -> Void,
         onOpenAnnotate: ((TurnAttachment) -> Void)? = nil,
         onOpenVideoPreview: ((String) -> Void)? = nil,
-        isDeepThinking: Binding<Bool>? = nil,
+        defaultDeepThinking: Bool = false,
         showsContextRing: Bool = false,
         quotedText: Binding<String?>? = nil,
         onFailure: @escaping (String?) -> Void
@@ -42,40 +42,28 @@ struct TurnComposerView: View {
         self.showImage = showImage
         self.onOpenAnnotate = onOpenAnnotate
         self.onOpenVideoPreview = onOpenVideoPreview
-        self.isDeepThinking = isDeepThinking
+        self.defaultDeepThinking = defaultDeepThinking
         self.showsContextRing = showsContextRing
         self.quotedText = quotedText
         self.onFailure = onFailure
     }
 
-    private var deepThinkingBinding: Binding<Bool> {
-        isDeepThinking ?? $localDeepThinking
-    }
+    private var isDeepThinking: Bool { deepThinkingOverride ?? defaultDeepThinking }
+
+    private var isDemo: Bool { store.runtime is SimulationRuntime }
 
     private var editorHeight: CGFloat {
         let lines = max(1, min(5, store.draftText.split(separator: "\n", omittingEmptySubsequences: false).count))
         return CGFloat(lines) * 19 + 8
     }
 
-    private var contextUsage: (fraction: Double, compactLabel: String, tooltip: String) {
-        let used: Int
-        let capacity: Int
-        let isEstimated: Bool
-        if let kv = store.latestKv, kv.capacity > 0 {
-            used = kv.used
-            capacity = kv.capacity
-            isEstimated = false
-        } else {
-            capacity = max(1, store.params.nCtx)
-            let estimated = max(store.lastSummary?.kvPeakUsed ?? 0, store.timeline.count * 120 + store.draftText.count / 2)
-            used = min(capacity, estimated)
-            isEstimated = true
-        }
-        let fraction = min(1, max(0, Double(used) / Double(capacity)))
+    /// Only a real engine reading is shown; without one the ring is omitted rather than estimated.
+    private var contextUsage: (fraction: Double, compactLabel: String, tooltip: String)? {
+        guard let kv = store.latestKv, kv.capacity > 0 else { return nil }
+        let fraction = min(1, max(0, Double(kv.used) / Double(kv.capacity)))
         let pct = Int((fraction * 100).rounded())
-        let ratio = "\(InstrumentText.compactTokens(used))/\(InstrumentText.compactTokens(capacity))(\(pct)%)"
-        let tooltip = isEstimated ? "上下文约 \(ratio)" : "上下文 \(ratio)"
-        return (fraction, ratio, tooltip)
+        let ratio = "\(InstrumentText.compactTokens(kv.used))/\(InstrumentText.compactTokens(kv.capacity))(\(pct)%)"
+        return (fraction, ratio, "对话容量 \(ratio)")
     }
 
     var body: some View {
@@ -136,9 +124,7 @@ struct TurnComposerView: View {
 
             MultilineComposerEditor(
                 text: $store.draftText,
-                placeholder: store.isTemporary
-                    ? "临时对话，不保存记录和偏好… 回车发送，Shift+回车换行"
-                    : "输入问题，或拖入图片 / PDF / 视频… 回车发送，Shift+回车换行",
+                placeholder: store.isTemporary ? "临时对话，不会留下记录" : "问点什么，或拖入图片、PDF",
                 isEnabled: !store.isGeneratingTurn,
                 onSubmit: send,
                 onPasteImage: { bytes in
@@ -148,48 +134,13 @@ struct TurnComposerView: View {
             .frame(height: editorHeight)
 
             HStack(spacing: 8) {
-                Menu {
-                    Button("图片或 PDF", systemImage: "photo.on.rectangle") { showsAttachmentPicker = true }
-                    Button("视频", systemImage: "film") { showsVideoPicker = true }
-                    Button(hasContextChips ? "移除当前窗口预览" : "附当前窗口预览", systemImage: "macwindow.badge.plus") {
-                        hasContextChips.toggle()
-                    }
-                    if store.runtime is SimulationRuntime {
-                        Divider()
-                        Button("添加示例图片") {
-                            onFailure(nil)
-                            store.attachDraftItemOrPrompt(.init(filename: "示例图片.png", kind: .image, byteCount: 0))
-                        }
-                        Button("添加示例录屏时间戳") {
-                            if !draftVideoNames.contains("报错录屏-00_48.mp4") {
-                                draftVideoNames.append("报错录屏-00_48.mp4")
-                            }
-                        }
-                    }
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.callout.weight(.medium))
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .tint(theme.ink)
-                .frame(width: 26, height: 26)
-                .background(Color.primary.opacity(0.06), in: .circle)
-                .overlay {
-                    Circle()
-                        .strokeBorder(theme.line.opacity(0.8), lineWidth: 1 / max(displayScale, 1))
-                        .allowsHitTesting(false)
-                }
-                .fixedSize()
-                .disabled(attachmentTask != nil || store.isGeneratingTurn)
-                .help("添加图片、PDF、视频或当前窗口预览")
-                .accessibilityLabel("添加附件")
+                attachButton
 
                 Button("深度思考") {
-                    deepThinkingBinding.wrappedValue.toggle()
+                    deepThinkingOverride = !isDeepThinking
                 }
-                .minicpmSecondaryPill(highlighted: deepThinkingBinding.wrappedValue)
-                .help(deepThinkingBinding.wrappedValue ? "已开启深度思考（关闭后直接回答）" : "开启深度思考（回答更细致）")
+                .minicpmSecondaryPill(highlighted: isDeepThinking)
+                .help(isDeepThinking ? "已开启深度思考（关闭后直接回答）" : "开启深度思考（回答更细致）")
 
                 if attachmentTask != nil {
                     ProgressView().controlSize(.small).accessibilityLabel("正在添加附件")
@@ -197,8 +148,7 @@ struct TurnComposerView: View {
 
                 Spacer(minLength: 6)
 
-                if showsContextRing {
-                    let usage = contextUsage
+                if showsContextRing, let usage = contextUsage {
                     ContextUsageRing(fraction: usage.fraction, compactLabel: usage.compactLabel, tooltip: usage.tooltip)
                 }
 
@@ -213,7 +163,7 @@ struct TurnComposerView: View {
                     .help("开始实时语音通话")
                 }
 
-                primaryActionButton
+                sendButton
             }
             .controlSize(.regular)
         }
@@ -244,6 +194,52 @@ struct TurnComposerView: View {
         .dropDestination(for: URL.self) { urls, _ in attach(urls.map(WorkspaceAttachmentSource.file)) }
         .onDisappear { attachmentTask?.cancel() }
     }
+
+    /// Real builds only attach images/PDFs, so `+` opens the picker directly; demo builds keep the
+    /// video / window-snapshot previews behind a menu.
+    @ViewBuilder private var attachButton: some View {
+        if isDemo {
+            Menu {
+                Button("图片或 PDF", systemImage: "photo.on.rectangle") { showsAttachmentPicker = true }
+                Section("演示") {
+                    Button("视频", systemImage: "film") { showsVideoPicker = true }
+                    Button(hasContextChips ? "移除当前窗口预览" : "附当前窗口预览", systemImage: "macwindow.badge.plus") {
+                        hasContextChips.toggle()
+                    }
+                    Button("添加示例图片") {
+                        onFailure(nil)
+                        store.attachDraftItemOrPrompt(.init(filename: "示例图片.png", kind: .image, byteCount: 0))
+                    }
+                    Button("添加示例录屏时间戳") {
+                        if !draftVideoNames.contains("报错录屏-00_48.mp4") {
+                            draftVideoNames.append("报错录屏-00_48.mp4")
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "plus").font(.callout.weight(.medium))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .tint(theme.ink)
+            .modifier(attachChrome)
+            .fixedSize()
+            .disabled(attachmentTask != nil || store.isGeneratingTurn)
+            .help("添加图片或 PDF")
+            .accessibilityLabel("添加附件")
+        } else {
+            Button { showsAttachmentPicker = true } label: {
+                Image(systemName: "plus").font(.callout.weight(.medium)).foregroundStyle(theme.ink)
+                    .modifier(attachChrome).contentShape(.circle)
+            }
+                .buttonStyle(.plain)
+                .disabled(attachmentTask != nil || store.isGeneratingTurn)
+                .help("添加图片或 PDF")
+                .accessibilityLabel("添加附件")
+        }
+    }
+
+    private var attachChrome: CircleChrome { CircleChrome(stroke: theme.line.opacity(0.8), lineWidth: 1 / max(displayScale, 1)) }
 
     private func contextChip(icon: String, title: String, onRemove: @escaping () -> Void) -> some View {
         HStack(spacing: 5) {
@@ -300,8 +296,9 @@ struct TurnComposerView: View {
             (store.isModelLoaded || !store.capabilities.model.contains(.liveVoice))
     }
 
+    /// Send / stop. Voice dictation is not shipped yet, so an empty draft shows a quiet disabled ↑ instead of a dead mic.
     @ViewBuilder
-    private var primaryActionButton: some View {
+    private var sendButton: some View {
         if store.isGeneratingTurn {
             Button {
                 Task { await store.cancelTurnGeneration() }
@@ -316,53 +313,28 @@ struct TurnComposerView: View {
             .help("停止生成")
             .accessibilityLabel("停止生成")
         } else {
-            let showSendIcon = hasDraftContent && !isHoldingVoice
-            let isProminent = showSendIcon || isHoldingVoice
-            let fill: Color = if isHoldingVoice {
-                theme.jadeFill
-            } else if showSendIcon {
-                canSend ? theme.jadeFill : theme.jadeFill.opacity(0.42)
-            } else {
-                Color.primary.opacity(0.06)
+            Button(action: send) {
+                Image(systemName: "arrow.up")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(hasDraftContent ? Color.white : theme.ink3)
+                    .frame(width: 26, height: 26)
+                    .background(hasDraftContent ? (canSend ? theme.jadeFill : theme.jadeFill.opacity(0.42)) : Color.primary.opacity(0.06),
+                                in: .circle)
+                    .contentShape(.circle)
             }
-            let iconColor: Color = isProminent ? Color.white : theme.ink
-            let strokeColor: Color? = isProminent ? nil : theme.line.opacity(0.8)
-
-            ComposerSendOrVoiceButton(
-                symbolName: showSendIcon ? "arrow.up" : "mic.fill",
-                iconColor: iconColor,
-                fill: fill,
-                strokeColor: strokeColor,
-                strokeWidth: 1 / max(displayScale, 1),
-                isHoldingVoice: $isHoldingVoice,
-                onShortPress: {
-                    if hasDraftContent {
-                        if canSend {
-                            send()
-                        } else if !store.isModelLoaded {
-                            onFailure("请先载入模型后再发送。")
-                        } else if !store.capabilities.allows(.turnBasedText) {
-                            onFailure("当前模型不支持文字对话。")
-                        }
-                    } else {
-                        triggerVoiceInput()
-                    }
-                },
-                onLongPress: triggerVoiceInput
-            )
-            .help(
-                hasDraftContent
-                    ? (store.capabilities.allows(.turnBasedText) ? "短按发送 (↩)，长按语音输入" : "当前模型不支持文字对话")
-                    : "语音输入（输入文字后短按发送、长按语音）"
-            )
-            .accessibilityLabel(hasDraftContent ? "发送" : "语音输入")
-            .accessibilityHint(hasDraftContent ? "短按发送草稿，或使用语音输入动作" : "按住或点击开始语音输入")
-            .accessibilityAction(named: "语音输入") { triggerVoiceInput() }
+            .buttonStyle(.plain)
+            .disabled(!canSend)
+            .animation(.snappy(duration: 0.15), value: hasDraftContent)
+            .help(sendHelp)
+            .accessibilityLabel("发送")
         }
     }
 
-    private func triggerVoiceInput() {
-        onFailure("语音输入暂未开放，请先打字或使用实时通话。")
+    private var sendHelp: String {
+        if !hasDraftContent { return "输入内容后发送（↩）" }
+        if !store.isModelLoaded { return "请先载入模型" }
+        if !store.capabilities.allows(.turnBasedText) { return "当前模型不支持文字对话" }
+        return "发送（↩）"
     }
 
     private func send() {
@@ -371,7 +343,7 @@ struct TurnComposerView: View {
             store.draftText = "> \(quote)\n\n\(store.draftText)"
             quotedText?.wrappedValue = nil
         }
-        let deepThinking = deepThinkingBinding.wrappedValue
+        let deepThinking = isDeepThinking
         run { try await store.sendDraftMessage(deepThinking: deepThinking) }
     }
 
@@ -467,83 +439,14 @@ struct TurnComposerView: View {
     }
 }
 
-/// Unified rightmost composer button: short press sends draft (or triggers voice when empty), long press (>= 350ms) triggers voice input.
-private struct ComposerSendOrVoiceButton: View {
-    let symbolName: String
-    let iconColor: Color
-    let fill: Color
-    let strokeColor: Color?
-    let strokeWidth: CGFloat
-    @Binding var isHoldingVoice: Bool
-    let onShortPress: () -> Void
-    let onLongPress: () -> Void
+private struct CircleChrome: ViewModifier {
+    let stroke: Color
+    let lineWidth: CGFloat
 
-    @State private var didTriggerLongPress = false
-    @State private var holdTask: Task<Void, Never>?
-
-    var body: some View {
-        Button {
-            if didTriggerLongPress {
-                didTriggerLongPress = false
-                return
-            }
-            onShortPress()
-        } label: {
-            Image(systemName: symbolName)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(iconColor)
-                .frame(width: 26, height: 26)
-                .background(fill, in: .circle)
-                .overlay {
-                    if let strokeColor {
-                        Circle()
-                            .strokeBorder(strokeColor, lineWidth: strokeWidth)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .contentShape(Circle())
-        }
-        .buttonStyle(PressTrackingCircleButtonStyle { pressed in
-            handlePressChange(pressed)
-        })
-        .onDisappear {
-            holdTask?.cancel()
-            holdTask = nil
-            isHoldingVoice = false
-        }
-    }
-
-    private func handlePressChange(_ pressed: Bool) {
-        if pressed {
-            didTriggerLongPress = false
-            holdTask?.cancel()
-            holdTask = Task {
-                do {
-                    try await Task.sleep(for: .milliseconds(350))
-                } catch {
-                    return
-                }
-                guard !Task.isCancelled else { return }
-                didTriggerLongPress = true
-                isHoldingVoice = true
-                onLongPress()
-            }
-        } else {
-            holdTask?.cancel()
-            holdTask = nil
-            isHoldingVoice = false
-        }
-    }
-}
-
-private struct PressTrackingCircleButtonStyle: ButtonStyle {
-    let onPressChange: (Bool) -> Void
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
-            .onChange(of: configuration.isPressed) { _, pressed in
-                onPressChange(pressed)
-            }
+    func body(content: Content) -> some View {
+        content
+            .frame(width: 26, height: 26)
+            .background(Color.primary.opacity(0.06), in: .circle)
+            .overlay { Circle().strokeBorder(stroke, lineWidth: lineWidth).allowsHitTesting(false) }
     }
 }
