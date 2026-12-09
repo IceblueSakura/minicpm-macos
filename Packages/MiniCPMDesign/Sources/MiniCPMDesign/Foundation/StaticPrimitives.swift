@@ -182,7 +182,7 @@ public enum CaptureChannel: Sendable, Hashable {
         switch self {
         case .microphone: "mic.fill"
         case .camera: "video.fill"
-        case .screen: "rectangle.on.rectangle"
+        case .screen: "record.circle"
         case .systemAudio: "speaker.wave.2.fill"
         }
     }
