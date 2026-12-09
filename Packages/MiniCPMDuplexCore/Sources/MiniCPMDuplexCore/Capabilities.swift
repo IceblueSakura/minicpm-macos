@@ -1,18 +1,9 @@
 import Foundation
 
-/// Processing location. Failures NEVER switch this automatically (Invariant I2).
-public enum RunPlace: String, Codable, Sendable, Equatable {
-    case local
-    case remote
-}
-
 /// Truthful privacy projection (Invariant I1).
 public enum PrivacyStatement: Sendable, Equatable {
     case onDevice(capabilities: Set<RuntimeCapability>)
     case onDeviceBackedUp(capabilities: Set<RuntimeCapability>)
-    case remoteNotSet
-    case offlineBlocksRemote
-    case sendingTo(host: String)
 }
 
 /// Product capabilities gated strictly by `model ∩ engine ∩ platformVerified`.

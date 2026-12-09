@@ -142,8 +142,8 @@ struct MacMainWindowView: View {
                     reviewShowcaseMenu
                 }
 
-                Button(companion.isVisible ? "隐藏伴侣" : "桌面伴侣", systemImage: "macwindow.on.rectangle", action: toggleCompanion)
-                    .help("桌面伴侣 (⇧⌘L)")
+                Button(companion.isVisible ? "隐藏状态与捕获 HUD" : "状态与捕获 HUD", systemImage: "macwindow.on.rectangle", action: toggleCompanion)
+                    .help("状态与捕获 HUD (⇧⌘L)")
 
                 Button(action: openPerformanceMonitor) {
                     ZStack(alignment: .topTrailing) {
@@ -282,7 +282,7 @@ struct MacMainWindowView: View {
         }, load: { profile, source in
             switch source {
             case .remembered(let folder, let revision):
-                guard profile.id == ModelCatalog.omni45.id, store.place == .local, !store.isModelLoaded,
+                guard profile.id == ModelCatalog.omni45.id, !store.isModelLoaded,
                       savedModels.associationRevision == revision, savedModels.savedInfo?.folderName == folder else {
                     return "记住的模型目录已变更，请重新选择。"
                 }
@@ -313,27 +313,12 @@ struct MacMainWindowView: View {
         companion.configure(
             store: store,
             prefs: prefs,
-            onOpenMainWindow: {
+            workspace: workspace,
+            openMainWindow: {
                 openWindow(id: "main")
                 NSApp.activate()
             },
-            onOpenLocalRedaction: openLocalRedactionWindow,
-            onOpenModelLibrary: { openSettingsPage(.models) },
-            onOpenPerformanceMonitor: openPerformanceMonitor,
-            onChooseModelDirectory: {
-                Task {
-                    if let message = await MacDesktopActions.pickModelDirectory(store: store, savedStore: savedModels) {
-                        actionErrorMessage = message
-                    }
-                }
-            },
-            onQuickScreenshot: {
-                Task {
-                    do { try await workspace.captureCompanionFrame() }
-                    catch is CancellationError {}
-                    catch { actionErrorMessage = error.localizedDescription }
-                }
-            }
+            onError: { actionErrorMessage = $0 }
         )
     }
 

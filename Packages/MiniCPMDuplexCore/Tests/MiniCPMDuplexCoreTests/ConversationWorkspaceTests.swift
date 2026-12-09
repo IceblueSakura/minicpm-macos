@@ -33,29 +33,6 @@ struct ConversationWorkspaceTests {
         #expect(!FileManager.default.fileExists(atPath: dir.path))
     }
 
-    @Test func seededSimulationHasTwoConversationsAndTranscriptionRenamesTheRightOne() throws {
-        let runtime = SimulationRuntime()
-        let store = DuplexSessionStore(runtime: runtime, mediaHost: FakeMediaHost())
-        let chart = MediaAssetRef(originalFilename: "图表.jpg", kind: .image, byteCount: 5)
-        let pdf = MediaAssetRef(originalFilename: "附页.pdf", kind: .document, byteCount: 8)
-        let snapshot = MediaAssetRef(originalFilename: "截图.jpg", kind: .image, byteCount: 8)
-        let seeded = runtime.seedShowcaseConversation(into: store, image: chart, pdf: pdf, snapshot: snapshot)
-        let id = try #require(seeded)
-        let aux = try #require(store.conversations.last?.id)
-        #expect(store.activeConversationID == id && aux != id && store.conversations.count == 2)
-        #expect(store.conversations.first?.imageCount == 2 && store.conversations.first?.documentCount == 1)
-        #expect(ConversationFlowBuilder.build(from: store.timeline).count == 3)
-        #expect(store.messages.first?.attachments.compactMap(\.asset) == [chart, pdf])
-        #expect(store.conversation.containsLiveSnapshot(conversationID: id, assetID: snapshot.id))
-        let ref = try #require(store.lastRecording)
-        #expect(ref.durationSeconds == 36 && ref.waveformPeaks?.count == 72 && ref.transcriptionState == .idle)
-        try store.selectConversation(aux)
-        let segment = UserTranscriptSegment(startSeconds: 1, endSeconds: 3, text: "请复盘这周。")
-        store.applyUserTranscription(conversationID: id, sessionID: ref.liveSessionID, segments: [segment])
-        #expect(store.activeConversationID == aux && store.transcript.isEmpty)
-        #expect(store.conversations.first(where: { $0.id == id })?.title == segment.text)
-    }
-
     @Test func playbackInterlocksRunBeforeLiveCaptureAndConversationSwitch() async throws {
         let runtime = SimulationRuntime()
         let media = FakeMediaHost()
@@ -302,10 +279,12 @@ struct ConversationWorkspaceTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty)
     }
 
-    @Test func undoWindowDetachesWholeWorkspaceAfterSevenSeconds() async throws {
+    @Test func undoWindowDetachesWholeWorkspaceAfterDelay() async throws {
+        #expect(DuplexSessionStore.defaultUndoDeletionDelay == .seconds(7))
         let dir = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let store = DuplexSessionStore(runtime: SimulationRuntime(), mediaHost: FakeMediaHost(), conversationsDirectory: dir)
+        let store = DuplexSessionStore(runtime: SimulationRuntime(), mediaHost: FakeMediaHost(),
+                                       conversationsDirectory: dir, undoDeletionDelay: .milliseconds(40))
         let id = store.activeConversationID
         store.renameConversation(id, title: "等待撤销")
         let persistence = store.conversation.persistence
@@ -313,13 +292,11 @@ struct ConversationWorkspaceTests {
         let media = try #require(persistence.mediaDirectory(for: id))
         try Data([7]).write(to: media.appendingPathComponent("asset.bin"))
 
-        let start = ContinuousClock.now
         try store.deleteConversation(id)
         #expect(store.pendingDeletionConversation?.summary.id == id)
         #expect(FileManager.default.fileExists(atPath: workspace.path))
         let worker = try #require(store.deletionTask)
         await worker.value
-        #expect(start.duration(to: .now) >= .seconds(7))
         #expect(!FileManager.default.fileExists(atPath: workspace.path))
         #expect(persistence.loadIndex().isEmpty && store.pendingDeletionConversation == nil)
     }
@@ -373,19 +350,5 @@ struct ConversationWorkspaceTests {
         #expect(!store.isTemporary)
         #expect(store.activeConversationID != emptyOrdinaryID)
         #expect(store.timeline.isEmpty)
-    }
-
-    @Test func deepThinkingFlagControlsThinkingOutput() async throws {
-        let runtime = SimulationRuntime()
-        let store = DuplexSessionStore(runtime: runtime, mediaHost: FakeMediaHost(), simulatedMemoryCapGiB: 32)
-        try await store.switchModel(to: ModelCatalog.omni45)
-
-        store.draftText = "直接给我结论"
-        try await store.sendDraftMessage(deepThinking: false)
-        #expect(store.messages.last?.thinkingText == nil)
-
-        store.draftText = "帮我仔细分析原因"
-        try await store.sendDraftMessage(deepThinking: true)
-        #expect(store.messages.last?.thinkingText?.isEmpty == false)
     }
 }

@@ -32,6 +32,7 @@ public struct LocalRedactionView: View {
     @Environment(\.displayScale) private var displayScale
 
     private let onClose: (() -> Void)?
+    private let isPinned: Binding<Bool>?
 
     private static let defaultSampleMasks: [MaskRect] = [
         MaskRect(normalizedRect: CGRect(x: 0.24, y: 0.205, width: 0.34, height: 0.085)),
@@ -57,11 +58,13 @@ public struct LocalRedactionView: View {
         initialMode: Mode = .text,
         initialText: String = "",
         initialImage: NSImage? = nil,
+        isPinned: Binding<Bool>? = nil,
         onClose: (() -> Void)? = nil
     ) {
         self._mode = State(initialValue: initialMode)
         self._sourceText = State(initialValue: initialText)
         self._selectedImage = State(initialValue: initialImage)
+        self.isPinned = isPinned
         self.onClose = onClose
     }
 
@@ -108,9 +111,10 @@ public struct LocalRedactionView: View {
             }
         }
         .onDisappear {
-            mappings.removeAll()
-            externalReplyToRestore = ""
-            restoredPreview = nil
+            clearEphemeralMappings()
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in
+            clearEphemeralMappings()
         }
         .fileImporter(isPresented: $showsImagePicker, allowedContentTypes: [.image], allowsMultipleSelection: false) { result in
             if case .success(let urls) = result, let url = urls.first {
@@ -133,11 +137,22 @@ public struct LocalRedactionView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("隐私脱敏")
                     .font(.headline)
-                Text("一次性独立工具，复制或另存脱敏副本后即可关闭，不覆盖原文件")
+                Text("一次性独立浮动工具，始终纯内存工作（关闭或锁屏即清），不覆盖原文件")
                     .font(.caption)
                     .foregroundStyle(theme.ink2)
             }
             Spacer()
+            if let isPinned {
+                Button {
+                    isPinned.wrappedValue.toggle()
+                } label: {
+                    Label(isPinned.wrappedValue ? "已置顶" : "置顶",
+                          systemImage: isPinned.wrappedValue ? "pin.fill" : "pin")
+                }
+                .minicpmSecondaryPill(highlighted: isPinned.wrappedValue)
+                .controlSize(.small)
+                .help("始终置顶以提醒当前处于纯内存脱敏工作态，关闭或锁屏即清空")
+            }
         }
     }
 
@@ -415,10 +430,14 @@ public struct LocalRedactionView: View {
         .controlSize(.regular)
     }
 
-    private func closeWindow() {
+    private func clearEphemeralMappings() {
         mappings.removeAll()
         externalReplyToRestore = ""
         restoredPreview = nil
+    }
+
+    private func closeWindow() {
+        clearEphemeralMappings()
         if let onClose { onClose() }
         else { dismiss() }
     }

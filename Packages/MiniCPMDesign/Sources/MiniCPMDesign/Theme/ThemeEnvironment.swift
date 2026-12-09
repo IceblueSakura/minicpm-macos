@@ -23,11 +23,6 @@ public enum AppAppearance: String, CaseIterable, Identifiable, Codable, Sendable
     }
 }
 
-public enum AccentPreference: String, CaseIterable, Identifiable, Codable, Sendable {
-    case system, theme
-    public var id: String { rawValue }
-}
-
 /// Orthogonal "3 Surfaces × 4 Model Accents" palette read from synced Asset Catalog.
 /// Model colors (`jade` / `jadeFill`) stay decoupled from system `.tint` so L1 cinnabar never collides.
 public struct MiniCPMThemePalette: Sendable, Equatable {
@@ -120,12 +115,6 @@ private struct ThemeModifier: ViewModifier {
     let surfaceID: String
     let accentID: String
     let appearance: AppAppearance
-    let accentPreference: AccentPreference
-    @State private var isMulticolor = UserDefaults.standard.object(forKey: "AppleAccentColor") == nil
-
-    private var usesThemeTint: Bool {
-        accentPreference == .theme || isMulticolor
-    }
 
     private var scheme: ColorScheme? {
         switch appearance {
@@ -140,10 +129,6 @@ private struct ThemeModifier: ViewModifier {
         content
             .environment(\.minicpmTheme, palette)
             .preferredColorScheme(scheme)
-            .tint(usesThemeTint ? palette.jadeFill : nil)
-            .onReceive(NotificationCenter.default.publisher(for: NSColor.systemColorsDidChangeNotification)) { _ in
-                isMulticolor = UserDefaults.standard.object(forKey: "AppleAccentColor") == nil
-            }
     }
 }
 
@@ -234,10 +219,9 @@ extension View {
     public func minicpmTheme(
         surfaceID: String,
         accentID: String,
-        appearance: AppAppearance,
-        accentPreference: AccentPreference = .system
+        appearance: AppAppearance
     ) -> some View {
-        modifier(ThemeModifier(surfaceID: surfaceID, accentID: accentID, appearance: appearance, accentPreference: accentPreference))
+        modifier(ThemeModifier(surfaceID: surfaceID, accentID: accentID, appearance: appearance))
     }
 
     public func minicpmPaperBackground() -> some View {

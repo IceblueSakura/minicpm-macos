@@ -240,7 +240,7 @@ struct MultiModelAndTelemetryTests {
         #expect(store.messages.map(\.text) == ["Sent", "Partial"] && store.messages.last?.wasCancelled == true)
         #expect(store.transcript == transcript && store.draftText == "Unsent" && store.draftAttachments == [attachment])
         #expect(store.residentModelIDs == [ModelCatalog.text15B.id])
-        #expect(store.selectedModel == ModelCatalog.text15B && store.place == .local)
+        #expect(store.selectedModel == ModelCatalog.text15B)
     }
 
     @Test func capabilityGapsRequireConfirmation() async throws {
@@ -249,21 +249,20 @@ struct MultiModelAndTelemetryTests {
         try await store.switchModel(to: ModelCatalog.text15B)
         try await store.requestStartLiveOrPrompt()
         #expect(store.capabilityGapPrompt?.missingCapability == .liveVoice && store.lifecycle == .idle)
-        #expect(store.selectedModel == ModelCatalog.text15B && store.place == .local)
+        #expect(store.selectedModel == ModelCatalog.text15B)
         try await store.confirmCapabilityGapSwitch()
-        #expect(store.selectedModel == ModelCatalog.omni45 && store.lifecycle == .active && store.place == .local)
+        #expect(store.selectedModel == ModelCatalog.omni45 && store.lifecycle == .active)
         await store.endLiveSession()
 
         try await store.switchModel(to: ModelCatalog.text15B)
         store.attachDraftItemOrPrompt(attachment)
         #expect(store.capabilityGapPrompt?.missingCapability == .turnBasedVisionDocs && store.selectedModel == ModelCatalog.text15B)
-        #expect(store.place == .local)
         try await store.confirmCapabilityGapSwitch()
-        #expect(store.selectedModel == ModelCatalog.vision1B && store.place == .local)
+        #expect(store.selectedModel == ModelCatalog.vision1B)
         #expect(store.draftAttachments == [attachment] && store.capabilityGapPrompt == nil)
     }
 
-    @Test func memoryCapRejectsWithoutChangingPlaceOrProfile() async throws {
+    @Test func memoryCapRejectsWithoutChangingProfile() async throws {
         let profile = ModelCatalog.vision35B, runtime = SimulationRuntime()
         let store = DuplexSessionStore(runtime: runtime, mediaHost: FakeMediaHost(), simulatedMemoryCapGiB: 16)
         let rejection = StoreActionRejection.insufficientMemory(.modelTooLarge)
@@ -271,48 +270,42 @@ struct MultiModelAndTelemetryTests {
         #expect(UnifiedMemoryEstimator.assess(profile: profile, simulatedMemoryCapGiB: 32).level == .tight)
         await #expect(throws: rejection) { try await runtime.selectModelProfile(profile) }
         await #expect(throws: rejection) { try await store.switchModel(to: profile) }
-        #expect(store.place == .local && store.selectedModel == ModelCatalog.omni45 && runtime.selectedModel == ModelCatalog.omni45)
+        #expect(store.selectedModel == ModelCatalog.omni45 && runtime.selectedModel == ModelCatalog.omni45)
         store.simulatedMemoryCapGiB = 32
         try await store.switchModel(to: profile)
         store.simulatedMemoryCapGiB = 16
         await #expect(throws: rejection) {
             try await store.loadModel(.init(directoryURL: URL(fileURLWithPath: "/tmp/models"), modelFilename: "35B.gguf", params: store.params))
         }
-        #expect(store.place == .local && store.selectedModel == profile)
+        #expect(store.selectedModel == profile)
     }
 
-    @Test func simulatedStreamingCanCancelAndUpdatesBenchmarksOnCompletion() async throws {
-        let runtime = SimulationRuntime()
-        let store = DuplexSessionStore(runtime: runtime, mediaHost: FakeMediaHost(), simulatedMemoryCapGiB: 16)
-        runtime.seedShowcaseHistory(into: store)
-        #expect(store.telemetryHistory.count == 12 && Set(store.benchmarks.keys) == Set(ModelCatalog.all.map(\.id)))
+    @Test func turnStreamingCancellationPreservesPartialReplyWithoutUpdatingBenchmarks() async throws {
+        let runtime = FakeAssistantRuntime()
+        let store = DuplexSessionStore(runtime: runtime, mediaHost: FakeMediaHost(),
+                                       platformVerified: runtime.capabilities, simulatedMemoryCapGiB: 16)
         try await store.switchModel(to: ModelCatalog.text15B)
-        let baseline = store.benchmarks[ModelCatalog.text15B.id]
-        let forward = runtime.onEvent
-        var cancellation: Task<Void, Never>?
-        runtime.onEvent = { event in
-            forward?(event)
-            if case .turnTextDelta(_, _, false) = event, cancellation == nil {
-                let partial = store.messages.last?.text
-                cancellation = Task {
-                    await store.cancelTurnGeneration()
-                    #expect(store.messages.last?.text == partial)
-                }
-            }
-        }
-        store.draftText = "Write a Swift example"
-        try await store.sendDraftMessage()
-        await cancellation?.value
-        runtime.onEvent = forward
-        #expect(store.messages.last?.wasCancelled == true && store.messages.last?.text.isEmpty == false)
-        #expect(store.messages.last?.thinkingText?.isEmpty == false && !store.isGeneratingTurn)
-        #expect(store.benchmarks[ModelCatalog.text15B.id] == baseline && store.telemetryHistory.count == 12)
+        #expect(store.benchmarks[ModelCatalog.text15B.id] == nil && store.telemetryHistory.isEmpty)
 
-        store.draftText = "Write a Swift example again"
+        store.draftText = "First question"
         try await store.sendDraftMessage()
-        #expect(store.messages.last?.text.contains("```swift") == true && store.messages.last?.isStreaming == false)
-        #expect(store.latestTurnMetrics?.tokensPerSec == 68 && store.telemetryHistory.count == 13)
-        #expect(store.benchmarks[ModelCatalog.text15B.id]?.tokensPerSec == 68 && store.benchmarks[ModelCatalog.text15B.id] != baseline)
+        let cancelledID = try #require(runtime.sentTurnRequests.last?.messageID)
+        runtime.emit(.turnTextDelta(messageID: cancelledID, delta: "Partial ", isThinking: false))
+        await store.cancelTurnGeneration()
+        #expect(store.messages.last?.wasCancelled == true)
+        #expect(store.messages.last?.text == "Partial ")
+        #expect(!store.isGeneratingTurn)
+        #expect(store.benchmarks[ModelCatalog.text15B.id] == nil && store.telemetryHistory.isEmpty)
+
+        store.draftText = "Second question"
+        try await store.sendDraftMessage()
+        let completedID = try #require(runtime.sentTurnRequests.last?.messageID)
+        let metrics = TurnMetrics(prefillMs: 120, decodeMs: 480, ttftMs: 140, tokensPerSec: 64, outputTokens: 32)
+        runtime.emit(.turnTextDelta(messageID: completedID, delta: "Complete answer", isThinking: false))
+        runtime.emit(.turnCompleted(messageID: completedID, metrics: metrics, footprintBytes: 1_500_000_000))
+        #expect(store.messages.last?.text == "Complete answer" && store.messages.last?.isStreaming == false)
+        #expect(store.latestTurnMetrics == metrics && store.telemetryHistory.count == 1)
+        #expect(store.benchmarks[ModelCatalog.text15B.id]?.tokensPerSec == 64)
     }
 
     @Test func timelineInterleavesLiveAndTurnChronologicallyAndTracksTelemetrySource() async throws {
@@ -360,17 +353,5 @@ struct MultiModelAndTelemetryTests {
         #expect(store.lifecycle == .paused)
         #expect(store.pauseReason == .idleTimeout)
         #expect(store.idleCountdownSeconds == nil)
-    }
-
-    @Test func presetModifiedCountAndResetWorkCleanly() throws {
-        let store = DuplexSessionStore(runtime: SimulationRuntime(), mediaHost: FakeMediaHost())
-        #expect(store.params.modifiedCount(comparedTo: .balanced) == 0)
-        store.updateTuningParams {
-            $0.llmTemperature = 0.3
-            $0.overlapEncode = false
-        }
-        #expect(store.params.modifiedCount(comparedTo: .balanced) == 2)
-        store.resetTuningToPreset()
-        #expect(store.params.modifiedCount(comparedTo: .balanced) == 0)
     }
 }

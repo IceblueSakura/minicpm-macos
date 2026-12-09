@@ -6,8 +6,6 @@ import Observation
 public final class ModelSlotController {
     @ObservationIgnored private let onSimulatedCapChanged: @MainActor (Int?) -> Void
 
-    public internal(set) var place: RunPlace = .local
-    public var remoteURL: String = ""
     public var offlineMode: Bool = false
     public var backupOn: Bool = false
 
@@ -54,19 +52,8 @@ public final class ModelSlotController {
     }
 
     public var privacyStatement: PrivacyStatement {
-        switch place {
-        case .remote:
-            if remoteURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return .remoteNotSet
-            }
-            if offlineMode {
-                return .offlineBlocksRemote
-            }
-            return .sendingTo(host: remoteURL)
-        case .local:
-            let active = capabilities.effective
-            return backupOn ? .onDeviceBackedUp(capabilities: active) : .onDevice(capabilities: active)
-        }
+        let active = capabilities.effective
+        return backupOn ? .onDeviceBackedUp(capabilities: active) : .onDevice(capabilities: active)
     }
 
     public func memoryFit(for profile: ModelProfile) -> MemoryFitAssessment {

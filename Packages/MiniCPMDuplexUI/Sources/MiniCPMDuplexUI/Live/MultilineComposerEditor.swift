@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Desktop multi-line composer backed by `NSTextView` that strictly preserves CJK IME composition
-/// (`hasMarkedText()`) on Return and intercepts image pastes cleanly.
+/// Single-point main-window multi-line composer bridge (`NSTextView`) that preserves CJK IME composition
+/// (`hasMarkedText()`) on Return and intercepts image pastes cleanly (never used inside the HUD).
 public struct MultilineComposerEditor: NSViewRepresentable {
     @Binding private var text: String
     private let placeholder: String

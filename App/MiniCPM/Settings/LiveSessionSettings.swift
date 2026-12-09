@@ -80,8 +80,8 @@ struct LiveSessionSettingsPage: View {
                 }
 
                 Toggle("实时通话保持屏幕常亮", isOn: $prefs.preventDisplaySleepDuringLive)
-                Toggle("主窗后台时自动显示桌面伴侣", isOn: $prefs.autoShowCompanionInBackground)
-                Button(companion.isVisible ? "隐藏桌面伴侣" : "显示桌面伴侣 (⇧⌘L)", action: onToggleCompanion)
+                Toggle("主窗后台时自动显示状态与捕获 HUD", isOn: $prefs.autoShowCompanionInBackground)
+                Button(companion.isVisible ? "隐藏状态与捕获 HUD" : "显示状态与捕获 HUD (⇧⌘L)", action: onToggleCompanion)
             } header: {
                 Text("暂停与伴侣浮条")
             } footer: {

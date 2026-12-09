@@ -39,6 +39,8 @@ public enum StoreActionRejection: LocalizedError, Sendable, Equatable {
 @MainActor
 @Observable
 public final class DuplexSessionStore {
+    public static let defaultUndoDeletionDelay: Duration = .seconds(7)
+
     @ObservationIgnored public let runtime: any AssistantRuntime
     @ObservationIgnored public let mediaHost: any MediaHost
 
@@ -53,6 +55,7 @@ public final class DuplexSessionStore {
     public private(set) var activeLiveSessionUUID: UUID?
     @ObservationIgnored public var onWillStartLiveSession: (@MainActor () -> Void)?
     @ObservationIgnored private var liveCaptureStarted = false
+    @ObservationIgnored private let undoDeletionDelay: Duration
     @ObservationIgnored private(set) var deletionTask: Task<Void, Never>?
 
     public init(
@@ -62,10 +65,12 @@ public final class DuplexSessionStore {
         platformVerified: Set<RuntimeCapability>? = nil,
         selectedModel: ModelProfile? = nil,
         simulatedMemoryCapGiB: Int? = nil,
-        conversationsDirectory: URL? = nil
+        conversationsDirectory: URL? = nil,
+        undoDeletionDelay: Duration = DuplexSessionStore.defaultUndoDeletionDelay
     ) {
         self.runtime = runtime
         self.mediaHost = mediaHost
+        self.undoDeletionDelay = undoDeletionDelay
         let simulation = runtime as? SimulationRuntime
         let profile = selectedModel ?? simulation?.selectedModel ?? ModelCatalog.omni45
         let effectiveSimCap = simulatedMemoryCapGiB ?? simulation?.simulatedMemoryCapGiB
@@ -93,8 +98,6 @@ public final class DuplexSessionStore {
 
     // MARK: - Facade State Projections
 
-    public var place: RunPlace { modelSlot.place }
-    public var remoteURL: String { get { modelSlot.remoteURL } set { modelSlot.remoteURL = newValue } }
     public var offlineMode: Bool { get { modelSlot.offlineMode } set { modelSlot.offlineMode = newValue } }
     public var backupOn: Bool { get { modelSlot.backupOn } set { modelSlot.backupOn = newValue } }
 
@@ -251,7 +254,7 @@ public final class DuplexSessionStore {
         }
         guard pendingDeletionConversation?.summary.id == id else { return }
         deletionTask?.cancel()
-        let deadline = ContinuousClock.now + .seconds(7)
+        let deadline = ContinuousClock.now + undoDeletionDelay
         deletionTask = Task { [weak self] in
             do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
             guard let self, self.pendingDeletionConversation?.summary.id == id else { return }
@@ -294,12 +297,6 @@ public final class DuplexSessionStore {
     }
 
     // MARK: - Model & Session Actions
-
-    public func setPlace(_ next: RunPlace) throws {
-        guard !live.isLiveNonEnded else { throw StoreActionRejection.liveSessionBlocksGlobalSwitch }
-        guard !conversation.isGeneratingTurn, !modelSlot.modelOperationInProgress else { throw StoreActionRejection.invalidState }
-        modelSlot.place = next
-    }
 
     private func checkModelOperation() throws {
         guard !live.isLiveNonEnded else { throw StoreActionRejection.liveSessionBlocksGlobalSwitch }

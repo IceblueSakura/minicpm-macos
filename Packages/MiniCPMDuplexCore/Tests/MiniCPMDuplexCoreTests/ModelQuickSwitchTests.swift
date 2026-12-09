@@ -36,12 +36,12 @@ struct ModelQuickSwitchTests {
 
     @Test func eligibleLocalStartupCanOnlyClaimOneLoad() {
         var gate = ModelLaunchAutoloadGate()
-        let first = gate.claim(isSimulation: false, enabled: true, hasSavedDirectory: true, place: .local, bundleState: .unloaded)
-        let reopened = gate.claim(isSimulation: false, enabled: true, hasSavedDirectory: true, place: .local, bundleState: .unloaded)
+        let first = gate.claim(isSimulation: false, enabled: true, hasSavedDirectory: true, bundleState: .unloaded)
+        let reopened = gate.claim(isSimulation: false, enabled: true, hasSavedDirectory: true, bundleState: .unloaded)
         #expect(first && !reopened)
     }
 
-    enum Blocker: CaseIterable { case simulation, disabled, missingDirectory, remotePlace, alreadyLoading, alreadyLoaded }
+    enum Blocker: CaseIterable { case simulation, disabled, missingDirectory, alreadyLoading, alreadyLoaded }
 
     @Test(arguments: Blocker.allCases)
     func ineligibleStartupDoesNotLoadOrRetryWhenReopening(_ blocker: Blocker) {
@@ -52,9 +52,8 @@ struct ModelQuickSwitchTests {
         default: .unloaded
         }
         let first = gate.claim(isSimulation: blocker == .simulation, enabled: blocker != .disabled,
-                               hasSavedDirectory: blocker != .missingDirectory, place: blocker == .remotePlace ? .remote : .local,
-                               bundleState: state)
-        let reopened = gate.claim(isSimulation: false, enabled: true, hasSavedDirectory: true, place: .local, bundleState: .unloaded)
+                               hasSavedDirectory: blocker != .missingDirectory, bundleState: state)
+        let reopened = gate.claim(isSimulation: false, enabled: true, hasSavedDirectory: true, bundleState: .unloaded)
         #expect(!first && !reopened)
     }
 }

@@ -193,10 +193,35 @@ final class MacWorkspaceController {
         return LiveTarget(conversationID: id, sessionID: session, isTemporary: store.liveSessionIsTemporary)
     }
 
-    func captureCompanionFrame() async throws {
-        guard let target = liveTarget else { throw StoreActionRejection.invalidState }
+    /// Captures a screen frame from the HUD: feeds the active live session directly when running,
+    /// or attaches it into the current main-window conversation draft without cross-session preemption.
+    @discardableResult
+    func captureFromHUD() async throws -> Bool {
+        if store.isLiveNonEnded {
+            guard let target = liveTarget else { throw StoreActionRejection.invalidState }
+            let jpeg = try await MacDesktopActions.captureHDScreenFrame(isSimulation: isSimulation)
+            try await sendFrame(jpeg, source: .image(jpeg, filename: "桌面截图.jpg"), note: nil, to: target)
+            return false
+        }
+        guard !store.isGeneratingTurn else { throw StoreActionRejection.invalidState }
+        if store.conversations.isEmpty {
+            try store.createNewConversation()
+        }
         let jpeg = try await MacDesktopActions.captureHDScreenFrame(isSimulation: isSimulation)
-        try await sendFrame(jpeg, source: .image(jpeg, filename: "伴侣截图.jpg"), note: nil, to: target)
+        let source = WorkspaceAttachmentSource.image(jpeg, filename: "桌面截图.jpg")
+        let attachment: TurnAttachment
+        if store.isTemporary {
+            let prepared = try await Self.prepareInMemory(source)
+            store.temporaryMedia[prepared.asset.id] = prepared.data
+            attachment = TurnAttachment(filename: prepared.asset.originalFilename, kind: .image,
+                                        byteCount: prepared.asset.byteCount, asset: prepared.asset)
+        } else {
+            let asset = try archiveDraft(conversationID: store.activeConversationID, source: source)
+            attachment = TurnAttachment(filename: asset.originalFilename, kind: .image,
+                                        byteCount: asset.byteCount, asset: asset)
+        }
+        store.attachDraftItemOrPrompt(attachment)
+        return true
     }
 
     private func sendFrame(_ jpeg: Data, source: WorkspaceAttachmentSource, note: String?, to target: LiveTarget) async throws {

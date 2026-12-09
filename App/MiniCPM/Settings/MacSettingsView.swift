@@ -219,28 +219,12 @@ struct MacSettingsView: View {
         companion.configure(
             store: store,
             prefs: prefs,
-            onOpenMainWindow: {
+            workspace: workspace,
+            openMainWindow: {
                 openWindow(id: "main")
                 NSApp.activate()
             },
-            onOpenLocalRedaction: {
-                openWindow(id: "local-redaction")
-                NSApp.activate()
-            },
-            onOpenModelLibrary: {
-                page = .models
-            },
-            onChooseModelDirectory: chooseModelDirectory,
-            onQuickScreenshot: {
-                Task {
-                    do {
-                        try await workspace.captureCompanionFrame()
-                    } catch is CancellationError {
-                    } catch {
-                        actionErrorMessage = error.localizedDescription
-                    }
-                }
-            }
+            onError: { actionErrorMessage = $0 }
         )
         companion.toggle()
     }

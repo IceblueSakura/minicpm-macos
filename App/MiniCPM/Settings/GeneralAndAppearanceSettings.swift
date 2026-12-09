@@ -8,9 +8,9 @@ struct GeneralSettingsPage: View {
     @Bindable var store: DuplexSessionStore
 
     private static let shortcuts: [(scope: String, key: String, label: String)] = [
-        ("全局（默认）", "⇧⌘L", "唤起桌面伴侣"),
-        ("窗内", "⌘N", "新建对话"),
-        ("窗内 / 浮条", "⌘K", "切换模型"),
+        ("全局（默认）", "⇧⌘L", "显隐状态与捕获 HUD"),
+        ("应用内", "⌘N", "新建对话"),
+        ("主对话窗内", "⌘K", "切换模型"),
         ("应用内", "⌥⌘P", "诊断与性能"),
         ("输入区", "⌘V", "粘贴图片 / 文档 / 视频"),
         ("应用内", "⌘,", "打开设置")
@@ -60,7 +60,7 @@ struct GeneralSettingsPage: View {
                     }
                 }
 
-                Picker("带当前画面唤起桌面伴侣（全局可选）", selection: $prefs.customContextShortcut) {
+                Picker("附现场捕获（全局可选）", selection: $prefs.customContextShortcut) {
                     Text("未绑定（默认）").tag("")
                     Text("⌥⌘L").tag("⌥⌘L")
                     Text("⌃⇧L").tag("⌃⇧L")
@@ -69,7 +69,7 @@ struct GeneralSettingsPage: View {
             } header: {
                 Text("快捷键")
             } footer: {
-                Text("仅「唤起桌面伴侣」默认全局绑定 ⇧⌘L，避免与其他软件冲突。")
+                Text("仅「显隐状态与捕获 HUD」默认全局绑定 ⇧⌘L，避免与其他软件冲突。")
             }
 
             Section("系统快捷服务") {
@@ -101,11 +101,6 @@ struct AppearanceSettingsPage: View {
                 }
                 .pickerStyle(.segmented)
 
-                Picker("界面强调色", selection: $prefs.accentPreference) {
-                    Text("跟随系统").tag(AccentPreference.system)
-                    Text("跟随主题").tag(AccentPreference.theme)
-                }
-
                 Picker("回答正文字体", selection: $prefs.replyFont) {
                     ForEach(ReplyFont.allCases) { item in
                         Text(item.label).tag(item)
@@ -122,8 +117,12 @@ struct AppearanceSettingsPage: View {
                 }
             }
 
-            Section("表面与模型强调色") {
+            Section {
                 ThemeSwatchGrid(surfaceID: $prefs.surfaceID, accentID: $prefs.accentID)
+            } header: {
+                Text("表面与模型强调色")
+            } footer: {
+                Text("系统标准控件遵循 macOS 原生强调色；4 档模型强调色仅用于模型主操作、徽章、下轨波形与偏好提示，彼此正交隔离。")
             }
         }
         .formStyle(.grouped)

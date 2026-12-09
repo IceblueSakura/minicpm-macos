@@ -68,7 +68,6 @@ final class AppPreferences {
         static let surfaceID = "sideband.prefs.surfaceID"
         static let accentID = "sideband.prefs.accentID"
         static let appearance = "minicpm.prefs.appearance"
-        static let accentPreference = "minicpm.prefs.accentPreference"
         static let keepInMenuBar = "minicpm.prefs.keepInMenuBar"
         static let appLanguage = "sideband.prefs.appLanguage"
         static let launchAtLogin = "sideband.prefs.launchAtLogin"
@@ -122,13 +121,11 @@ final class AppPreferences {
     @ObservationIgnored private var surfaceFromLaunch = false
     @ObservationIgnored private var accentColorFromLaunch = false
     @ObservationIgnored private var appearanceFromLaunch = false
-    @ObservationIgnored private var accentFromLaunch = false
     @ObservationIgnored private var modelAutoloadGate = ModelLaunchAutoloadGate()
 
     var surfaceID: String { didSet { if !surfaceFromLaunch { defaults?.set(surfaceID, forKey: Keys.surfaceID) } } }
     var accentID: String { didSet { if !accentColorFromLaunch { defaults?.set(accentID, forKey: Keys.accentID) } } }
     var appearance: AppAppearance { didSet { if !appearanceFromLaunch { defaults?.set(appearance.rawValue, forKey: Keys.appearance) } } }
-    var accentPreference: AccentPreference { didSet { if !accentFromLaunch { defaults?.set(accentPreference.rawValue, forKey: Keys.accentPreference) } } }
     var keepInMenuBar: Bool { didSet { defaults?.set(keepInMenuBar, forKey: Keys.keepInMenuBar) } }
     var appLanguage: String { didSet { defaults?.set(appLanguage, forKey: Keys.appLanguage) } }
     var launchAtLogin: Bool { didSet { defaults?.set(launchAtLogin, forKey: Keys.launchAtLogin) } }
@@ -221,7 +218,6 @@ final class AppPreferences {
         let savedSurface = defaults?.string(forKey: Keys.surfaceID).map { SurfaceCatalog.resolve($0).id } ?? migrated.surfaceID
         let savedAccentID = defaults?.string(forKey: Keys.accentID).map { ModelAccentCatalog.resolve($0).id } ?? migrated.accentID
         let savedAppearance = defaults?.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .system
-        let savedAccentPref = defaults?.string(forKey: Keys.accentPreference).flatMap(AccentPreference.init(rawValue:)) ?? .system
         let savedKeep = defaults?.object(forKey: Keys.keepInMenuBar) as? Bool ?? true
         let savedFont = defaults?.string(forKey: Keys.replyFont).map(ReplyFont.init(persistedRawValue:)) ?? .system
         let savedCustomFont = defaults?.string(forKey: Keys.customReplyFontName) ?? ""
@@ -257,12 +253,6 @@ final class AppPreferences {
             self.appearance = a
         } else {
             self.appearance = savedAppearance
-        }
-        if let acc = launch.flagValue("-accent").flatMap(AccentPreference.init(rawValue:)) {
-            accentFromLaunch = true
-            self.accentPreference = acc
-        } else {
-            self.accentPreference = savedAccentPref
         }
 
         self.keepInMenuBar = savedKeep
@@ -322,7 +312,7 @@ final class AppPreferences {
 
     func claimModelAutoloadOnLaunch(store: DuplexSessionStore, hasSavedDirectory: Bool) -> Bool {
         modelAutoloadGate.claim(isSimulation: store.runtime is SimulationRuntime, enabled: autoLoadLastModelOnLaunch,
-                                hasSavedDirectory: hasSavedDirectory, place: store.place, bundleState: store.bundleState)
+                                hasSavedDirectory: hasSavedDirectory, bundleState: store.bundleState)
     }
 
     func savedShowsTechInfo() -> Bool {
@@ -337,11 +327,9 @@ final class AppPreferences {
         surfaceFromLaunch = false
         accentColorFromLaunch = false
         appearanceFromLaunch = false
-        accentFromLaunch = false
         surfaceID = SurfaceCatalog.defaultID
         accentID = ModelAccentCatalog.defaultID
         appearance = .system
-        accentPreference = .system
         keepInMenuBar = true
         appLanguage = "zh-Hans"
         launchAtLogin = false
@@ -413,6 +401,7 @@ struct MiniCPMApp: App {
     @State private var settingsRouter = SettingsNavigationRouter()
     @State private var showcase: ReviewShowcaseState
     @State private var showsMenuBarItem = true
+    @State private var redactionWindowPinned = true
 
     init() {
         let launch = LaunchArguments()
@@ -510,7 +499,7 @@ struct MiniCPMApp: App {
                 settingsRouter: settingsRouter,
                 showcase: showcase
             )
-            .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
+            .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance)
             .onChange(of: prefs.keepInMenuBar, initial: true) { _, keeps in
                 showsMenuBarItem = keeps
                 MiniCPMAppDelegate.keepsRunningInMenuBar = keeps
@@ -518,7 +507,6 @@ struct MiniCPMApp: App {
             .onChange(of: prefs.surfaceID, initial: true) { _, _ in syncCompanionTheme() }
             .onChange(of: prefs.accentID, initial: true) { _, _ in syncCompanionTheme() }
             .onChange(of: prefs.appearance, initial: true) { _, _ in syncCompanionTheme() }
-            .onChange(of: prefs.accentPreference, initial: true) { _, _ in syncCompanionTheme() }
             .onChange(of: store.showsTechInfo) { _, next in
                 prefs.saveShowsTechInfo(next)
             }
@@ -559,20 +547,21 @@ struct MiniCPMApp: App {
         .defaultSize(width: 1200, height: 780)
         .defaultLaunchBehavior(.presented)
         .restorationBehavior(.disabled)
-        .commands { MiniCPMCommands(companion: companion, store: store, prefs: prefs, workspace: workspace, settingsRouter: settingsRouter) }
+        .commands { MiniCPMCommands(companion: companion, store: store, prefs: prefs, workspace: workspace) }
 
         Window("诊断与性能", id: "performance-monitor") {
             PerformanceMonitorView(store: store)
-                .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
+                .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance)
         }
         .defaultSize(width: 860, height: 740)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
 
         Window("隐私脱敏", id: "local-redaction") {
-            LocalRedactionStandaloneHost()
-                .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
+            LocalRedactionStandaloneHost(isPinned: $redactionWindowPinned)
+                .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance)
         }
+        .windowLevel(redactionWindowPinned ? .floating : .normal)
         .defaultSize(width: 680, height: 560)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
@@ -587,26 +576,28 @@ struct MiniCPMApp: App {
                 workspace: workspace,
                 settingsRouter: settingsRouter
             )
-            .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
+            .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance)
         }
 
         MenuBarExtra("Sideband", systemImage: "waveform", isInserted: $showsMenuBarItem) {
-            MacMenuBarView(store: store, companion: companion, prefs: prefs, settingsRouter: settingsRouter)
-                .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
+            MacMenuBarView(store: store, companion: companion, prefs: prefs, workspace: workspace)
+                .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance)
         }
         .menuBarExtraStyle(.window)
     }
 
     private func syncCompanionTheme() {
-        companion.updateTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance, accentPreference: prefs.accentPreference)
+        companion.updateTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance)
     }
 }
 
 private struct LocalRedactionStandaloneHost: View {
     @Environment(\.dismissWindow) private var dismissWindow
+    @Binding var isPinned: Bool
 
     var body: some View {
         LocalRedactionView(
+            isPinned: $isPinned,
             onClose: { dismissWindow(id: "local-redaction") }
         )
     }
@@ -614,12 +605,10 @@ private struct LocalRedactionStandaloneHost: View {
 
 private struct MiniCPMCommands: Commands {
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.openSettings) private var openSettings
     let companion: MacCompanionPanelController
     let store: DuplexSessionStore
     let prefs: AppPreferences
     let workspace: MacWorkspaceController
-    let settingsRouter: SettingsNavigationRouter
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
@@ -633,33 +622,14 @@ private struct MiniCPMCommands: Commands {
         }
 
         CommandGroup(before: .sidebar) {
-            Button(companion.isVisible ? "隐藏桌面伴侣" : "显示桌面伴侣") {
+            Button(companion.isVisible ? "隐藏状态与捕获 HUD" : "显示状态与捕获 HUD") {
                 companion.configure(
                     store: store,
                     prefs: prefs,
-                    onOpenMainWindow: {
+                    workspace: workspace,
+                    openMainWindow: {
                         openWindow(id: "main")
                         NSApp.activate()
-                    },
-                    onOpenLocalRedaction: {
-                        openWindow(id: "local-redaction")
-                        NSApp.activate()
-                    },
-                    onOpenModelLibrary: {
-                        settingsRouter.requestedPage = .models
-                        openSettings()
-                        NSApp.activate()
-                    },
-                    onOpenPerformanceMonitor: {
-                        openWindow(id: "performance-monitor")
-                        NSApp.activate()
-                    },
-                    onQuickScreenshot: {
-                        Task {
-                            do { try await workspace.captureCompanionFrame() }
-                            catch is CancellationError {}
-                            catch {}
-                        }
                     }
                 )
                 companion.toggle()

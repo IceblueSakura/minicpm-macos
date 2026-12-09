@@ -10,7 +10,7 @@ struct MacMenuBarView: View {
     let store: DuplexSessionStore
     let companion: MacCompanionPanelController
     let prefs: AppPreferences
-    let settingsRouter: SettingsNavigationRouter
+    let workspace: MacWorkspaceController
 
     private var modelStatus: String {
         if store.isActivelyCapturing { return "对话采集中" }
@@ -68,25 +68,13 @@ struct MacMenuBarView: View {
 
             Divider()
 
-            Button(companion.isVisible ? "隐藏桌面伴侣" : "显示桌面伴侣 (⇧⌘L)") {
+            Button(companion.isVisible ? "隐藏状态与捕获 HUD" : "显示状态与捕获 HUD (⇧⌘L)") {
                 companion.configure(
                     store: store,
                     prefs: prefs,
-                    onOpenMainWindow: {
+                    workspace: workspace,
+                    openMainWindow: {
                         openWindow(id: "main")
-                        NSApp.activate()
-                    },
-                    onOpenLocalRedaction: {
-                        openWindow(id: "local-redaction")
-                        NSApp.activate()
-                    },
-                    onOpenModelLibrary: {
-                        settingsRouter.requestedPage = .models
-                        openSettings()
-                        NSApp.activate()
-                    },
-                    onOpenPerformanceMonitor: {
-                        openWindow(id: "performance-monitor")
                         NSApp.activate()
                     }
                 )

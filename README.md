@@ -15,11 +15,11 @@
 | 路径 | 职责 | 依赖边界 | 验证方式 |
 |---|---|---|---|
 | `vendor/omni-duplex` | Git Submodule：钉死 `OmniSessionHost` Swift API、`Helper.entitlements` 与 `stage-macos-helper.cmake` | 仅由 [OmniDuplexAdapter.swift](App/MiniCPM/Adapter/OmniDuplexAdapter.swift) 引用 | 由本仓使用反馈按里程碑显式 bump SHA |
-| `Packages/MiniCPMDesign` | 纯视觉地基：6 套“纸与器” `Colors.xcassets`、`ThemeEnvironment`、`BrandMark`、`DualTrackWaveformView`、`FontRegistry` | 零业务与引擎依赖；由 `scripts/sync-tokens.sh` 单向同步 | `swift build --package-path Packages/MiniCPMDesign` |
+| `Packages/MiniCPMDesign` | 纯视觉地基：`3 档表面 × 4 档模型强调色` `Colors.xcassets`、`ThemeEnvironment`、`BrandMark`、`DualTrackWaveformView`、`FontRegistry` | 零业务与引擎依赖；由 `scripts/sync-tokens.sh` 单向同步 | `swift build --package-path Packages/MiniCPMDesign` |
 | `Packages/MiniCPMDuplexCore` | 纯 Swift 规则与状态机：`ModelCatalog`、`I1–I12`/`L1–L5` 状态与预算估算、`AssistantRuntime` / `MediaHost` 协议与 `SimulationRuntime` | 零 SwiftUI、零硬件、零 `OmniSessionHost` | `swift test --package-path Packages/MiniCPMDuplexCore` |
 | `Packages/MiniCPMMacMedia` | 纯 macOS 硬件媒体宿主：`AVAudioEngine` / `VoiceProcessingIO` AEC、CoreAudio 路由（`L3`）、采集真相（`L1`）、双轨录播（`I9`/`I5` 旁路）、离线 `SpeechAnalyzer` | 仅依赖 `MiniCPMDuplexCore` | `swift test --package-path Packages/MiniCPMMacMedia` 与 `mac-media-probe` |
-| `Packages/MiniCPMDuplexUI` | 纯 SwiftUI 视图：双模式伴侣 HUD、本地隐私脱敏、极简圈注、极简双栏主窗流与控制条、统一 `⌥⌘P` 诊断与性能窗、`⌘K` 切槽、Markdown 渲染 | 仅依赖 `MiniCPMDesign` + `MiniCPMDuplexCore` | `swift build --package-path Packages/MiniCPMDuplexUI` |
-| `App/MiniCPM.xcodeproj` | 薄桌面外壳装配：主窗、`local-redaction` 独立轻浮窗、`performance-monitor`（`⌥⌘P`）、非抢焦 HUD `NSPanel`、`MenuBarExtra`、均衡 8 页 `Settings` 与打包 | 顶层唯一集成者 | `xcodebuild -project App/MiniCPM.xcodeproj -scheme MiniCPM -destination 'platform=macOS' analyze` |
+| `Packages/MiniCPMDuplexUI` | 单一 SwiftUI 视图层：精简状态与捕获 HUD、独立隐私脱敏视图、极简圈注、极简双栏主窗流与控制条、统一 `⌥⌘P` 诊断与性能窗、`⌘K` 切槽、Markdown 渲染 | 仅依赖 `MiniCPMDesign` + `MiniCPMDuplexCore` | `swift build --package-path Packages/MiniCPMDuplexUI` |
+| `App/MiniCPM.xcodeproj` | 薄桌面外壳装配：主窗、`local-redaction` 独立 SwiftUI 浮动脱敏窗（`.windowLevel(.floating)`）、`performance-monitor`（`⌥⌘P`）、非抢焦 HUD `NSPanel`、`MenuBarExtra`、均衡 8 页 `Settings` 与打包 | 顶层唯一集成者 | `xcodebuild -project App/MiniCPM.xcodeproj -scheme MiniCPM -destination 'platform=macOS' analyze` |
 
 ---
 
@@ -33,7 +33,7 @@ swift test --package-path Packages/MiniCPMDuplexCore
 swift test --package-path Packages/MiniCPMMacMedia
 swift run --package-path Packages/MiniCPMMacMedia mac-media-probe
 
-# 3. 从 minicpm-design 单向同步已校验的设计 Token（需先过 780 组门禁）
+# 3. 从 minicpm-design 单向同步已校验的设计 Token（需先过 1,600 组门禁）
 bash scripts/sync-tokens.sh ../minicpm-design
 
 # 4. 命令行构建与静态分析主 App

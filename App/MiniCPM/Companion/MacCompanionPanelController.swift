@@ -5,7 +5,7 @@ import MiniCPMDuplexUI
 import Observation
 import SwiftUI
 
-/// Non-activating floating NSPanel hosting the Desktop Companion HUD.
+/// Non-activating floating NSPanel hosting the simplified Status & Capture HUD capsule.
 @MainActor
 @Observable
 final class MacCompanionPanelController {
@@ -24,17 +24,14 @@ final class MacCompanionPanelController {
     @ObservationIgnored private weak var store: DuplexSessionStore?
     @ObservationIgnored private weak var prefs: AppPreferences?
     @ObservationIgnored private var onOpenMainWindow: (@MainActor () -> Void)?
-    @ObservationIgnored private var onOpenLocalRedaction: (@MainActor () -> Void)?
-    @ObservationIgnored private var onOpenModelLibrary: (@MainActor () -> Void)?
-    @ObservationIgnored private var onOpenPerformanceMonitor: (@MainActor () -> Void)?
-    @ObservationIgnored private var onChooseModelDirectory: (@MainActor () -> Void)?
-    @ObservationIgnored private var onQuickScreenshot: (@MainActor () -> Void)?
+    @ObservationIgnored private var onCaptureFrame: (@MainActor () -> Void)?
+    @ObservationIgnored private var onAnnotateScreen: (@MainActor () -> Void)?
+    @ObservationIgnored private var onLocalOCR: (@MainActor () -> Void)?
     @ObservationIgnored private var appObservers: [NSObjectProtocol] = []
 
     private var surfaceID = SurfaceCatalog.defaultID
     private var accentID = ModelAccentCatalog.defaultID
     private var appearance: AppAppearance = .system
-    private var accentPreference: AccentPreference = .system
 
     init() {
         isAppActive = NSApp?.isActive ?? true
@@ -63,11 +60,9 @@ final class MacCompanionPanelController {
         store: DuplexSessionStore,
         prefs: AppPreferences? = nil,
         onOpenMainWindow: @escaping @MainActor () -> Void,
-        onOpenLocalRedaction: (@MainActor () -> Void)? = nil,
-        onOpenModelLibrary: (@MainActor () -> Void)? = nil,
-        onOpenPerformanceMonitor: (@MainActor () -> Void)? = nil,
-        onChooseModelDirectory: (@MainActor () -> Void)? = nil,
-        onQuickScreenshot: (@MainActor () -> Void)? = nil
+        onCaptureFrame: (@MainActor () -> Void)? = nil,
+        onAnnotateScreen: (@MainActor () -> Void)? = nil,
+        onLocalOCR: (@MainActor () -> Void)? = nil
     ) {
         let storeChanged = self.store !== store || self.prefs !== prefs
         self.store = store
@@ -76,23 +71,48 @@ final class MacCompanionPanelController {
             self.surfaceID = prefs.surfaceID
             self.accentID = prefs.accentID
             self.appearance = prefs.appearance
-            self.accentPreference = prefs.accentPreference
         }
         self.onOpenMainWindow = onOpenMainWindow
-        if let onOpenLocalRedaction { self.onOpenLocalRedaction = onOpenLocalRedaction }
-        if let onOpenModelLibrary { self.onOpenModelLibrary = onOpenModelLibrary }
-        if let onOpenPerformanceMonitor { self.onOpenPerformanceMonitor = onOpenPerformanceMonitor }
-        if let onChooseModelDirectory { self.onChooseModelDirectory = onChooseModelDirectory }
-        if let onQuickScreenshot { self.onQuickScreenshot = onQuickScreenshot }
+        if let onCaptureFrame { self.onCaptureFrame = onCaptureFrame }
+        if let onAnnotateScreen { self.onAnnotateScreen = onAnnotateScreen }
+        if let onLocalOCR { self.onLocalOCR = onLocalOCR }
         refreshPanelContent(rebuildRoot: storeChanged)
         syncAutoPresence()
     }
 
-    func updateTheme(surfaceID: String, accentID: String, appearance: AppAppearance, accentPreference: AccentPreference) {
+    func configure(
+        store: DuplexSessionStore,
+        prefs: AppPreferences,
+        workspace: MacWorkspaceController,
+        openMainWindow: @escaping @MainActor () -> Void,
+        onError: (@MainActor (String) -> Void)? = nil
+    ) {
+        let captureAndDeliver: @MainActor () -> Void = {
+            Task {
+                do {
+                    if try await workspace.captureFromHUD() {
+                        openMainWindow()
+                    }
+                } catch is CancellationError {
+                } catch {
+                    onError?(error.localizedDescription)
+                }
+            }
+        }
+        configure(
+            store: store,
+            prefs: prefs,
+            onOpenMainWindow: openMainWindow,
+            onCaptureFrame: captureAndDeliver,
+            onAnnotateScreen: captureAndDeliver,
+            onLocalOCR: captureAndDeliver
+        )
+    }
+
+    func updateTheme(surfaceID: String, accentID: String, appearance: AppAppearance) {
         self.surfaceID = surfaceID
         self.accentID = accentID
         self.appearance = appearance
-        self.accentPreference = accentPreference
         panel?.appearance = appearance.nsAppearance
     }
 
@@ -140,14 +160,6 @@ final class MacCompanionPanelController {
         isVisible = false
     }
 
-    func pinExpandedForQuickChat() {
-        pinnedByUser = true
-        explicitlySummoned = true
-        isExpanded = true
-        syncSpaceBehavior()
-        refreshPanelFrame()
-    }
-
     func syncSpaceBehavior() {
         guard let panel else { return }
         let capturing = store?.isActivelyCapturing ?? false
@@ -174,7 +186,7 @@ final class MacCompanionPanelController {
     private func ensurePanel() -> CompanionFloatingPanel {
         if let panel { return panel }
         let created = CompanionFloatingPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 436, height: 210),
+            contentRect: NSRect(x: 0, y: 0, width: 380, height: 120),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -186,7 +198,7 @@ final class MacCompanionPanelController {
         created.hasShadow = true
         created.isMovableByWindowBackground = true
         created.hidesOnDeactivate = false
-        created.title = "Sideband 桌面伴侣"
+        created.title = "Sideband 状态与捕获 HUD"
         created.titleVisibility = .hidden
         created.titlebarAppearsTransparent = true
         created.appearance = appearance.nsAppearance
@@ -204,7 +216,7 @@ final class MacCompanionPanelController {
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let visible = screen.visibleFrame
         panel.layoutIfNeeded()
-        let fitting = panel.contentView?.fittingSize ?? NSSize(width: 436, height: 210)
+        let fitting = panel.contentView?.fittingSize ?? NSSize(width: 380, height: 120)
         panel.setFrame(
             NSRect(x: visible.maxX - fitting.width - 28, y: visible.maxY - fitting.height - 22, width: fitting.width, height: fitting.height),
             display: true
@@ -226,16 +238,13 @@ final class MacCompanionPanelController {
     fileprivate var currentSurfaceID: String { surfaceID }
     fileprivate var currentAccentID: String { accentID }
     fileprivate var currentAppearance: AppAppearance { appearance }
-    fileprivate var currentAccentPreference: AccentPreference { accentPreference }
     fileprivate func openMainWindow() { onOpenMainWindow?() }
-    fileprivate func openLocalRedaction() { onOpenLocalRedaction?() }
-    fileprivate func openModelLibrary() { onOpenModelLibrary?() }
-    fileprivate func openPerformanceMonitor() { onOpenPerformanceMonitor?() }
-    fileprivate func chooseModelDirectory() { onChooseModelDirectory?() }
-    fileprivate var hasLocalRedactionHandler: Bool { onOpenLocalRedaction != nil }
-    fileprivate var hasPerformanceMonitorHandler: Bool { onOpenPerformanceMonitor != nil }
-    fileprivate func invokeQuickScreenshot() { onQuickScreenshot?() }
-    fileprivate var hasQuickScreenshotHandler: Bool { onQuickScreenshot != nil }
+    fileprivate func invokeCaptureFrame() { onCaptureFrame?() }
+    fileprivate var hasCaptureFrameHandler: Bool { onCaptureFrame != nil }
+    fileprivate func invokeAnnotateScreen() { onAnnotateScreen?() }
+    fileprivate var hasAnnotateScreenHandler: Bool { onAnnotateScreen != nil }
+    fileprivate func invokeLocalOCR() { onLocalOCR?() }
+    fileprivate var hasLocalOCRHandler: Bool { onLocalOCR != nil }
 }
 
 private struct CompanionPanelRootView: View {
@@ -256,37 +265,16 @@ private struct CompanionPanelRootView: View {
                 ),
                 onOpenMainWindow: { controller.openMainWindow() },
                 onCloseHUD: { controller.hide() },
-                onQuickScreenshot: controller.hasQuickScreenshotHandler ? { controller.invokeQuickScreenshot() } : nil,
-                onIntrinsicSizeChanged: { controller.refreshPanelFrame() },
-                onOpenLocalRedaction: controller.hasLocalRedactionHandler ? { controller.openLocalRedaction() } : nil,
-                onExpandDraftToMain: { text, isTemp in
-                    if !store.isLiveNonEnded, !store.isGeneratingTurn {
-                        try? store.createNewConversation(isTemporary: isTemp)
-                        if !text.isEmpty { store.draftText = text }
-                    }
-                    controller.openMainWindow()
-                },
-                onAppendDraftToCurrent: { text in
-                    if !text.isEmpty {
-                        store.draftText = store.draftText.isEmpty ? text : "\(store.draftText)\n\(text)"
-                    }
-                    controller.openMainWindow()
-                },
-                onEndLiveAndNewQuickChat: {
-                    controller.pinExpandedForQuickChat()
-                    Task { await store.endLiveSession() }
-                },
-                onChooseModelDirectory: { controller.chooseModelDirectory() },
-                onOpenModelLibrary: { controller.openModelLibrary() },
-                onOpenPerformanceMonitor: controller.hasPerformanceMonitorHandler ? { controller.openPerformanceMonitor() } : nil,
-                idleAutoUnloadMinutes: prefs?.idleAutoUnloadMinutes ?? 30
+                onCaptureFrame: controller.hasCaptureFrameHandler ? { controller.invokeCaptureFrame() } : nil,
+                onAnnotateScreen: controller.hasAnnotateScreenHandler ? { controller.invokeAnnotateScreen() } : nil,
+                onLocalOCR: controller.hasLocalOCRHandler ? { controller.invokeLocalOCR() } : nil,
+                onIntrinsicSizeChanged: { controller.refreshPanelFrame() }
             )
             .padding(12)
             .minicpmTheme(
                 surfaceID: controller.currentSurfaceID,
                 accentID: controller.currentAccentID,
-                appearance: controller.currentAppearance,
-                accentPreference: controller.currentAccentPreference
+                appearance: controller.currentAppearance
             )
             .onChange(of: store.isActivelyCapturing) { _, _ in
                 controller.syncSpaceBehavior()
@@ -299,6 +287,6 @@ private struct CompanionPanelRootView: View {
 }
 
 private final class CompanionFloatingPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+    override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }

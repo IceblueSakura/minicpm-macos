@@ -274,7 +274,7 @@ enum MacDesktopActions {
 
     @MainActor
     static func loadManagedModel(_ profile: ModelProfile, store: DuplexSessionStore) async -> String? {
-        guard store.runtime is OmniDuplexAdapter, store.place == .local, profile.id == ModelCatalog.omni45.id,
+        guard store.runtime is OmniDuplexAdapter, profile.id == ModelCatalog.omni45.id,
               store.selectedModel.id == profile.id, !store.isModelLoaded else { return "当前无法载入此模型。" }
         guard let directory = managedModelDirectory(for: profile) else { return "找不到已下载的模型文件夹，请重新选择。" }
         do {

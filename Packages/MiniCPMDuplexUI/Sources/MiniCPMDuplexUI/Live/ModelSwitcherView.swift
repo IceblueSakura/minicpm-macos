@@ -96,7 +96,7 @@ public struct ModelSwitcherSheet: View {
         }
     }
     private var canActivate: Bool {
-        !isBusy && !store.isGeneratingTurn && store.canReloadOrStartModel && store.place == .local
+        !isBusy && !store.isGeneratingTurn && store.canReloadOrStartModel
     }
     private var canChooseDirectory: Bool {
         store.selectedModel.id == ModelCatalog.omni45.id && store.capabilities.allows(.localDirectoryImport)

@@ -55,6 +55,7 @@ struct ConversationPersistenceTests {
         try await store.startLiveSession()
         runtime.onEvent?(.decision(kind: .speak, text: "私密内容", kv: nil, metrics: nil, unitSeq: 1, epoch: 0))
         await store.endLiveSession()
+        #expect(store.lastRecording == nil && store.transcript.isEmpty)
         store.draftText = "临时草稿"
         let assetID = UUID()
         store.temporaryMedia[assetID] = Data([1, 2, 3])

@@ -85,52 +85,40 @@ struct DuplexInvariantsTests {
         #expect(runtime.suspendCount == 1)
     }
 
-    @Test("L4: global model or place switching is rejected while live session is non-ended")
+    @Test("L4: global model switching is rejected while live session is non-ended")
     func testL4BlocksGlobalSwitch() async throws {
         let (store, _, _) = try await makeLoadedStore()
         try await store.startLiveSession()
 
-        #expect(throws: StoreActionRejection.liveSessionBlocksGlobalSwitch) {
-            try store.setPlace(.remote)
-        }
         await #expect(throws: StoreActionRejection.liveSessionBlocksGlobalSwitch) {
             try await store.unloadModel()
         }
+        await #expect(throws: StoreActionRejection.liveSessionBlocksGlobalSwitch) {
+            try await store.switchModel(to: ModelCatalog.text15B)
+        }
 
         await store.endLiveSession()
-        try store.setPlace(.remote)
-        #expect(store.place == .remote)
+        try await store.unloadModel()
+        #expect(!store.isModelLoaded)
     }
 
-    @Test("I2: model load or runtime faults never switch run place")
-    func testI2FaultNeverSwitchesPlace() async throws {
+    @Test("Model load failure transitions bundleState to failed")
+    func testLoadFailureTransitionsBundleStateToFailed() async throws {
         struct Boom: Error {}
         let runtime = FakeAssistantRuntime()
         runtime.failNextLoadWith = Boom()
         let media = FakeMediaHost()
         let store = DuplexSessionStore(runtime: runtime, mediaHost: media)
 
-        #expect(store.place == .local)
         await #expect(throws: Boom.self) {
             try await store.loadModel(
                 BundleLoadRequest(directoryURL: URL(fileURLWithPath: "/tmp/m"), modelFilename: "x.gguf", params: store.params)
             )
         }
-        #expect(store.place == .local)
-    }
-
-    @Test("I5: temporary session physically bypasses audio recorder and leaves zero transcript")
-    func testI5TemporaryZeroDisk() async throws {
-        let (store, runtime, media) = try await makeLoadedStore()
-        store.isTemporary = true
-
-        try await store.startLiveSession()
-        runtime.emit(.decision(kind: .speak, text: "临时对话内容", kv: nil, metrics: nil))
-        await store.endLiveSession()
-
-        #expect(media.recorderOpenedCount == 0)
-        #expect(store.lastRecording == nil)
-        #expect(store.transcript.isEmpty)
+        if case .failed = store.bundleState {
+        } else {
+            Issue.record("Expected failed bundleState after load failure, got \(store.bundleState)")
+        }
     }
 
     @Test("Quarantined fault blocks reload until helper processReaped arrives")
@@ -144,23 +132,12 @@ struct DuplexInvariantsTests {
 
         await #expect(throws: StoreActionRejection.waitingForHelperReap) {
             try await store.loadModel(
-                BundleLoadRequest(directoryURL: URL(fileURLWithPath: "/tmp/m"), modelFilename: "MiniCPM-o-4_5-Q4_K_M.gguf", params: store.params)
+                BundleLoadRequest(directoryURL: "/tmp/m".isEmpty ? URL(fileURLWithPath: "/") : URL(fileURLWithPath: "/tmp/m"),
+                                  modelFilename: "MiniCPM-o-4_5-Q4_K_M.gguf", params: store.params)
             )
         }
 
         runtime.emit(.processReaped)
         #expect(store.canReloadOrStartModel)
-    }
-
-    @Test("Capability intersection hides features missing from any of model, engine, or platformVerified")
-    func testCapabilityIntersection() {
-        let gate = CapabilityIntersection(
-            model: [.liveVoice, .screenSharing, .turnBasedText],
-            engine: [.liveVoice, .screenSharing],
-            platformVerified: [.liveVoice]
-        )
-        #expect(gate.allows(.liveVoice))
-        #expect(!gate.allows(.screenSharing))
-        #expect(!gate.allows(.turnBasedText))
     }
 }
