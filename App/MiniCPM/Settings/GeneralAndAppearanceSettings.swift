@@ -37,11 +37,10 @@ struct GeneralSettingsPage: View {
             Section {
                 Toggle("显示技术信息", isOn: $store.showsTechInfo)
                 Toggle("对话容量圆环", isOn: $prefs.showsContextRing)
-                Toggle("负载细线", isOn: $prefs.showsLoadHairline)
             } header: {
                 Text("界面提示")
             } footer: {
-                Text("默认保持安静。技术信息显示模型名与运行数据；容量圆环和负载细线显示在输入框里。")
+                Text("默认保持安静。技术信息显示模型名与运行数据；容量圆环显示在输入框里。负载随时可在工具栏右侧的仪表图标查看。")
             }
 
             Section("快捷键") {

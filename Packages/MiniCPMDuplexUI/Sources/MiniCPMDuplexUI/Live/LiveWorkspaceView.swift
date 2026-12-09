@@ -44,7 +44,6 @@ public struct LiveWorkspaceView: View {
     private let replayBridge: WorkspaceReplayBridge
     private let modelSwitcherDirectories: ModelSwitcherDirectoryAccess
     private let showsContextRing: Bool
-    private let showsLoadHairline: Bool
     private let showcase: ReviewShowcaseState
 
     public init(
@@ -72,7 +71,6 @@ public struct LiveWorkspaceView: View {
         replayBridge: WorkspaceReplayBridge = .init(),
         modelSwitcherDirectories: ModelSwitcherDirectoryAccess = .init(),
         showsContextRing: Bool = false,
-        showsLoadHairline: Bool = false,
         showcase: ReviewShowcaseState = ReviewShowcaseState()
     ) {
         self.store = store
@@ -100,7 +98,6 @@ public struct LiveWorkspaceView: View {
         self.replayBridge = replay
         self.modelSwitcherDirectories = modelSwitcherDirectories
         self.showsContextRing = showsContextRing
-        self.showsLoadHairline = showsLoadHairline
         self.showcase = showcase
     }
 
@@ -177,21 +174,10 @@ public struct LiveWorkspaceView: View {
                         onFailure: { failure = $0 }
                     )
                 }
-
-                if showsLoadHairline {
-                    let load = InstrumentText.loadSummary(in: store)
-                    LoadHairlineBar(
-                        fraction: load.fraction,
-                        severity: load.severity,
-                        tooltip: load.tooltip,
-                        height: 2.5,
-                        isLoaded: load.isLoaded
-                    )
-                }
             }
             .padding(.horizontal, 24)
             .padding(.top, 6)
-            .padding(.bottom, showsLoadHairline ? 8 : 14)
+            .padding(.bottom, 14)
             .frame(maxWidth: metrics.readingMaxWidth)
             .frame(maxWidth: .infinity)
             .id(scope)

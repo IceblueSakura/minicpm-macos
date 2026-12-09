@@ -37,53 +37,48 @@ public enum InstrumentText {
     }
 
     public struct LoadSummary: Sendable {
-        public let fraction: Double
-        public let severity: LoadHairlineBar.Severity
-        public let shortFootprint: String
-        public let tooltip: String
-        public let isLoaded: Bool
+        /// Share of the safe memory budget in use; `nil` when nothing is loaded.
+        public let fraction: Double?
+        public let severity: LoadSeverity
+        /// One plain sentence for the hover help.
+        public let plainStatus: String
+        /// Memory reading for technical mode; omitted when there is nothing honest to show.
+        public let technicalDetail: String?
+
+        public func help(showsTechInfo: Bool) -> String {
+            guard showsTechInfo, let technicalDetail else { return plainStatus }
+            return "\(plainStatus) · \(technicalDetail)"
+        }
     }
 
     @MainActor
     public static func loadSummary(in store: DuplexSessionStore) -> LoadSummary {
         if case .loading(_, let progress) = store.bundleState {
-            let frac = progress.map { min(1, max(0.08, $0)) } ?? 0.25
-            return LoadSummary(
-                fraction: frac,
-                severity: .nominal,
-                shortFootprint: "载入中…",
-                tooltip: "正在载入 \(store.selectedModel.displayName)…",
-                isLoaded: true
-            )
+            return LoadSummary(fraction: progress.map { min(1, max(0, $0)) }, severity: .nominal,
+                               plainStatus: "正在载入模型…", technicalDetail: nil)
         }
         guard store.isModelLoaded else {
-            return LoadSummary(
-                fraction: 0,
-                severity: .nominal,
-                shortFootprint: "未载入",
-                tooltip: "当前未载入模型（零模型内存占用）",
-                isLoaded: false
-            )
+            return LoadSummary(fraction: nil, severity: .nominal, plainStatus: "还没有载入模型", technicalDetail: nil)
         }
         let fit = store.memoryFit(for: store.selectedModel)
-        let used = residentHelperBytes(for: store.selectedModel, in: store) ?? fit.estimatedTotalBytes
+        let measured = residentHelperBytes(for: store.selectedModel, in: store)
+        let used = measured ?? fit.estimatedTotalBytes
         let budget = fit.safeBudgetBytes
-        let ratio = budget > 0 ? min(1, Double(used) / Double(budget)) : 0.25
-        let severity: LoadHairlineBar.Severity = switch store.currentPressure {
+        let ratio = budget > 0 ? Double(used) / Double(budget) : 0
+        let severity: LoadSeverity = switch store.currentPressure {
         case .critical: .critical
         case .serious, .fair: .elevated
         case .nominal: ratio > 1 ? .critical : (ratio >= 0.85 ? .elevated : .nominal)
         }
-        let pct = Int((ratio * 100).rounded())
-        let usedLabel = memory(used)
-        let budgetLabel = budget > 0 ? " / \(memory(budget)) (\(pct)%)" : ""
-        return LoadSummary(
-            fraction: ratio,
-            severity: severity,
-            shortFootprint: usedLabel,
-            tooltip: "内存 \(usedLabel)\(budgetLabel) · 负载\(store.currentPressure.instrumentLabel)",
-            isLoaded: true
-        )
+        let plain = switch severity {
+        case .nominal: "负载正常"
+        case .elevated: "负载偏高，回答可能变慢"
+        case .critical: "内存紧张，可以释放内存或换用更小的模型"
+        }
+        let usedLabel = "\(measured == nil ? "预估" : "实测") \(memory(used))"
+        let budgetLabel = budget > 0 ? " / 安全上限 \(memory(budget))（\(Int((min(1, ratio) * 100).rounded()))%）" : ""
+        return LoadSummary(fraction: budget > 0 ? min(1, ratio) : nil, severity: severity, plainStatus: plain,
+                           technicalDetail: "\(usedLabel)\(budgetLabel) · 负载\(store.currentPressure.instrumentLabel)")
     }
 
     @MainActor

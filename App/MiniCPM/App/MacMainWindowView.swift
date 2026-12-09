@@ -96,7 +96,6 @@ struct MacMainWindowView: View {
                     replayBridge: workspace.replayBridge { actionErrorMessage = $0 },
                     modelSwitcherDirectories: modelSwitcherDirectories,
                     showsContextRing: prefs.showsContextRing,
-                    showsLoadHairline: prefs.showsLoadHairline,
                     showcase: showcase
                 )
             }
@@ -142,17 +141,14 @@ struct MacMainWindowView: View {
                 Button(companion.isVisible ? "隐藏伴侣浮条" : "显示伴侣浮条", systemImage: "macwindow.on.rectangle", action: toggleCompanion)
                     .help("伴侣浮条 (⇧⌘L)")
 
+                // The button icon is the always-on load gauge (no separate hairline or badge).
+                let load = InstrumentText.loadSummary(in: store)
                 Button(action: openPerformanceMonitor) {
-                    ZStack(alignment: .topTrailing) {
-                        Image(systemName: "chart.xyaxis.line")
-                        if store.currentPressure != .nominal {
-                            StatusDot(store.currentPressure == .critical ? theme.cinnabar : theme.amber)
-                                .offset(x: 2, y: -2)
-                        }
-                    }
+                    LoadGaugeSymbol(fraction: load.fraction, severity: load.severity)
                 }
-                .help("诊断与性能 (⌥⌘P)")
+                .help("\(load.help(showsTechInfo: store.showsTechInfo)) · 诊断与性能 (⌥⌘P)")
                 .accessibilityLabel("诊断与性能")
+                .accessibilityValue(load.plainStatus)
             }
         }
         .alert("操作未完成", isPresented: Binding(
@@ -229,7 +225,6 @@ struct MacMainWindowView: View {
                 Toggle("展示 6 类对话流卡片", isOn: $showcase.showsDifferentiatedCards)
                 Toggle("实时通话话轮边界转交建议", isOn: $showcase.showsLiveHandoffSuggestion)
                 Toggle("输入框显示对话容量圆环", isOn: $prefs.showsContextRing)
-                Toggle("输入区底部显示负载细线", isOn: $prefs.showsLoadHairline)
                 Button("预览首次欢迎引导") { showsOnboarding = true }
                 Button("预览应用隐私锁") { prefs.isAppLocked = true }
                 Button("预览首次权限说明") { showsPermissionPreview = true }

@@ -58,13 +58,13 @@ struct LiveControlsBar: View {
         let isJPEG: Bool
     }
 
-    private var activeChannelNames: [String] {
+    private var activeChannels: [CaptureChannel] {
         guard store.lifecycle == .active else { return [] }
-        var channels: [String] = []
-        if store.hardwareCapture.micCapturing { channels.append("麦") }
-        if store.hardwareCapture.cameraSending { channels.append("摄像头") }
+        var channels: [CaptureChannel] = []
+        if store.hardwareCapture.micCapturing { channels.append(.microphone) }
+        if store.hardwareCapture.cameraSending { channels.append(.camera) }
         if store.hardwareCapture.screenSending || store.l1VisionStatus?.isModelSeeingFrames == true || showsViewfinderDemo {
-            channels.append("看屏")
+            channels.append(.screen)
         }
         return channels
     }
@@ -72,10 +72,8 @@ struct LiveControlsBar: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack(spacing: 10) {
-                LiveTurnBadge(store: store, showsCaptureDot: activeChannelNames.isEmpty)
-                if !activeChannelNames.isEmpty {
-                    L1CapturePill(channels: activeChannelNames)
-                }
+                LiveTurnBadge(store: store, showsCaptureDot: activeChannels.isEmpty)
+                L1CapturePill(channels: activeChannels)
                 LiveWaveformStrip(store: store, style: .regular)
             }
 
@@ -243,7 +241,7 @@ struct LiveControlsBar: View {
             .minicpmSecondaryPill(highlighted: store.forceListen)
             .disabled(store.lifecycle != .active)
             Button { store.setMicMuted(store.micOn) } label: {
-                Label(store.micOn ? "静音麦" : "取消静音", systemImage: store.micOn ? "mic" : "mic.slash.fill")
+                Label(store.micOn ? "静音" : "取消静音", systemImage: store.micOn ? "mic" : "mic.slash.fill")
                     .labelStyle(.iconOnly)
                     .foregroundStyle(store.micOn ? theme.ink : theme.amber)
             }

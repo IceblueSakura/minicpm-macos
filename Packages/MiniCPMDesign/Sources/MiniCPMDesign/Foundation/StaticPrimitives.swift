@@ -128,104 +128,111 @@ public struct ContextUsageRing: View {
     }
 }
 
-/// Ultra-thin full-width load color hairline placed outside the input box, with instant hover readout.
-public struct LoadHairlineBar: View {
+public enum LoadSeverity: Sendable {
+    case nominal, elevated, critical
+}
+
+/// Toolbar load gauge: a native SF Symbols needle whose discrete position follows memory use.
+/// Neutral while load is normal; amber / cinnabar only when it matters. No digits.
+public struct LoadGaugeSymbol: View {
     @Environment(\.minicpmTheme) private var theme
-    @Environment(\.displayScale) private var displayScale
-    @State private var isHovered = false
-    let fraction: Double
-    let severity: Severity
-    let tooltip: String
-    let height: CGFloat
-    let isLoaded: Bool
+    let fraction: Double?
+    let severity: LoadSeverity
 
-    public enum Severity: Sendable {
-        case nominal, elevated, critical
-    }
-
-    public init(
-        fraction: Double,
-        severity: Severity,
-        tooltip: String,
-        height: CGFloat = 2.5,
-        isLoaded: Bool = true
-    ) {
-        self.fraction = min(1, max(0.06, fraction))
+    /// - Parameter fraction: share of the safe memory budget in use; `nil` when no model is loaded.
+    public init(fraction: Double?, severity: LoadSeverity) {
+        self.fraction = fraction
         self.severity = severity
-        self.tooltip = tooltip
-        self.height = height
-        self.isLoaded = isLoaded
     }
 
-    private var barColor: Color {
+    static func symbolName(for fraction: Double?) -> String {
+        let step = switch fraction ?? 0 {
+        case ..<0.2: "0"
+        case ..<0.42: "33"
+        case ..<0.58: "50"
+        case ..<0.8: "67"
+        default: "100"
+        }
+        return "gauge.with.dots.needle.\(step)percent"
+    }
+
+    private var tint: AnyShapeStyle {
         switch severity {
-        case .nominal: theme.jade.opacity(0.68)
-        case .elevated: theme.amber.opacity(0.88)
-        case .critical: theme.cinnabar.opacity(0.92)
+        case .nominal: fraction == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
+        case .elevated: AnyShapeStyle(theme.amber)
+        case .critical: AnyShapeStyle(theme.cinnabar)
         }
     }
 
     public var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Capsule().fill(theme.line.opacity(0.45))
-                if isLoaded {
-                    Capsule()
-                        .fill(barColor)
-                        .frame(width: max(4, proxy.size.width * fraction))
-                }
-            }
-        }
-        .frame(height: height)
-        .padding(.vertical, 3)
-        .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
-        .overlay(alignment: .top) {
-            if isHovered {
-                Text(tooltip)
-                    .font(.caption2.monospacedDigit().weight(.medium))
-                    .foregroundStyle(theme.ink)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(theme.raised, in: .capsule)
-                    .overlay {
-                        Capsule()
-                            .strokeBorder(theme.line2, lineWidth: 1 / max(displayScale, 1))
-                    }
-                    .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
-                    .fixedSize()
-                    .offset(y: -26)
-                    .allowsHitTesting(false)
-                    .zIndex(20)
-            }
-        }
-        .help(tooltip)
-        .accessibilityLabel(tooltip)
+        let name = Self.symbolName(for: fraction)
+        Image(systemName: name)
+            .foregroundStyle(tint)
+            .contentTransition(.symbolEffect(.replace))
+            .animation(.smooth, value: name)
     }
 }
 
-/// Canonical L1 hardware capture pill used inside Liquid Glass bars (replaces outer hard strokes).
+/// A hardware capture path that lights the L1 signal.
+public enum CaptureChannel: Sendable, Hashable {
+    case microphone, camera, screen, systemAudio
+
+    /// Same glyphs as the macOS privacy indicators / Control Center.
+    public var symbolName: String {
+        switch self {
+        case .microphone: "mic.fill"
+        case .camera: "video.fill"
+        case .screen: "rectangle.on.rectangle"
+        case .systemAudio: "speaker.wave.2.fill"
+        }
+    }
+
+    public var spokenName: String {
+        switch self {
+        case .microphone: "麦克风"
+        case .camera: "摄像头"
+        case .screen: "屏幕"
+        case .systemAudio: "系统声音"
+        }
+    }
+
+    /// "麦克风"、"麦克风和屏幕"、"麦克风、屏幕和系统声音"
+    public static func spokenList(_ channels: [CaptureChannel]) -> String {
+        let names = channels.map(\.spokenName)
+        guard names.count > 1, let last = names.last else { return names.first ?? "" }
+        return names.dropLast().joined(separator: "、") + "和" + last
+    }
+}
+
+/// Canonical L1 hardware capture pill used inside Liquid Glass bars (replaces outer hard strokes):
+/// a cinnabar dot plus one SF Symbol per active channel.
 public struct L1CapturePill: View {
     @Environment(\.minicpmTheme) private var theme
-    let channels: [String]
+    let channels: [CaptureChannel]
 
-    public init(channels: [String]) {
+    public init(channels: [CaptureChannel]) {
         self.channels = channels
     }
 
     public var body: some View {
         if !channels.isEmpty {
+            let description = "正在使用\(CaptureChannel.spokenList(channels))"
             HStack(spacing: 5) {
                 StatusDot(theme.cinnabar)
-                Text("采集中 · \(channels.joined(separator: " + "))")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(theme.cinnabar)
-                    .lineLimit(1)
+                ForEach(channels, id: \.self) { channel in
+                    Image(systemName: channel.symbolName)
+                        .font(.caption2.weight(.semibold))
+                        .contentTransition(.symbolEffect(.replace))
+                }
             }
+            .foregroundStyle(theme.cinnabar)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(theme.cinnabarSoft, in: .capsule)
-            .accessibilityLabel("正在采集：\(channels.joined(separator: "、"))")
+            .animation(.smooth, value: channels)
+            .help(description)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(description)
         }
     }
 }

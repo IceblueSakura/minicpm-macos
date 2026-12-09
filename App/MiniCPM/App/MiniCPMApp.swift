@@ -75,7 +75,6 @@ final class AppPreferences {
         static let customReplyFontName = "sideband.prefs.customReplyFontName"
         static let showsTechInfo = "minicpm.prefs.showsTechInfo"
         static let showsContextRing = "sideband.prefs.showsContextRing"
-        static let showsLoadHairline = "sideband.prefs.showsLoadHairline"
         static let customContextShortcut = "sideband.prefs.customContextShortcut"
         static let defaultTemporary = "minicpm.prefs.defaultTemporary"
         static let autoLoadLastModelOnLaunch = "minicpm.prefs.autoLoadLastModelOnLaunch"
@@ -132,7 +131,6 @@ final class AppPreferences {
     var replyFont: ReplyFont { didSet { defaults?.set(replyFont.rawValue, forKey: Keys.replyFont) } }
     var customReplyFontName: String { didSet { defaults?.set(customReplyFontName, forKey: Keys.customReplyFontName) } }
     var showsContextRing: Bool { didSet { defaults?.set(showsContextRing, forKey: Keys.showsContextRing) } }
-    var showsLoadHairline: Bool { didSet { defaults?.set(showsLoadHairline, forKey: Keys.showsLoadHairline) } }
     var customContextShortcut: String { didSet { defaults?.set(customContextShortcut, forKey: Keys.customContextShortcut) } }
     var defaultTemporary: Bool { didSet { defaults?.set(defaultTemporary, forKey: Keys.defaultTemporary) } }
     var autoLoadLastModelOnLaunch: Bool { didSet { defaults?.set(autoLoadLastModelOnLaunch, forKey: Keys.autoLoadLastModelOnLaunch) } }
@@ -266,7 +264,6 @@ final class AppPreferences {
         self.replyFont = savedFont
         self.customReplyFontName = savedCustomFont
         self.showsContextRing = defaults?.object(forKey: Keys.showsContextRing) as? Bool ?? false
-        self.showsLoadHairline = defaults?.object(forKey: Keys.showsLoadHairline) as? Bool ?? false
         self.customContextShortcut = defaults?.string(forKey: Keys.customContextShortcut) ?? ""
         self.defaultTemporary = savedTemporary
         self.autoLoadLastModelOnLaunch = defaults?.bool(forKey: Keys.autoLoadLastModelOnLaunch) ?? false
@@ -343,7 +340,6 @@ final class AppPreferences {
         replyFont = .system
         customReplyFontName = ""
         showsContextRing = false
-        showsLoadHairline = false
         customContextShortcut = ""
         defaultTemporary = false
         autoLoadLastModelOnLaunch = false

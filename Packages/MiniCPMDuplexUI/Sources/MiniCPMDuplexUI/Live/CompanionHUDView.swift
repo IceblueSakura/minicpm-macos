@@ -33,12 +33,12 @@ public struct CompanionHUDView: View {
         self.onCaptureFrame = onCaptureFrame
     }
 
-    private var activeLiveChannels: [String] {
+    private var activeLiveChannels: [CaptureChannel] {
         guard store.isLiveNonEnded, store.lifecycle == .active else { return [] }
-        var channels: [String] = []
-        if store.hardwareCapture.micCapturing { channels.append("麦") }
-        if store.hardwareCapture.cameraSending { channels.append("摄像头") }
-        if store.hardwareCapture.screenSending || store.l1VisionStatus?.isModelSeeingFrames == true { channels.append("看屏") }
+        var channels: [CaptureChannel] = []
+        if store.hardwareCapture.micCapturing { channels.append(.microphone) }
+        if store.hardwareCapture.cameraSending { channels.append(.camera) }
+        if store.hardwareCapture.screenSending || store.l1VisionStatus?.isModelSeeingFrames == true { channels.append(.screen) }
         return channels
     }
 
@@ -96,9 +96,7 @@ public struct CompanionHUDView: View {
         HStack(spacing: 10) {
             if store.isLiveNonEnded {
                 LiveTurnBadge(store: store, showsCaptureDot: activeLiveChannels.isEmpty)
-                if !activeLiveChannels.isEmpty {
-                    L1CapturePill(channels: activeLiveChannels)
-                }
+                L1CapturePill(channels: activeLiveChannels)
                 LiveWaveformStrip(store: store, style: .compact)
                     .frame(width: 78)
             } else {
@@ -143,9 +141,7 @@ public struct CompanionHUDView: View {
     private var liveBoundHeader: some View {
         HStack(spacing: 8) {
             LiveTurnBadge(store: store, showsCaptureDot: activeLiveChannels.isEmpty)
-            if !activeLiveChannels.isEmpty {
-                L1CapturePill(channels: activeLiveChannels)
-            }
+            L1CapturePill(channels: activeLiveChannels)
             Spacer(minLength: 4)
             windowChromeButtons
         }
@@ -247,7 +243,7 @@ public struct CompanionHUDView: View {
                 .disabled(store.lifecycle != .active)
 
                 Button { store.setMicMuted(store.micOn) } label: {
-                    Label(store.micOn ? "静音麦" : "取消静音", systemImage: store.micOn ? "mic.fill" : "mic.slash.fill")
+                    Label(store.micOn ? "静音" : "取消静音", systemImage: store.micOn ? "mic.fill" : "mic.slash.fill")
                 }
                 .minicpmSecondaryPill()
             }
