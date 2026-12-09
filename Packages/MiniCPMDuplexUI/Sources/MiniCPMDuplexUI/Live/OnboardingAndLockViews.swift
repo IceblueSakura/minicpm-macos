@@ -10,7 +10,8 @@ public struct WelcomeOnboardingSheet: View {
     @Environment(\.minicpmMetrics) private var metrics
 
     private let store: DuplexSessionStore
-    private let hasSimulatedICloudBackup: Bool
+    /// Demo-only previews (simulated iCloud restore, disk-tight warning); never shown to real users.
+    private let isDemo: Bool
     private let onChooseModelDirectory: () -> Void
     private let onComplete: () -> Void
 
@@ -21,12 +22,12 @@ public struct WelcomeOnboardingSheet: View {
 
     public init(
         store: DuplexSessionStore,
-        hasSimulatedICloudBackup: Bool = true,
+        isDemo: Bool = false,
         onChooseModelDirectory: @escaping () -> Void,
         onComplete: @escaping () -> Void
     ) {
         self.store = store
-        self.hasSimulatedICloudBackup = hasSimulatedICloudBackup
+        self.isDemo = isDemo
         self.onChooseModelDirectory = onChooseModelDirectory
         self.onComplete = onComplete
     }
@@ -82,7 +83,7 @@ public struct WelcomeOnboardingSheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .sidebandCard(cornerRadius: 12)
 
-            if hasSimulatedICloudBackup {
+            if isDemo {
                 HStack(spacing: 10) {
                     Image(systemName: "icloud.and.arrow.down")
                         .foregroundStyle(theme.jade)
@@ -180,11 +181,13 @@ public struct WelcomeOnboardingSheet: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
 
-                Button(diskTightWarning ? "隐藏空间不足提示" : "预览空间不足提示") {
-                    diskTightWarning.toggle()
+                if isDemo {
+                    Button(diskTightWarning ? "隐藏空间不足提示" : "预览空间不足提示") {
+                        diskTightWarning.toggle()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
         }
     }

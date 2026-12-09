@@ -13,7 +13,7 @@ struct MacMenuBarView: View {
     let workspace: MacWorkspaceController
 
     private var modelStatus: String {
-        if store.isActivelyCapturing { return "对话采集中" }
+        if store.isActivelyCapturing { return "实时通话中" }
         if store.isModelLoaded { return "已就绪" }
         return "未加载"
     }
@@ -33,7 +33,7 @@ struct MacMenuBarView: View {
             Divider().padding(.vertical, 4)
 
             row(
-                LocalizedStringKey(companion.isVisible ? "隐藏状态与捕获 HUD" : "显示状态与捕获 HUD"),
+                LocalizedStringKey(companion.isVisible ? "隐藏伴侣浮条" : "显示伴侣浮条"),
                 systemImage: "capsule",
                 shortcut: "⇧⌘L"
             ) {
@@ -104,7 +104,9 @@ struct MacMenuBarView: View {
                 BrandMark().frame(width: 20, height: 20)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Sideband").font(.headline)
-                    Text(store.selectedModel.displayName).font(.caption2).foregroundStyle(.secondary)
+                    if store.showsTechInfo {
+                        Text(store.selectedModel.displayName).font(.caption2).foregroundStyle(.secondary)
+                    }
                 }
                 Spacer(minLength: 12)
                 HStack(spacing: 4) {
@@ -116,14 +118,14 @@ struct MacMenuBarView: View {
             }
 
             let footprint = store.footprint
-            if footprint.appBytes != nil || footprint.helperBytes != nil {
+            // Memory readings are technical small print; the plain header stays a quiet readiness line.
+            if store.showsTechInfo, footprint.appBytes != nil || footprint.helperBytes != nil {
                 HStack(spacing: 8) {
                     if let bytes = footprint.appBytes {
-                        Text("\(store.showsTechInfo ? "App" : "界面") \(memorySize(bytes))")
+                        Text("App \(memorySize(bytes))")
                     }
                     if let bytes = footprint.helperBytes {
-                        let base = store.showsTechInfo ? "Helper" : "引擎"
-                        let label = store.runtime is SimulationRuntime ? "模拟\(base)" : base
+                        let label = store.runtime is SimulationRuntime ? "模拟 Helper" : "Helper"
                         Text("\(label) \(memorySize(bytes))")
                     }
                 }
@@ -148,6 +150,7 @@ struct MacMenuBarView: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Label(title, systemImage: systemImage)
+                    .labelStyle(MenuRowLabelStyle())
                 Spacer(minLength: 16)
                 if let shortcut {
                     Text(verbatim: shortcut).foregroundStyle(.secondary)
@@ -155,6 +158,18 @@ struct MacMenuBarView: View {
             }
         }
         .buttonStyle(MenuRowButtonStyle())
+    }
+}
+
+/// Aligns row titles on one leading edge regardless of SF Symbol widths, like native menus.
+private struct MenuRowLabelStyle: LabelStyle {
+    @ScaledMetric(relativeTo: .body) private var iconColumn: CGFloat = 18
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 8) {
+            configuration.icon.frame(width: iconColumn)
+            configuration.title
+        }
     }
 }
 

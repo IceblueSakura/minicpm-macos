@@ -52,7 +52,7 @@ public enum InstrumentText {
                 fraction: frac,
                 severity: .nominal,
                 shortFootprint: "载入中…",
-                tooltip: "正在载入 \(store.selectedModel.shortName)…",
+                tooltip: "正在载入 \(store.selectedModel.displayName)…",
                 isLoaded: true
             )
         }

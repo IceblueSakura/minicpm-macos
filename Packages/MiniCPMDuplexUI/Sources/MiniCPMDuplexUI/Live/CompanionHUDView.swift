@@ -39,7 +39,7 @@ public struct CompanionHUDView: View {
         guard store.isLiveNonEnded, store.lifecycle == .active else { return [] }
         var channels: [String] = []
         if store.hardwareCapture.micCapturing { channels.append("麦") }
-        if store.hardwareCapture.cameraSending { channels.append("镜头") }
+        if store.hardwareCapture.cameraSending { channels.append("摄像头") }
         if store.hardwareCapture.screenSending || store.l1VisionStatus?.isModelSeeingFrames == true { channels.append("看屏") }
         return channels
     }
@@ -88,9 +88,9 @@ public struct CompanionHUDView: View {
                     .foregroundStyle(.primary)
             }
 
-            Button("展开状态与捕获胶囊", systemImage: "chevron.down") { isExpanded = true }
+            Button("展开伴侣浮条", systemImage: "chevron.down") { isExpanded = true }
                 .minicpmIconButton()
-                .help("展开状态与捕获胶囊")
+                .help("展开伴侣浮条")
 
             Button("打开主对话窗", systemImage: "arrow.up.left.and.arrow.down.right", action: onOpenMainWindow)
                 .minicpmIconButton()
@@ -151,7 +151,7 @@ public struct CompanionHUDView: View {
             BrandMark()
                 .frame(width: 15, height: 15)
             StatusDot(store.isModelLoaded ? theme.jade : theme.ink3)
-            Text(store.selectedModel.shortName)
+            Text("Sideband")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
@@ -172,14 +172,14 @@ public struct CompanionHUDView: View {
         }
         .minicpmSecondaryPill()
 
-        Button("收起为胶囊", systemImage: "chevron.up") { isExpanded = false }
+        Button("收起伴侣浮条", systemImage: "chevron.up") { isExpanded = false }
             .minicpmIconButton()
-            .help("收起为胶囊")
+            .help("收起伴侣浮条")
 
         if let closeHUD = onCloseHUD {
-            Button("隐藏 HUD", systemImage: "xmark", action: closeHUD)
+            Button("隐藏伴侣浮条", systemImage: "xmark", action: closeHUD)
                 .minicpmIconButton()
-                .help("隐藏 HUD")
+                .help("隐藏伴侣浮条")
         }
     }
 

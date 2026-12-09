@@ -3,7 +3,9 @@ import MiniCPMDesign
 import MiniCPMDuplexCore
 import SwiftUI
 
-public struct ModelInlinePill: View {
+/// Quiet toolbar readiness signal: one dot, no model name. Hover explains the state; click or ⌘K opens the
+/// low-prominence manual model panel (I12). The assistant dispatches specialists itself, so switching is not a primary action.
+public struct ModelReadinessDot: View {
     @Environment(\.minicpmTheme) private var theme
     private let store: DuplexSessionStore
     private let action: () -> Void
@@ -13,28 +15,54 @@ public struct ModelInlinePill: View {
         self.action = action
     }
 
-    public var body: some View {
-        let model = store.selectedModel
-        let resident = store.residentModelIDs.contains(model.id)
-        Button(action: action) {
-            HStack(spacing: 7) {
-                Image(systemName: model.family.symbolName)
-                Text(model.displayName).lineLimit(1)
-                StatusDot(resident ? theme.jade : theme.ink3)
-                Text("⌘K").monospaced().foregroundStyle(theme.ink3).accessibilityHidden(true)
-            }
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 10).padding(.vertical, 6)
+    private enum Readiness { case ready, preparing, answering, live, unavailable }
+
+    private var readiness: Readiness {
+        if store.isLiveNonEnded { return .live }
+        switch store.bundleState {
+        case .loading, .unloading: return .preparing
+        case .loaded: return store.isGeneratingTurn ? .answering : .ready
+        case .unloaded, .quarantined, .failed: return .unavailable
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(store.isLiveNonEnded ? theme.ink3 : theme.ink)
-        .background(theme.raised, in: .capsule)
-        .overlay { Capsule().strokeBorder(theme.line, lineWidth: 1).allowsHitTesting(false) }
-        .keyboardShortcut("k", modifiers: .command)
+    }
+
+    private var color: Color {
+        switch readiness {
+        case .ready, .answering, .live: theme.jade
+        case .preparing: theme.amber
+        case .unavailable: theme.ink3
+        }
+    }
+
+    private var statusText: String {
+        switch readiness {
+        case .ready: "已就绪"
+        case .preparing: "正在准备…"
+        case .answering: "正在回答"
+        case .live: "实时通话中"
+        case .unavailable: "还没有可用的模型"
+        }
+    }
+
+    private var helpText: String {
+        let model = store.selectedModel.displayName
+        switch readiness {
+        case .ready, .answering: return "\(statusText) · \(model)\n点击可手动选择模型 (⌘K)"
+        case .preparing: return "\(statusText) · \(model)"
+        case .live: return "\(statusText) · \(model)\n结束实时通话后才能更换模型"
+        case .unavailable: return "\(statusText)\n点击选择模型 (⌘K)"
+        }
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            StatusDot(color).padding(.horizontal, 4)
+        }
         .disabled(store.isLiveNonEnded)
-        .accessibilityLabel("切换模型：\(model.displayName)")
-        .accessibilityValue(resident ? "已就绪" : "未加载")
-        .help(store.isLiveNonEnded ? "结束实时会话后才能切换模型" : "切换模型 (⌘K)")
+        .accessibilityLabel("模型状态")
+        .accessibilityValue(statusText)
+        .accessibilityHint("打开模型选择")
+        .help(helpText)
     }
 }
 
@@ -131,7 +159,7 @@ public struct ModelSwitcherSheet: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("切换模型").font(.title3.weight(.semibold))
+                Text("选择模型").font(.title3.weight(.semibold))
                 Spacer()
                 Button("关闭") { dismiss() }
                     .buttonStyle(.bordered).keyboardShortcut(.cancelAction).disabled(operation != nil)
@@ -143,7 +171,8 @@ public struct ModelSwitcherSheet: View {
                     .frame(maxWidth: 250, alignment: .leading).disabled(isBusy)
                     .onChange(of: store.simulatedMemoryCapGiB) { failure = nil }
             }
-            ModelBudgetRuler(store: store, profile: preview)
+            // Memory readings are technical small print; the plain list keeps the fit badge only.
+            if store.showsTechInfo { ModelBudgetRuler(store: store, profile: preview) }
             modelList
             if let failure {
                 Label(failure, systemImage: "exclamationmark.triangle")
@@ -300,7 +329,9 @@ public struct ModelSwitcherSheet: View {
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 5) {
                 Label(slot, systemImage: resident ? "circle.fill" : "circle").foregroundStyle(resident ? theme.jade : theme.ink2)
-                Text(InstrumentText.modelMemoryLabel(for: profile, fit: fit, in: store)).monospacedDigit()
+                if store.showsTechInfo {
+                    Text(InstrumentText.modelMemoryLabel(for: profile, fit: fit, in: store)).monospacedDigit()
+                }
                 MemoryFitBadge(fit: fit)
             }
             .font(.caption)

@@ -34,11 +34,6 @@ public struct LocalRedactionView: View {
     private let onClose: (() -> Void)?
     private let isPinned: Binding<Bool>?
 
-    private static let defaultSampleMasks: [MaskRect] = [
-        MaskRect(normalizedRect: CGRect(x: 0.24, y: 0.205, width: 0.34, height: 0.085)),
-        MaskRect(normalizedRect: CGRect(x: 0.36, y: 0.315, width: 0.27, height: 0.085))
-    ]
-
     @State private var mode: Mode
     @State private var sourceText: String
     @State private var redactedText = ""
@@ -48,7 +43,7 @@ public struct LocalRedactionView: View {
     @State private var restoredPreview: String?
     @State private var stripEXIF = true
     @State private var selectedImage: NSImage?
-    @State private var masks: [MaskRect] = LocalRedactionView.defaultSampleMasks
+    @State private var masks: [MaskRect] = []
     @State private var dragStart: CGPoint?
     @State private var dragCurrent: CGPoint?
     @State private var showsImagePicker = false
@@ -137,7 +132,7 @@ public struct LocalRedactionView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("隐私脱敏")
                     .font(.headline)
-                Text("一次性独立浮动工具，始终纯内存工作（关闭或锁屏即清），不覆盖原文件")
+                Text("内容只保存在内存里，关闭窗口或锁屏后清空，不会改动原文件")
                     .font(.caption)
                     .foregroundStyle(theme.ink2)
             }
@@ -294,9 +289,8 @@ public struct LocalRedactionView: View {
             HStack(spacing: 8) {
                 Button("选取图片") { showsImagePicker = true }
                     .buttonStyle(.bordered)
-                Button("模拟 Vision 识别遮罩") {
-                    masks = Self.defaultSampleMasks
-                    statusBanner = "已按 Apple Vision 文字框/人脸快路径生成 \(masks.count) 处实心遮罩（模拟）。"
+                Button("自动识别") {
+                    statusBanner = "自动识别暂未开放，可以在图片上拖动来添加遮罩。"
                 }
                 .buttonStyle(.bordered)
                 Button("撤销") {

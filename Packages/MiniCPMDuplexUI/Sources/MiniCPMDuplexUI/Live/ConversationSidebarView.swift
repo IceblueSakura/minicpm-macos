@@ -297,7 +297,11 @@ public struct ConversationSidebarView: View {
                 fill = (min(1, ratio), ratio > 1 ? theme.cinnabar : ratio >= 0.85 ? theme.amber : theme.jade)
             } else { fill = nil }
         }
-        let help = memoryStatusHelp(reading: reading, fit: fit, helperBytes: helperBytes)
+        let tech = store.showsTechInfo
+        let isLoading = if case .loading = store.bundleState { true } else { false }
+        let help = tech
+            ? memoryStatusHelp(reading: reading, fit: fit, helperBytes: helperBytes)
+            : "\(plainReadiness) · \(store.selectedModel.displayName)\n点击可前往模型库或释放内存"
 
         return HStack(spacing: 8) {
             Button {
@@ -308,17 +312,20 @@ public struct ConversationSidebarView: View {
                         Image(systemName: resident ? "checkmark.circle.fill" : "circle")
                             .font(.caption2)
                             .foregroundStyle(resident ? theme.jade : .secondary)
-                        Text(store.selectedModel.shortName)
+                        // Plain mode: a quiet readiness line; model names and memory readings are technical small print.
+                        Text(tech ? store.selectedModel.displayName : plainReadiness)
                             .font(.caption.weight(.medium))
-                            .foregroundStyle(theme.ink)
+                            .foregroundStyle(tech ? theme.ink : theme.ink2)
                             .lineLimit(1)
                         Spacer(minLength: 4)
-                        Text(reading)
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(theme.ink2)
-                            .lineLimit(1)
+                        if tech {
+                            Text(reading)
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(theme.ink2)
+                                .lineLimit(1)
+                        }
                     }
-                    GeometryReader { proxy in
+                    if tech || isLoading { GeometryReader { proxy in
                         ZStack(alignment: .leading) {
                             Capsule().fill(theme.line.opacity(0.55))
                             if let fill, fill.fraction > 0 {
@@ -326,7 +333,7 @@ public struct ConversationSidebarView: View {
                             }
                         }
                     }
-                    .frame(height: 3.5)
+                    .frame(height: 3.5) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -358,7 +365,7 @@ public struct ConversationSidebarView: View {
                             }
                             .minicpmSecondaryPill()
                         }
-                        if let onOpenPerformanceMonitor {
+                        if tech, let onOpenPerformanceMonitor {
                             Button("诊断") {
                                 showsResourcePopover = false
                                 onOpenPerformanceMonitor()
@@ -381,6 +388,17 @@ public struct ConversationSidebarView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
+    }
+
+    private var plainReadiness: String {
+        switch store.bundleState {
+        case .loaded: "已就绪"
+        case .loading: "正在准备…"
+        case .unloading: "正在释放内存…"
+        case .quarantined: "正在重启…"
+        case .failed: "模型没有启动"
+        case .unloaded: "还没有载入模型"
+        }
     }
 
     private func memoryStatusHelp(reading: String, fit: MemoryFitAssessment, helperBytes: UInt64?) -> String {

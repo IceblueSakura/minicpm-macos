@@ -46,9 +46,6 @@ public struct LiveWorkspaceView: View {
     private let modelSwitcherDirectories: ModelSwitcherDirectoryAccess
     private let showsContextRing: Bool
     private let showsLoadHairline: Bool
-    private let retainUserMicAudio: Bool
-    private let retainModelVoiceAudio: Bool
-    private let retainSystemCoListenAudio: Bool
     private let showcase: ReviewShowcaseState
 
     public init(
@@ -78,9 +75,6 @@ public struct LiveWorkspaceView: View {
         modelSwitcherDirectories: ModelSwitcherDirectoryAccess = .init(),
         showsContextRing: Bool = false,
         showsLoadHairline: Bool = false,
-        retainUserMicAudio: Bool = true,
-        retainModelVoiceAudio: Bool = true,
-        retainSystemCoListenAudio: Bool = true,
         showcase: ReviewShowcaseState = ReviewShowcaseState()
     ) {
         self.store = store
@@ -110,9 +104,6 @@ public struct LiveWorkspaceView: View {
         self.modelSwitcherDirectories = modelSwitcherDirectories
         self.showsContextRing = showsContextRing
         self.showsLoadHairline = showsLoadHairline
-        self.retainUserMicAudio = retainUserMicAudio
-        self.retainModelVoiceAudio = retainModelVoiceAudio
-        self.retainSystemCoListenAudio = retainSystemCoListenAudio
         self.showcase = showcase
     }
 
@@ -123,10 +114,7 @@ public struct LiveWorkspaceView: View {
             bridge: replayBridge,
             progress: replayProgress,
             fallbackRecordingID: replayProgress?.recordingID ?? store.lastRecording?.id,
-            fallbackSamples: replaySamples,
-            retainUserMic: retainUserMicAudio,
-            retainModelVoice: retainModelVoiceAudio,
-            retainSystemAudio: retainSystemCoListenAudio
+            fallbackSamples: replaySamples
         )
 
         VStack(spacing: 0) {
@@ -150,7 +138,7 @@ public struct LiveWorkspaceView: View {
                     if showcase.showsLiveHandoffSuggestion, store.lifecycle == .active {
                         LiveHandoffSuggestionBar(
                             targetModelName: ModelCatalog.text15B.displayName,
-                            reason: "长文档与精细文字处理",
+                            reason: "文档与文字模型",
                             onHandoff: {
                                 showcase.showsLiveHandoffSuggestion = false
                                 Task {
@@ -640,7 +628,7 @@ private struct LiveLaunchBar: View {
                 .minicpmProminentPill()
                 .disabled(!store.canReloadOrStartModel || store.currentPressure == .critical)
 
-                Button("桌面伴侣", systemImage: "macwindow.on.rectangle", action: onToggleCompanionHUD)
+                Button("伴侣浮条", systemImage: "macwindow.on.rectangle", action: onToggleCompanionHUD)
                     .buttonStyle(.bordered)
                 Spacer(minLength: 8)
                 if showsHint {

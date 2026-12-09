@@ -98,9 +98,6 @@ struct MacMainWindowView: View {
                     modelSwitcherDirectories: modelSwitcherDirectories,
                     showsContextRing: prefs.showsContextRing,
                     showsLoadHairline: prefs.showsLoadHairline,
-                    retainUserMicAudio: prefs.retainUserMicAudio,
-                    retainModelVoiceAudio: prefs.retainModelVoiceAudio,
-                    retainSystemCoListenAudio: prefs.retainSystemCoListenAudio,
                     showcase: showcase
                 )
             }
@@ -114,6 +111,7 @@ struct MacMainWindowView: View {
             }
         }
         .frame(minWidth: 820, minHeight: 540)
+        .focusedSceneValue(\.showsModelSwitcher, $showsModelSwitcher)
         .background(MainWindowVisibilityObserver { visible in
             companion.setMainWindowVisible(visible)
         })
@@ -121,7 +119,7 @@ struct MacMainWindowView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 HStack(spacing: 10) {
-                    ModelInlinePill(store: store) {
+                    ModelReadinessDot(store: store) {
                         guard !store.isLiveNonEnded else { return }
                         showsModelSwitcher = true
                     }
@@ -142,8 +140,8 @@ struct MacMainWindowView: View {
                     reviewShowcaseMenu
                 }
 
-                Button(companion.isVisible ? "隐藏状态与捕获 HUD" : "状态与捕获 HUD", systemImage: "macwindow.on.rectangle", action: toggleCompanion)
-                    .help("状态与捕获 HUD (⇧⌘L)")
+                Button(companion.isVisible ? "隐藏伴侣浮条" : "显示伴侣浮条", systemImage: "macwindow.on.rectangle", action: toggleCompanion)
+                    .help("伴侣浮条 (⇧⌘L)")
 
                 Button(action: openPerformanceMonitor) {
                     ZStack(alignment: .topTrailing) {
@@ -169,7 +167,7 @@ struct MacMainWindowView: View {
         .sheet(isPresented: $showsOnboarding) {
             WelcomeOnboardingSheet(
                 store: store,
-                hasSimulatedICloudBackup: isSim,
+                isDemo: isSim,
                 onChooseModelDirectory: {
                     Task {
                         if let message = await MacDesktopActions.pickModelDirectory(store: store, savedStore: savedModels) {
@@ -230,6 +228,7 @@ struct MacMainWindowView: View {
         Menu {
             Section("评审演示场景") {
                 Toggle("展示 6 类对话流卡片", isOn: $showcase.showsDifferentiatedCards)
+                Toggle("实时通话话轮边界转交建议", isOn: $showcase.showsLiveHandoffSuggestion)
                 Toggle("输入框显示对话容量圆环", isOn: $prefs.showsContextRing)
                 Toggle("输入区底部显示负载细线", isOn: $prefs.showsLoadHairline)
                 Button("预览首次欢迎引导") { showsOnboarding = true }

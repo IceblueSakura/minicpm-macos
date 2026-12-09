@@ -146,7 +146,7 @@ struct ConversationFlowTraceView: View {
     private func transcriptionLabel(_ state: SessionTranscriptionState) -> String {
         switch state {
         case .idle: "未转写"
-        case .transcribing: "转录中…"
+        case .transcribing: "转写中…"
         case .completed: "已转写"
         case .unavailable: "转写不可用"
         }

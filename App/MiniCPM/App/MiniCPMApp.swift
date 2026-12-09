@@ -297,15 +297,16 @@ final class AppPreferences {
         self.saveHistory = defaults?.object(forKey: Keys.saveHistory) as? Bool ?? true
         self.autoCleanDays = defaults?.object(forKey: Keys.autoCleanDays) as? Int ?? 0
         self.autoRememberPreferences = defaults?.object(forKey: Keys.autoRememberPreferences) as? Bool ?? true
-        self.globalPreferences = defaults?.stringArray(forKey: Keys.globalPreferences) ?? ["结论优先、代码保持简洁", "日常讨论使用简体中文"]
+        self.globalPreferences = defaults?.stringArray(forKey: Keys.globalPreferences) ?? []
         self.spotlightIndexEnabled = defaults?.object(forKey: Keys.spotlightIndexEnabled) as? Bool ?? false
-        self.iCloudSyncEnabled = defaults?.object(forKey: Keys.iCloudSyncEnabled) as? Bool ?? false
+        // CloudKit sync is not implemented yet; never restore a persisted "on" state that would claim syncing.
+        self.iCloudSyncEnabled = false
         self.iCloudSyncScope = defaults?.string(forKey: Keys.iCloudSyncScope) ?? "lightweight"
         let savedPins = defaults?.stringArray(forKey: Keys.pinnedConversationIDs) ?? []
         self.pinnedConversationIDs = Set(savedPins.compactMap(UUID.init(uuidString:)))
         self.hasCompletedOnboarding = launch.contains("-onboarding")
             ? false
-            : (defaults?.object(forKey: Keys.hasCompletedOnboarding) as? Bool ?? true)
+            : (defaults?.object(forKey: Keys.hasCompletedOnboarding) as? Bool ?? false)
         self.preset = savedPreset
         self.tuningParams = savedTuning
     }
@@ -316,7 +317,7 @@ final class AppPreferences {
     }
 
     func savedShowsTechInfo() -> Bool {
-        defaults?.object(forKey: Keys.showsTechInfo) as? Bool ?? true
+        defaults?.object(forKey: Keys.showsTechInfo) as? Bool ?? false
     }
 
     func saveShowsTechInfo(_ value: Bool) {
@@ -603,8 +604,14 @@ private struct LocalRedactionStandaloneHost: View {
     }
 }
 
+extension FocusedValues {
+    /// Main-window model panel presentation, so the low-prominence manual entry can live in the app menu (⌘K).
+    @Entry var showsModelSwitcher: Binding<Bool>?
+}
+
 private struct MiniCPMCommands: Commands {
     @Environment(\.openWindow) private var openWindow
+    @FocusedBinding(\.showsModelSwitcher) private var showsModelSwitcher
     let companion: MacCompanionPanelController
     let store: DuplexSessionStore
     let prefs: AppPreferences
@@ -622,7 +629,7 @@ private struct MiniCPMCommands: Commands {
         }
 
         CommandGroup(before: .sidebar) {
-            Button(companion.isVisible ? "隐藏状态与捕获 HUD" : "显示状态与捕获 HUD") {
+            Button(companion.isVisible ? "隐藏伴侣浮条" : "显示伴侣浮条") {
                 companion.configure(
                     store: store,
                     prefs: prefs,
@@ -641,6 +648,10 @@ private struct MiniCPMCommands: Commands {
                 NSApp.activate()
             }
             .keyboardShortcut("p", modifiers: [.command, .option])
+
+            Button("选择模型…") { showsModelSwitcher = true }
+                .keyboardShortcut("k", modifiers: .command)
+                .disabled(showsModelSwitcher == nil || store.isLiveNonEnded)
 
             Button("隐私脱敏…") {
                 openWindow(id: "local-redaction")

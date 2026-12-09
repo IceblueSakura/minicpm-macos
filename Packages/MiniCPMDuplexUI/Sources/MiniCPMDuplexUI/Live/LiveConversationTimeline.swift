@@ -43,9 +43,9 @@ struct LiveConversationTimeline: View {
                         VStack(alignment: .leading, spacing: 10) {
                             if message.role == .assistant, index == 1, showcase.showsDifferentiatedCards {
                                 ActionTraceGroupView(
-                                    summary: "已查看图表 · 已参考个人偏好 · 已查阅较早对话",
+                                    summary: "已请 MiniCPM-V 4.7 看图 · 已参考个人偏好 · 已查阅较早对话",
                                     steps: [
-                                        ("photo", "已读取图表与附页", "周四分组截图 + 指标附页"),
+                                        ("photo", "已请 MiniCPM-V 4.7 看图", "周四分组截图 + 指标附页"),
                                         ("bookmark", "已参考个人偏好", "结论优先、简体中文输出"),
                                         ("clock.arrow.circlepath", "已查阅较早对话", "参考了上周的同类复盘")
                                     ]
@@ -132,7 +132,7 @@ struct LiveConversationTimeline: View {
                     .padding(.top, 2)
                 }
                 if store.capabilities.allows(.liveVoice) {
-                    Button("打开桌面伴侣", systemImage: "macwindow.on.rectangle", action: onToggleCompanionHUD)
+                    Button("打开伴侣浮条", systemImage: "macwindow.on.rectangle", action: onToggleCompanionHUD)
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                         .padding(.top, 2)
@@ -236,9 +236,15 @@ struct LiveConversationTimeline: View {
             let shownText = (alt?.showingAlternate == true) ? (alt?.text ?? message.text) : message.text
             let shownModel = (alt?.showingAlternate == true) ? (alt?.modelName ?? message.modelShortName) : message.modelShortName
 
+            // Participating models are disclosed in step rows; the per-answer model name is technical small print (I12).
+            let showsHeader = store.showsTechInfo || alt != nil || message.wasCancelled || message.isStreaming
+
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Text(shownModel).font(.caption.weight(.semibold)).foregroundStyle(theme.jade)
+                if showsHeader { HStack(spacing: 8) {
+                    if store.showsTechInfo || alt != nil {
+                        Text(ModelCatalog.all.first { $0.shortName == shownModel }?.displayName ?? shownModel)
+                            .font(.caption.weight(.semibold)).foregroundStyle(theme.jade)
+                    }
                     if let alt {
                         Button(alt.showingAlternate ? "对照 2/2 · 切回原回答" : "对照 1/2 · 看换模重答") {
                             alternateReplies[message.id]?.showingAlternate.toggle()
@@ -248,7 +254,7 @@ struct LiveConversationTimeline: View {
                     }
                     if message.wasCancelled { Text("已停止").font(.caption2).foregroundStyle(theme.ink2) }
                     else if message.isStreaming { ProgressView().controlSize(.mini) }
-                }
+                } }
                 if let thinking = message.thinkingText, !thinking.isEmpty {
                     DisclosureGroup("已思考") {
                         MarkdownView(text: thinking, replyFont: replyFont, customReplyFontFamily: customReplyFontFamily, isStreaming: message.isStreaming)
@@ -274,43 +280,41 @@ struct LiveConversationTimeline: View {
                         }
                         .buttonStyle(.plain)
 
-                        Button {
-                            if store.runtime is SimulationRuntime {
-                                let other = store.availableModels.first { $0.shortName != message.modelShortName } ?? ModelCatalog.text15B
-                                alternateReplies[message.id] = (
-                                    modelName: other.shortName,
-                                    text: "【\(other.displayName) 对照重答】已按同一上下文复核：建议将周四异常波动拆成“首次唤起”与“多图复核”两组分别观测，并附带原图对比。",
-                                    showingAlternate: true
-                                )
-                            } else {
-                                onOpenModelSwitcher()
+                        Menu {
+                            Button("换用其他模型重新生成", systemImage: "arrow.triangle.2.circlepath") {
+                                if store.runtime is SimulationRuntime {
+                                    let other = store.availableModels.first { $0.shortName != message.modelShortName } ?? ModelCatalog.text15B
+                                    alternateReplies[message.id] = (
+                                        modelName: other.shortName,
+                                        text: "【\(other.displayName) 对照重答】已按同一上下文复核：建议将周四异常波动拆成“首次唤起”与“多图复核”两组分别观测，并附带原图对比。",
+                                        showingAlternate: true
+                                    )
+                                } else {
+                                    onOpenModelSwitcher()
+                                }
+                            }
+                            .disabled(store.isLiveNonEnded)
+
+                            Button("朗读", systemImage: "speaker.wave.2") {
+                                onFailure("朗读暂未开放。")
+                            }
+
+                            Button("另存为…", systemImage: "square.and.arrow.down") {
+                                let panel = NSSavePanel()
+                                panel.nameFieldStringValue = "sideband-reply.md"
+                                if panel.runModal() == .OK, let url = panel.url {
+                                    try? shownText.write(to: url, atomically: true, encoding: .utf8)
+                                }
                             }
                         } label: {
-                            Label("换模型重答", systemImage: "arrow.triangle.2.circlepath").font(.caption2).foregroundStyle(theme.ink3)
+                            Image(systemName: "ellipsis").font(.caption2).foregroundStyle(theme.ink3)
                         }
+                        .menuStyle(.button)
                         .buttonStyle(.plain)
-                        .disabled(store.isLiveNonEnded)
-
-                        Button {
-                            let modeHint = (store.selectedModel.family == .omniDuplex && store.isModelLoaded)
-                                ? "语音朗读暂未开放。"
-                                : "系统朗读暂未开放。"
-                            onFailure(modeHint)
-                        } label: {
-                            Label("朗读", systemImage: "speaker.wave.2").font(.caption2).foregroundStyle(theme.ink3)
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            let panel = NSSavePanel()
-                            panel.nameFieldStringValue = "sideband-reply.md"
-                            if panel.runModal() == .OK, let url = panel.url {
-                                try? shownText.write(to: url, atomically: true, encoding: .utf8)
-                            }
-                        } label: {
-                            Label("保存", systemImage: "square.and.arrow.down").font(.caption2).foregroundStyle(theme.ink3)
-                        }
-                        .buttonStyle(.plain)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("更多操作")
+                        .accessibilityLabel("更多操作")
                     }
                     if store.showsTechInfo, let metrics = message.metrics {
                         let values = [metrics.ttftMs.map { "首字 \(InstrumentText.ms($0))" },

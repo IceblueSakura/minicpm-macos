@@ -8,9 +8,9 @@ struct GeneralSettingsPage: View {
     @Bindable var store: DuplexSessionStore
 
     private static let shortcuts: [(scope: String, key: String, label: String)] = [
-        ("全局（默认）", "⇧⌘L", "显隐状态与捕获 HUD"),
+        ("全局（默认）", "⇧⌘L", "显示或隐藏伴侣浮条"),
         ("应用内", "⌘N", "新建对话"),
-        ("主对话窗内", "⌘K", "切换模型"),
+        ("主对话窗内", "⌘K", "手动选择模型"),
         ("应用内", "⌥⌘P", "诊断与性能"),
         ("输入区", "⌘V", "粘贴图片 / 文档 / 视频"),
         ("应用内", "⌘,", "打开设置")
@@ -69,7 +69,7 @@ struct GeneralSettingsPage: View {
             } header: {
                 Text("快捷键")
             } footer: {
-                Text("仅「显隐状态与捕获 HUD」默认全局绑定 ⇧⌘L，避免与其他软件冲突。")
+                Text("仅「显示或隐藏伴侣浮条」默认全局绑定 ⇧⌘L，避免与其他软件冲突。")
             }
 
             Section("系统快捷服务") {

@@ -46,7 +46,7 @@ public final class ReviewShowcaseState {
     public var activeBannerDemo: BannerDemo = .none
     public var showsLiveViewfinderPreview: Bool = false
     public var simulatesSensitiveMask: Bool = false
-    public var showsLiveHandoffSuggestion: Bool = true
+    public var showsLiveHandoffSuggestion: Bool = false
     public var rememberedPreference: String? = "日常讨论优先给结论，使用简体中文"
     public var rememberedPreferenceForgotten: Bool = false
     public var webSearchState: WebSearchState = .pending
@@ -310,10 +310,11 @@ public struct LiveHandoffSuggestionBar: View {
             Image(systemName: "arrow.triangle.branch")
                 .font(.caption)
                 .foregroundStyle(theme.jade)
-            Text("这段内容适合\(reason)（\(targetModelName)），要结束当前通话并转交吗？")
+            Text("这段内容适合\(reason)，要结束当前通话并转交吗？")
                 .font(.caption)
                 .foregroundStyle(theme.ink)
                 .lineLimit(1)
+                .help("将交给 \(targetModelName) 处理")
             Spacer(minLength: 6)
             Button("继续聊", action: onDismiss)
                 .buttonStyle(.bordered)

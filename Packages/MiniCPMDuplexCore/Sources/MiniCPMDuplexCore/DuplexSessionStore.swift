@@ -49,7 +49,7 @@ public final class DuplexSessionStore {
     public let conversation: ConversationTimelineStore
     public let telemetry: TelemetryStore
 
-    public var showsTechInfo: Bool = true
+    public var showsTechInfo: Bool = false
     public var hardwareProfile = DeviceHardwareProfile()
     public private(set) var lastRuntimeError: String?
     public private(set) var activeLiveSessionUUID: UUID?

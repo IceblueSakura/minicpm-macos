@@ -213,7 +213,7 @@ final class MacCompanionPanelController {
         created.hasShadow = true
         created.isMovableByWindowBackground = true
         created.hidesOnDeactivate = false
-        created.title = "Sideband 状态与捕获 HUD"
+        created.title = "Sideband 伴侣浮条"
         created.titleVisibility = .hidden
         created.titlebarAppearsTransparent = true
         created.appearance = appearance.nsAppearance

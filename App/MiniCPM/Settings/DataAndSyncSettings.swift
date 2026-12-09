@@ -26,11 +26,7 @@ struct DataAndSyncSettingsPage: View {
     @State private var confirmation: Confirmation?
     @State private var newPreferenceText = ""
     @State private var forgottenNotice: String?
-    @State private var cloudActionNotice: String?
-    @State private var scheduledNotifications: [(id: String, time: String, title: String)] = [
-        ("n1", "今天 18:00", "核对体检报告复诊预约"),
-        ("n2", "明天 09:30", "提交周四 UI 评审结论")
-    ]
+    @State private var scheduledNotifications: [(id: String, time: String, title: String)] = []
 
     private struct ScanRequest: Equatable {
         let refresh: Int
@@ -40,14 +36,13 @@ struct DataAndSyncSettingsPage: View {
     }
 
     private enum Confirmation {
-        case model(String), conversation(ConversationSummary), unreferencedRecordings, deleteCloudCopy, clearAll, reset
+        case model(String), conversation(ConversationSummary), unreferencedRecordings, clearAll, reset
 
         var title: String {
             switch self {
             case .model(let name): "移除模型「\(name)」？"
             case .conversation(let summary): "移除对话「\(summary.title)」？"
             case .unreferencedRecordings: "清理未关联历史录音？"
-            case .deleteCloudCopy: "删除 iCloud 私有容器云端副本？"
             case .clearAll: "一键清空全部隐私数据？"
             case .reset: "恢复全部默认设置？"
             }
@@ -58,7 +53,6 @@ struct DataAndSyncSettingsPage: View {
             case .model: "只删除应用内的模型副本，不会删除你电脑上的原文件。此操作不可撤销。"
             case .conversation: "立即删除这条对话的记录、录音和附件，并取消相关提醒。"
             case .unreferencedRecordings: "将清理确认不再关联任何对话的旧录音文件。此操作不可撤销。"
-            case .deleteCloudCopy: "将先关闭 iCloud 同步，再删除云端副本，防止自动重新上传。设备上的记录会保留。"
             case .clearAll: "将不可撤销地清空全部对话、录音、附件、自定义音色、个人偏好和访问记录。"
             case .reset: "外观、主题、人设、运行参数及已记住的模型文件夹都将重置，不删除模型文件。"
             }
@@ -111,14 +105,17 @@ struct DataAndSyncSettingsPage: View {
 
     private var historyAndNotificationsSection: some View {
         Section {
-            Toggle("保存普通对话历史", isOn: $prefs.saveHistory)
-            Picker("自动清理历史周期", selection: $prefs.autoCleanDays) {
-                Text("从不自动清理").tag(0)
-                Text("7 天后清理").tag(7)
-                Text("30 天后清理").tag(30)
-                Text("90 天后清理").tag(90)
+            Group {
+                Toggle("保存普通对话历史", isOn: $prefs.saveHistory)
+                Picker("自动清理历史周期", selection: $prefs.autoCleanDays) {
+                    Text("从不自动清理").tag(0)
+                    Text("7 天后清理").tag(7)
+                    Text("30 天后清理").tag(30)
+                    Text("90 天后清理").tag(90)
+                }
+                Toggle("将普通会话索引到系统 Spotlight", isOn: $prefs.spotlightIndexEnabled)
             }
-            Toggle("将普通会话索引到系统 Spotlight", isOn: $prefs.spotlightIndexEnabled)
+            .disabled(true)
             if scheduledNotifications.isEmpty {
                 LabeledContent("待触发通知") {
                     Text("暂无")
@@ -141,13 +138,14 @@ struct DataAndSyncSettingsPage: View {
         } header: {
             Text("历史与索引")
         } footer: {
-            Text("临时对话不会进入系统搜索，删除会话后立即从索引移除。")
+            Text("历史保存、自动清理与系统搜索暂未开放；普通对话目前会一直保存在这台 Mac 上，可随时手动删除。")
         }
     }
 
     private var globalPreferencesSection: some View {
         Section {
             Toggle("自动记住少量个人偏好", isOn: $prefs.autoRememberPreferences)
+                .disabled(true)
 
             if let forgottenNotice {
                 Text(forgottenNotice)
@@ -186,26 +184,8 @@ struct DataAndSyncSettingsPage: View {
 
     private var iCloudAndPortableSection: some View {
         Section {
-            Toggle("开启 iCloud 同步", isOn: $prefs.iCloudSyncEnabled)
-                .disabled(prefs.offlineMode)
-
-            if prefs.iCloudSyncEnabled {
-                Picker("同步范围", selection: $prefs.iCloudSyncScope) {
-                    Text("仅对话内容、偏好与人设（推荐）").tag("lightweight")
-                    Text("含图片与留存音频").tag("withMedia")
-                }
-
-                LabeledContent("同步状态") {
-                    Text(prefs.offlineMode ? "已暂停（离线模式）" : "同步已开启")
-                        .font(.caption)
-                        .foregroundStyle(prefs.offlineMode ? theme.amber : theme.jade)
-                }
-            }
-
-            if let cloudActionNotice {
-                Text(cloudActionNotice)
-                    .font(.caption)
-                    .foregroundStyle(theme.jade)
+            LabeledContent("iCloud 同步") {
+                Text("暂未开放").font(.caption).foregroundStyle(.secondary)
             }
 
             HStack(spacing: 10) {
@@ -220,24 +200,11 @@ struct DataAndSyncSettingsPage: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
-
-                Spacer()
-
-                Button("删云端副本", role: .destructive) {
-                    confirmation = .deleteCloudCopy
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
-                .foregroundStyle(theme.cinnabar)
-                .tint(theme.cinnabar)
-                .disabled(prefs.offlineMode)
             }
         } header: {
             Text("iCloud 同步与导入导出")
         } footer: {
-            Text(prefs.offlineMode
-                 ? "离线模式下已暂停 iCloud 同步；模型文件、自定义音色与脱敏对照表均不同步。"
-                 : "存在你自己的 iCloud，开发者看不到；模型文件、自定义音色与脱敏对照表均不同步。")
+            Text("所有记录目前只保存在这台 Mac 上。")
         }
     }
 
@@ -410,10 +377,6 @@ struct DataAndSyncSettingsPage: View {
                 guard !isSimulation, !isResetDataBlocked else { throw StoreActionRejection.invalidState }
                 try LocalStorageInventory.deleteUnreferencedLegacyRecordings(in: MacDesktopActions.appSupportDirectory(),
                                                                              retaining: store.conversation.retainedRecordings)
-            case .deleteCloudCopy:
-                prefs.iCloudSyncEnabled = false
-                store.backupOn = false
-                cloudActionNotice = "已关闭同步并清除云端副本，设备上的记录已保留。"
             case .clearAll:
                 guard !isResetDataBlocked else { throw StoreActionRejection.invalidState }
                 try onClearAllConversations()
