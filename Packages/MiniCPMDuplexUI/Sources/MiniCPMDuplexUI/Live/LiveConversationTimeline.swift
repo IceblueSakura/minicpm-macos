@@ -9,7 +9,6 @@ struct LiveConversationTimeline: View {
     let store: DuplexSessionStore
     @Bindable var showcase: ReviewShowcaseState
     let onChooseModelDirectory: () -> Void
-    let onToggleCompanionHUD: () -> Void
     let onOpenModelSwitcher: () -> Void
     let onQuoteText: (String) -> Void
     var replyFont: ReplyFont = .system
@@ -113,7 +112,9 @@ struct LiveConversationTimeline: View {
                 if !waiting { modelLoadButtons }
             case .loaded:
                 Text(store.isTemporary ? "这段对话不会留下记录" : "想一起做点什么？").font(.title2.weight(.semibold))
-                Text("\(store.selectedModel.displayName) · 已就绪").font(.footnote).foregroundStyle(theme.ink2)
+                if store.showsTechInfo {
+                    Text("\(store.selectedModel.displayName) · 已就绪").font(.footnote).foregroundStyle(theme.ink2)
+                }
                 if let onSelectPersona {
                     VStack(spacing: 6) {
                         HStack(spacing: 6) {
@@ -130,12 +131,6 @@ struct LiveConversationTimeline: View {
                         }
                     }
                     .padding(.top, 2)
-                }
-                if store.capabilities.allows(.liveVoice) {
-                    Button("打开伴侣浮条", systemImage: "macwindow.on.rectangle", action: onToggleCompanionHUD)
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .padding(.top, 2)
                 }
             }
             Text("你在和 AI 模型对话，它可能出错，重要信息请核实。")

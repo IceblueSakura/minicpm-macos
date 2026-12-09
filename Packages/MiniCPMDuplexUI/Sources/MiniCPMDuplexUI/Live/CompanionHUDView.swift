@@ -10,29 +10,27 @@ public struct CompanionHUDView: View {
     private let store: DuplexSessionStore
     @Binding private var isExpanded: Bool
     @State private var hudNotice: String?
+    @State private var isHoldingPushToListen = false
 
+    private let isPushToListen: Bool
     private let onOpenMainWindow: () -> Void
     private let onCloseHUD: (() -> Void)?
     private let onCaptureFrame: (() -> Void)?
-    private let onAnnotateScreen: (() -> Void)?
-    private let onLocalOCR: (() -> Void)?
 
     public init(
         store: DuplexSessionStore,
         isExpanded: Binding<Bool>,
+        isPushToListen: Bool = false,
         onOpenMainWindow: @escaping () -> Void,
         onCloseHUD: (() -> Void)? = nil,
-        onCaptureFrame: (() -> Void)? = nil,
-        onAnnotateScreen: (() -> Void)? = nil,
-        onLocalOCR: (() -> Void)? = nil
+        onCaptureFrame: (() -> Void)? = nil
     ) {
         self.store = store
         self._isExpanded = isExpanded
+        self.isPushToListen = isPushToListen
         self.onOpenMainWindow = onOpenMainWindow
         self.onCloseHUD = onCloseHUD
         self.onCaptureFrame = onCaptureFrame
-        self.onAnnotateScreen = onAnnotateScreen
-        self.onLocalOCR = onLocalOCR
     }
 
     private var activeLiveChannels: [String] {
@@ -70,7 +68,31 @@ public struct CompanionHUDView: View {
         }
     }
 
+    /// Clicking the capsule body expands it; only "open main window" stays as a separate control.
     private var collapsedCapsule: some View {
+        HStack(spacing: 10) {
+            Button { isExpanded = true } label: { collapsedStatus }
+                .buttonStyle(.plain)
+                .help("展开伴侣浮条")
+                .accessibilityLabel("展开伴侣浮条")
+
+            Button("打开主对话窗", systemImage: "arrow.up.left.and.arrow.down.right", action: onOpenMainWindow)
+                .minicpmIconButton()
+                .help("打开主对话窗")
+        }
+        .controlSize(.small)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: .capsule)
+        .overlay {
+            Capsule()
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+                .allowsHitTesting(false)
+        }
+        .fixedSize(horizontal: true, vertical: true)
+    }
+
+    private var collapsedStatus: some View {
         HStack(spacing: 10) {
             if store.isLiveNonEnded {
                 LiveTurnBadge(store: store, showsCaptureDot: activeLiveChannels.isEmpty)
@@ -87,25 +109,8 @@ public struct CompanionHUDView: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.primary)
             }
-
-            Button("展开伴侣浮条", systemImage: "chevron.down") { isExpanded = true }
-                .minicpmIconButton()
-                .help("展开伴侣浮条")
-
-            Button("打开主对话窗", systemImage: "arrow.up.left.and.arrow.down.right", action: onOpenMainWindow)
-                .minicpmIconButton()
-                .help("打开主对话窗")
         }
-        .controlSize(.small)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: .capsule)
-        .overlay {
-            Capsule()
-                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
-                .allowsHitTesting(false)
-        }
-        .fixedSize(horizontal: true, vertical: true)
+        .contentShape(.rect)
     }
 
     private var expandedPanel: some View {
@@ -203,23 +208,6 @@ public struct CompanionHUDView: View {
                 .help("截取当前画面并交付主窗当前对话")
             }
 
-            if let onAnnotateScreen {
-                Button(action: onAnnotateScreen) {
-                    Label("圈注", systemImage: "pencil.tip.crop.circle")
-                }
-                .minicpmSecondaryPill()
-                .disabled(store.isGeneratingTurn)
-                .help("框选圈注当前画面并交付主窗")
-            }
-
-            if let onLocalOCR {
-                Button(action: onLocalOCR) {
-                    Label("识字", systemImage: "doc.text.viewfinder")
-                }
-                .minicpmSecondaryPill()
-                .disabled(store.isGeneratingTurn)
-                .help("局部取字并交付主窗")
-            }
         }
     }
 
@@ -246,16 +234,23 @@ public struct CompanionHUDView: View {
             .minicpmSecondaryPill()
             .disabled(store.lifecycle != .active)
 
-            Button { runHUDAction { try await store.setForceListen(!store.forceListen) } } label: {
-                Label("先听我说", systemImage: "ear.fill")
-            }
-            .minicpmSecondaryPill(highlighted: store.forceListen)
-            .disabled(store.lifecycle != .active)
+            // Mirror the main control bar: push-to-listen replaces 先听我说 / mute with a hold button.
+            if isPushToListen {
+                PushToListenButton(isHolding: $isHoldingPushToListen, isEnabled: store.lifecycle == .active) { holding in
+                    store.setMicMuted(!holding)
+                }
+            } else {
+                Button { runHUDAction { try await store.setForceListen(!store.forceListen) } } label: {
+                    Label("先听我说", systemImage: "ear.fill")
+                }
+                .minicpmSecondaryPill(highlighted: store.forceListen)
+                .disabled(store.lifecycle != .active)
 
-            Button { store.setMicMuted(store.micOn) } label: {
-                Label(store.micOn ? "静音麦" : "取消静音", systemImage: store.micOn ? "mic.fill" : "mic.slash.fill")
+                Button { store.setMicMuted(store.micOn) } label: {
+                    Label(store.micOn ? "静音麦" : "取消静音", systemImage: store.micOn ? "mic.fill" : "mic.slash.fill")
+                }
+                .minicpmSecondaryPill()
             }
-            .minicpmSecondaryPill()
 
             if store.capabilities.allows(.visionStillFrame), let onCaptureFrame {
                 Button(action: onCaptureFrame) {

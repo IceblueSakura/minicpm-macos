@@ -21,14 +21,6 @@ struct LiveControlsBar: View {
     @State private var isSendingLiveText = false
     @State private var frameTask: Task<Void, Never>?
     @State private var pending: PendingFrame?
-    @State private var coListenSource: CoListenSource = .off
-    @State private var showsCoListenNotice = false
-
-    private enum CoListenSource: String {
-        case off = "关闭"
-        case singleApp = "指定应用音"
-        case systemOutput = "系统输出（排除自身）"
-    }
 
     init(
         store: DuplexSessionStore,
@@ -70,10 +62,9 @@ struct LiveControlsBar: View {
         var channels: [String] = []
         if store.hardwareCapture.micCapturing { channels.append("麦") }
         if store.hardwareCapture.cameraSending { channels.append("摄像头") }
-        if store.hardwareCapture.screenSending || store.l1VisionStatus?.isModelSeeingFrames == true || showcase.showsLiveViewfinderPreview {
+        if store.hardwareCapture.screenSending || store.l1VisionStatus?.isModelSeeingFrames == true || showsViewfinderDemo {
             channels.append("看屏")
         }
-        if coListenSource != .off { channels.append("系统音") }
         return channels
     }
 
@@ -95,27 +86,12 @@ struct LiveControlsBar: View {
                 .help("按键倾听只在按下按键时听你说，松开后它仍会继续说完；自由对话全程连续收听")
             }
 
-            if showcase.showsLiveViewfinderPreview {
+            if showsViewfinderDemo {
                 liveViewfinderStrip
             }
 
             if store.lifecycle == .paused {
                 LivePauseBanner(store: store, compact: false) { onFailure($0) }
-            }
-
-            if showsCoListenNotice {
-                HStack(spacing: 8) {
-                    Image(systemName: "ear.badge.checkmark").foregroundStyle(theme.cinnabar)
-                    Text("正在一起听系统声音（\(coListenSource.rawValue)），共听会议或通话时请确认各方知情同意。")
-                        .font(.caption2).foregroundStyle(theme.ink)
-                    Spacer()
-                    Button("知道了") { showsCoListenNotice = false }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .sidebandCard(cornerRadius: 8, fill: theme.cinnabarSoft.opacity(0.65), borderColor: theme.cinnabar.opacity(0.3))
             }
 
             if let pending { pendingCard(pending) }
@@ -167,13 +143,12 @@ struct LiveControlsBar: View {
             }
         }
         .onChange(of: store.activeLiveSessionUUID) { clearPending() }
-        .onChange(of: listenModeBinding.wrappedValue, initial: true) { _, mode in
+        // Appearing (e.g. returning from another conversation) must not undo a mute made elsewhere;
+        // only push-to-listen needs the mic closed up front. Real mode changes apply the mode's mic state.
+        .onAppear { if isPushToListenMode { store.setMicMuted(true) } }
+        .onChange(of: listenModeBinding.wrappedValue) { _, mode in
             isHoldingPushToListen = false
-            if mode == "pushToListen" {
-                store.setMicMuted(true)
-            } else {
-                store.setMicMuted(false)
-            }
+            store.setMicMuted(mode == "pushToListen")
         }
         .onDisappear { clearPending() }
     }
@@ -296,40 +271,20 @@ struct LiveControlsBar: View {
                 if let onChooseHDImageFrame {
                     Button("选取图片", systemImage: "photo") { acquireFrame("高清图片.jpg", using: onChooseHDImageFrame) }
                 }
-                Divider()
-                Button(showcase.showsLiveViewfinderPreview ? "停止看屏预览" : "窗口/区域持续看屏预览",
-                       systemImage: "rectangle.inset.filled.and.person.filled") {
-                    showcase.showsLiveViewfinderPreview.toggle()
+                if showcase.isDemo {
+                    Divider()
+                    Button(showcase.showsLiveViewfinderPreview ? "停止看屏预览（演示）" : "持续看屏预览（演示）",
+                           systemImage: "rectangle.inset.filled.and.person.filled") {
+                        showcase.showsLiveViewfinderPreview.toggle()
+                    }
                 }
-                Button("使用 iPhone 相机", systemImage: "iphone.rear.camera") {
-                    onFailure("iPhone 相机暂未开放，请先使用 Mac 内置摄像头。")
-                }
             }
-            .fixedSize().disabled(!canPrepareFrame).help("也可按 ⌘V 粘贴图片并先预览或圈注")
+            .fixedSize().disabled(!canPrepareFrame).help("也可按 ⌘V 粘贴图片并先预览")
         }
-
-        Menu {
-            Button("关闭系统音频共听") {
-                coListenSource = .off
-                showsCoListenNotice = false
-            }
-            Button("仅听指定应用") {
-                coListenSource = .singleApp
-                showsCoListenNotice = true
-            }
-            Button("系统全部声音（排除 Sideband）") {
-                coListenSource = .systemOutput
-                showsCoListenNotice = true
-            }
-        } label: {
-            Label(coListenSource == .off ? "共听系统音" : "共听：\(coListenSource.rawValue)",
-                  systemImage: coListenSource == .off ? "speaker.wave.2" : "speaker.wave.2.fill")
-                .foregroundStyle(coListenSource == .off ? theme.ink : theme.cinnabar)
-        }
-        .fixedSize()
-        .disabled(!store.isLiveNonEnded)
-        .help("开启后可一起听选定应用或系统的声音")
     }
+
+    /// The continuous viewfinder is a review demo only; real screen capture state comes from `hardwareCapture`.
+    private var showsViewfinderDemo: Bool { showcase.isDemo && showcase.showsLiveViewfinderPreview }
 
     private var endLiveButton: some View {
         Button("结束会话") { Task { await store.endLiveSession() } }
@@ -432,7 +387,7 @@ struct LiveControlsBar: View {
     }
 }
 
-private struct PushToListenButton: View {
+struct PushToListenButton: View {
     @Environment(\.minicpmTheme) private var theme
     @Environment(\.displayScale) private var displayScale
     @Binding var isHolding: Bool

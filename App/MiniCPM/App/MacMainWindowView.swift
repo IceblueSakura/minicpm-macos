@@ -62,7 +62,6 @@ struct MacMainWindowView: View {
                             }
                         }
                     },
-                    onToggleCompanionHUD: toggleCompanion,
                     onOpenModelLibrary: { openSettingsPage(.models) },
                     onCaptureHDScreenFrame: {
                         try await MacDesktopActions.captureHDScreenFrame(isSimulation: isSim)

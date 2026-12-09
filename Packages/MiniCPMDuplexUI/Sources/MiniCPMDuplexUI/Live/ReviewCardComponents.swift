@@ -65,7 +65,11 @@ public final class ReviewShowcaseState {
         public var id: String { rawValue }
     }
 
+    /// Review/demo build (`-sim`): demo-only affordances are reachable only when this is true.
+    public let isDemo: Bool
+
     public init(enabled: Bool = false) {
+        self.isDemo = enabled
         self.showsDifferentiatedCards = enabled
     }
 }

@@ -26,8 +26,6 @@ final class MacCompanionPanelController {
     @ObservationIgnored private weak var prefs: AppPreferences?
     @ObservationIgnored private var onOpenMainWindow: (@MainActor () -> Void)?
     @ObservationIgnored private var onCaptureFrame: (@MainActor () -> Void)?
-    @ObservationIgnored private var onAnnotateScreen: (@MainActor () -> Void)?
-    @ObservationIgnored private var onLocalOCR: (@MainActor () -> Void)?
     @ObservationIgnored private var appObservers: [NSObjectProtocol] = []
 
     private var surfaceID = SurfaceCatalog.defaultID
@@ -61,9 +59,7 @@ final class MacCompanionPanelController {
         store: DuplexSessionStore,
         prefs: AppPreferences? = nil,
         onOpenMainWindow: @escaping @MainActor () -> Void,
-        onCaptureFrame: (@MainActor () -> Void)? = nil,
-        onAnnotateScreen: (@MainActor () -> Void)? = nil,
-        onLocalOCR: (@MainActor () -> Void)? = nil
+        onCaptureFrame: (@MainActor () -> Void)? = nil
     ) {
         let storeChanged = self.store !== store || self.prefs !== prefs
         self.store = store
@@ -75,8 +71,6 @@ final class MacCompanionPanelController {
         }
         self.onOpenMainWindow = onOpenMainWindow
         if let onCaptureFrame { self.onCaptureFrame = onCaptureFrame }
-        if let onAnnotateScreen { self.onAnnotateScreen = onAnnotateScreen }
-        if let onLocalOCR { self.onLocalOCR = onLocalOCR }
         refreshPanelContent(rebuildRoot: storeChanged)
         syncAutoPresence()
     }
@@ -104,9 +98,7 @@ final class MacCompanionPanelController {
             store: store,
             prefs: prefs,
             onOpenMainWindow: openMainWindow,
-            onCaptureFrame: captureAndDeliver,
-            onAnnotateScreen: captureAndDeliver,
-            onLocalOCR: captureAndDeliver
+            onCaptureFrame: captureAndDeliver
         )
     }
 
@@ -259,10 +251,6 @@ final class MacCompanionPanelController {
     fileprivate func openMainWindow() { onOpenMainWindow?() }
     fileprivate func invokeCaptureFrame() { onCaptureFrame?() }
     fileprivate var hasCaptureFrameHandler: Bool { onCaptureFrame != nil }
-    fileprivate func invokeAnnotateScreen() { onAnnotateScreen?() }
-    fileprivate var hasAnnotateScreenHandler: Bool { onAnnotateScreen != nil }
-    fileprivate func invokeLocalOCR() { onLocalOCR?() }
-    fileprivate var hasLocalOCRHandler: Bool { onLocalOCR != nil }
 }
 
 private struct CompanionPanelRootView: View {
@@ -281,11 +269,10 @@ private struct CompanionPanelRootView: View {
                         controller.refreshPanelFrame()
                     }
                 ),
+                isPushToListen: prefs?.liveListenMode == "pushToListen",
                 onOpenMainWindow: { controller.openMainWindow() },
                 onCloseHUD: { controller.hide() },
-                onCaptureFrame: controller.hasCaptureFrameHandler ? { controller.invokeCaptureFrame() } : nil,
-                onAnnotateScreen: controller.hasAnnotateScreenHandler ? { controller.invokeAnnotateScreen() } : nil,
-                onLocalOCR: controller.hasLocalOCRHandler ? { controller.invokeLocalOCR() } : nil
+                onCaptureFrame: controller.hasCaptureFrameHandler ? { controller.invokeCaptureFrame() } : nil
             )
             .padding(12)
             .minicpmTheme(

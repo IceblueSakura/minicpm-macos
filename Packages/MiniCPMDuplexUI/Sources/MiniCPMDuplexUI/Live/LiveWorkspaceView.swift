@@ -25,7 +25,6 @@ public struct LiveWorkspaceView: View {
 
     private let store: DuplexSessionStore
     private let onChooseModelDirectory: () -> Void
-    private let onToggleCompanionHUD: () -> Void
     private let onOpenModelLibrary: (() -> Void)?
     private let onCaptureHDScreenFrame: (() async throws -> Data)?
     private let onChooseHDImageFrame: (() async throws -> Data)?
@@ -53,7 +52,6 @@ public struct LiveWorkspaceView: View {
         displayMode: Binding<WorkspaceDisplayMode> = .constant(.conversation),
         showsModelSwitcher: Binding<Bool> = .constant(false),
         onChooseModelDirectory: @escaping () -> Void,
-        onToggleCompanionHUD: @escaping () -> Void,
         onOpenModelLibrary: (() -> Void)? = nil,
         onCaptureHDScreenFrame: (() async throws -> Data)? = nil,
         onChooseHDImageFrame: (() async throws -> Data)? = nil,
@@ -81,7 +79,6 @@ public struct LiveWorkspaceView: View {
         self._displayMode = displayMode
         self._showsModelSwitcher = showsModelSwitcher
         self.onChooseModelDirectory = onChooseModelDirectory
-        self.onToggleCompanionHUD = onToggleCompanionHUD
         self.onOpenModelLibrary = onOpenModelLibrary
         self.onCaptureHDScreenFrame = onCaptureHDScreenFrame
         self.onChooseHDImageFrame = onChooseHDImageFrame
@@ -156,7 +153,7 @@ public struct LiveWorkspaceView: View {
                         liveListenMode: liveListenMode,
                         onCaptureHDScreenFrame: onCaptureHDScreenFrame,
                         onChooseHDImageFrame: onChooseHDImageFrame,
-                        onOpenAnnotate: { annotateTitle = "实时画面 · 圈注" },
+                        onOpenAnnotate: showcase.isDemo ? { annotateTitle = "实时画面 · 圈注" } : nil,
                         onFailure: { failure = $0 }
                     )
                 } else if store.capabilities.allows(.turnBasedText) {
@@ -164,7 +161,7 @@ public struct LiveWorkspaceView: View {
                         store: store,
                         media: media,
                         showImage: { openLightbox($0, in: media) },
-                        onOpenAnnotate: { attachment in annotateTitle = "圈注：\(attachment.filename)" },
+                        onOpenAnnotate: showcase.isDemo ? { attachment in annotateTitle = "圈注：\(attachment.filename)" } : nil,
                         onOpenVideoPreview: { videoName in videoTimestampTitle = videoName },
                         isDeepThinking: isDeepThinking,
                         showsContextRing: showsContextRing,
@@ -177,7 +174,6 @@ public struct LiveWorkspaceView: View {
                         savedModelFolderName: savedModelFolderName,
                         onChooseModelDirectory: onChooseModelDirectory,
                         onLoadSavedModel: onLoadSavedModel,
-                        onToggleCompanionHUD: onToggleCompanionHUD,
                         onFailure: { failure = $0 }
                     )
                 }
@@ -213,11 +209,8 @@ public struct LiveWorkspaceView: View {
             PermissionPrePromptSheet()
         }
         .sheet(isPresented: Binding(get: { annotateTitle != nil }, set: { if !$0 { annotateTitle = nil } })) {
-            AnnotateSheetView(title: annotateTitle ?? "圈注重点") { count in
-                if count > 0 {
-                    failure = "已标出 \(count) 处重点，发送前可随时调整。"
-                }
-            }
+            // Demo only until annotations are rendered onto the real frame and attached.
+            AnnotateSheetView(title: annotateTitle ?? "圈注重点") { _ in }
         }
         .sheet(isPresented: Binding(get: { videoTimestampTitle != nil }, set: { if !$0 { videoTimestampTitle = nil } })) {
             videoTimestampPreviewSheet(title: videoTimestampTitle ?? "视频时间轴")
@@ -257,7 +250,6 @@ public struct LiveWorkspaceView: View {
                             store: store,
                             showcase: showcase,
                             onChooseModelDirectory: onChooseModelDirectory,
-                            onToggleCompanionHUD: onToggleCompanionHUD,
                             onOpenModelSwitcher: {
                                 guard !store.isLiveNonEnded else { return }
                                 showsModelSwitcher = true
@@ -599,7 +591,6 @@ private struct LiveLaunchBar: View {
     let savedModelFolderName: String?
     let onChooseModelDirectory: () -> Void
     let onLoadSavedModel: (() -> Void)?
-    let onToggleCompanionHUD: () -> Void
     let onFailure: (String?) -> Void
 
     var body: some View {
@@ -628,8 +619,6 @@ private struct LiveLaunchBar: View {
                 .minicpmProminentPill()
                 .disabled(!store.canReloadOrStartModel || store.currentPressure == .critical)
 
-                Button("伴侣浮条", systemImage: "macwindow.on.rectangle", action: onToggleCompanionHUD)
-                    .buttonStyle(.bordered)
                 Spacer(minLength: 8)
                 if showsHint {
                     Text("语音对话中支持文字补充与看图")
