@@ -54,16 +54,91 @@ struct LiveTurnBadge: View {
 }
 
 struct LiveWaveformStrip: View {
-    private static let idleBars = Array(repeating: WaveBarSample(you: 0.06, model: 0.06), count: 96)
+    private static let idleBars = Array(repeating: WaveBarSample(you: 0.06, model: 0.06), count: 160)
     let store: DuplexSessionStore
     let style: DualTrackWaveformView.Style
+    /// Calm (dimmed) baseline while the microphone is off, not only while paused.
+    var dimsWhenMuted = false
 
     var body: some View {
         let raw = store.waveSamples
         let bars = raw.isEmpty
             ? Self.idleBars
             : raw.map { WaveBarSample(you: $0.you, model: $0.model, overlap: $0.overlap, frameTick: $0.frameTick) }
-        DualTrackWaveformView(samples: bars, style: style, isPaused: store.lifecycle != .active)
+        DualTrackWaveformView(samples: bars, style: style,
+                              isPaused: store.lifecycle != .active || (dimsWhenMuted && !store.micOn))
+    }
+}
+
+/// Fills the main window while a live call has no transcript yet: a large dual-track waveform,
+/// one plain status sentence and at most one hint about what the user can do right now.
+struct LivePresenceStage: View {
+    @Environment(\.minicpmTheme) private var theme
+    let store: DuplexSessionStore
+    let isPushToListen: Bool
+
+    /// Whether the active live session already has something to show in the conversation flow.
+    static func sessionHasContent(_ store: DuplexSessionStore) -> Bool {
+        guard let session = store.activeLiveSessionUUID else { return false }
+        return store.timeline.contains { item in
+            guard case .liveEntry(let entry) = item, entry.sessionID == session else { return false }
+            if case .gap = entry.kind { return false }
+            return true
+        }
+    }
+
+    private var isMicOff: Bool { store.turnState == .listening && !store.micOn }
+
+    private var headline: String {
+        if store.lifecycle == .paused { return "已暂停" }
+        if isMicOff { return isPushToListen ? "按住就能说话" : "麦克风已关" }
+        return switch store.turnState {
+        case .preparing: "正在准备…"
+        case .listening: "在听，随时开口"
+        case .userSpeaking: "正在听你说…"
+        case .responding: "正在回应"
+        case .forceListen: "先听你说完"
+        case .overlap: "听到你了，先停下"
+        case .paused: "已暂停"
+        case .restarting: "正在重新连接…"
+        }
+    }
+
+    private var hint: String? {
+        if store.lifecycle == .paused { return nil } // The pause banner in the control bar explains why.
+        if isMicOff {
+            return isPushToListen ? "按住「按住倾听」时它才会听，松开后回应。" : "点麦克风图标继续，也可以用「打字」补充。"
+        }
+        return switch store.turnState {
+        case .listening: isPushToListen ? "松开后它就会回应。" : "说完它就会接话，也可以随时打断。"
+        case .responding: isPushToListen ? nil : "想插话直接说就行。"
+        case .forceListen: "它会等你说完再回应。"
+        default: nil
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            LiveWaveformStrip(store: store, style: .stage, dimsWhenMuted: true)
+            VStack(spacing: 6) {
+                Text(headline)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(theme.ink)
+                    .contentTransition(.opacity)
+                if let hint {
+                    Text(hint)
+                        .font(.callout)
+                        .foregroundStyle(theme.ink2)
+                        .transition(.opacity)
+                }
+            }
+            .multilineTextAlignment(.center)
+            .animation(.smooth, value: headline)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.updatesFrequently)
+        }
+        .padding(.horizontal, 40)
+        .frame(maxWidth: .infinity)
     }
 }
 

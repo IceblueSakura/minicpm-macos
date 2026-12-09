@@ -13,6 +13,8 @@ struct LiveControlsBar: View {
     let onCaptureHDScreenFrame: (() async throws -> Data)?
     let onChooseHDImageFrame: (() async throws -> Data)?
     let onOpenAnnotate: (() -> Void)?
+    /// Off while the main window's presence stage already draws the large waveform.
+    let showsWaveform: Bool
     let onFailure: (String?) -> Void
     @FocusState private var editorFocused: Bool
     @State private var localListenMode = "freeTalk"
@@ -31,6 +33,7 @@ struct LiveControlsBar: View {
         onCaptureHDScreenFrame: (() async throws -> Data)?,
         onChooseHDImageFrame: (() async throws -> Data)?,
         onOpenAnnotate: (() -> Void)? = nil,
+        showsWaveform: Bool = true,
         onFailure: @escaping (String?) -> Void
     ) {
         self.store = store
@@ -40,6 +43,7 @@ struct LiveControlsBar: View {
         self.onCaptureHDScreenFrame = onCaptureHDScreenFrame
         self.onChooseHDImageFrame = onChooseHDImageFrame
         self.onOpenAnnotate = onOpenAnnotate
+        self.showsWaveform = showsWaveform
         self.onFailure = onFailure
     }
 
@@ -74,7 +78,11 @@ struct LiveControlsBar: View {
             HStack(spacing: 10) {
                 LiveTurnBadge(store: store, showsCaptureDot: activeChannels.isEmpty)
                 L1CapturePill(channels: activeChannels)
-                LiveWaveformStrip(store: store, style: .regular)
+                if showsWaveform {
+                    LiveWaveformStrip(store: store, style: .regular)
+                } else {
+                    Spacer(minLength: 0)
+                }
             }
 
             if showsViewfinderDemo {

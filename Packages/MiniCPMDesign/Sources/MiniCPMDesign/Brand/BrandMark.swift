@@ -50,6 +50,8 @@ public struct DualTrackWaveformView: View {
     public enum Style: Sendable {
         case compact
         case regular
+        /// Large presence waveform filling the main window while a live call has no transcript yet.
+        case stage
         case replay(progress: Double)
     }
 
@@ -75,6 +77,7 @@ public struct DualTrackWaveformView: View {
         switch style {
         case .compact: 28
         case .regular: 54
+        case .stage: 96
         case .replay: 36
         }
     }
@@ -167,8 +170,9 @@ public struct DualTrackWaveformView: View {
             let isCompact: Bool = if case .compact = style { true } else { false }
             let gap: CGFloat = isCompact ? 1.5 : 2.5
             let maxAmp = max(3, midY - gap - (isCompact ? 2 : 5))
-            let barWidth: CGFloat = isCompact ? 2.5 : 3
-            let liveStep: CGFloat = isCompact ? 4.5 : 5
+            let isStage: Bool = if case .stage = style { true } else { false }
+            let barWidth: CGFloat = isCompact ? 2.5 : isStage ? 4 : 3
+            let liveStep: CGFloat = isCompact ? 4.5 : isStage ? 7 : 5
             let count = max(1, Int(floor(size.width / liveStep)))
             let visible = replayProgress == nil ? samples.suffix(count) : replayBars(fitting: count)[...]
             let step = replayProgress == nil ? liveStep : size.width / CGFloat(max(1, visible.count))

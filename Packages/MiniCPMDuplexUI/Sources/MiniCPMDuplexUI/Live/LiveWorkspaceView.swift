@@ -111,8 +111,20 @@ public struct LiveWorkspaceView: View {
             fallbackSamples: replaySamples
         )
 
+        let showsPresenceStage = store.isLiveNonEnded && !store.isViewingOtherConversationDuringLive
+            && displayMode == .conversation && !LivePresenceStage.sessionHasContent(store)
+        let isPushToListen = liveListenMode?.wrappedValue == "pushToListen"
+
         VStack(spacing: 0) {
-            conversationScroll(media: media, replay: replay).id(scope)
+            if showsPresenceStage, store.timeline.isEmpty {
+                LivePresenceStage(store: store, isPushToListen: isPushToListen)
+                    .frame(maxWidth: metrics.readingMaxWidth, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity)
+                    .transition(.opacity)
+            } else {
+                conversationScroll(media: media, replay: replay,
+                                   presenceStage: showsPresenceStage ? isPushToListen : nil).id(scope)
+            }
 
             VStack(alignment: .leading, spacing: 8) {
                 WorkspaceStatusBanner(
@@ -151,6 +163,7 @@ public struct LiveWorkspaceView: View {
                         onCaptureHDScreenFrame: onCaptureHDScreenFrame,
                         onChooseHDImageFrame: onChooseHDImageFrame,
                         onOpenAnnotate: showcase.isDemo ? { annotateTitle = "实时画面 · 圈注" } : nil,
+                        showsWaveform: !showsPresenceStage,
                         onFailure: { failure = $0 }
                     )
                 } else if store.capabilities.allows(.turnBasedText) {
@@ -216,7 +229,9 @@ public struct LiveWorkspaceView: View {
         }
     }
 
-    private func conversationScroll(media: WorkspaceMediaAccess, replay: WorkspaceReplayPresentation) -> some View {
+    /// - Parameter presenceStage: push-to-listen flag when the live presence stage follows earlier content; `nil` hides it.
+    private func conversationScroll(media: WorkspaceMediaAccess, replay: WorkspaceReplayPresentation,
+                                    presenceStage: Bool?) -> some View {
         ScrollViewReader { reader in
             ScrollView {
                 Group {
@@ -233,29 +248,36 @@ public struct LiveWorkspaceView: View {
                             scrollTarget = id
                         }
                     } else {
-                        LiveConversationTimeline(
-                            store: store,
-                            showcase: showcase,
-                            onChooseModelDirectory: onChooseModelDirectory,
-                            onOpenModelSwitcher: {
-                                guard !store.isLiveNonEnded else { return }
-                                showsModelSwitcher = true
-                            },
-                            onQuoteText: { text in
-                                showcase.quotedText = text
-                            },
-                            replyFont: replyFont,
-                            customReplyFontFamily: customReplyFontFamily,
-                            activePersonaTitle: activePersonaTitle,
-                            availablePersonaTitles: availablePersonaTitles,
-                            onSelectPersona: onSelectPersona,
-                            savedModelFolderName: savedModelFolderName,
-                            onLoadSavedModel: onLoadSavedModel,
-                            replay: replay,
-                            media: media,
-                            showImage: { openLightbox($0, in: media) },
-                            onFailure: { failure = $0 }
-                        )
+                        VStack(alignment: .leading, spacing: 0) {
+                            LiveConversationTimeline(
+                                store: store,
+                                showcase: showcase,
+                                onChooseModelDirectory: onChooseModelDirectory,
+                                onOpenModelSwitcher: {
+                                    guard !store.isLiveNonEnded else { return }
+                                    showsModelSwitcher = true
+                                },
+                                onQuoteText: { text in
+                                    showcase.quotedText = text
+                                },
+                                replyFont: replyFont,
+                                customReplyFontFamily: customReplyFontFamily,
+                                activePersonaTitle: activePersonaTitle,
+                                availablePersonaTitles: availablePersonaTitles,
+                                onSelectPersona: onSelectPersona,
+                                savedModelFolderName: savedModelFolderName,
+                                onLoadSavedModel: onLoadSavedModel,
+                                replay: replay,
+                                media: media,
+                                showImage: { openLightbox($0, in: media) },
+                                onFailure: { failure = $0 }
+                            )
+                            if let isPushToListen = presenceStage {
+                                LivePresenceStage(store: store, isPushToListen: isPushToListen)
+                                    .padding(.vertical, 40)
+                                    .transition(.opacity)
+                            }
+                        }
                     }
                 }
                 .padding(.horizontal, 24)
