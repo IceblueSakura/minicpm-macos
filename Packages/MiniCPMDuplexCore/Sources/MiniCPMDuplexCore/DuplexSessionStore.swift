@@ -366,6 +366,8 @@ public final class DuplexSessionStore {
         live.setTurnState(.preparing)
         live.pauseReason = nil
         live.forceListen = false
+        // Every call starts listening; a mute from the previous call must not carry over (push-to-listen re-mutes in the UI).
+        live.micOn = true
         conversation.liveConversationID = conversation.activeConversationID
         conversation.liveSessionIsTemporary = conversation.isTemporary
         let sessionID = UUID()

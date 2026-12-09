@@ -148,6 +148,23 @@ struct ConversationWorkspaceTests {
         #expect(ConversationFlowBuilder.build(from: [], recordings: [first]) == [.liveCallBlock(sessionID: nil, recording: first)])
     }
 
+    @Test func newLiveSessionStartsWithMicrophoneOnAfterAMutedCall() async throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let media = FakeMediaHost()
+        let store = DuplexSessionStore(runtime: SimulationRuntime(), mediaHost: media, conversationsDirectory: dir)
+        try await store.switchModel(to: ModelCatalog.omni45)
+        try await store.startLiveSession()
+        store.setMicMuted(true)
+        #expect(!store.hardwareCapture.micCapturing)
+        await store.endLiveSession()
+
+        try await store.startLiveSession()
+        #expect(store.micOn)
+        #expect(store.hardwareCapture.micCapturing)
+        await store.endLiveSession()
+    }
+
     @Test func backgroundTranscriptionTargetsOneCallAndDoesNotResurrectDeletedWorkspace() async throws {
         let dir = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
