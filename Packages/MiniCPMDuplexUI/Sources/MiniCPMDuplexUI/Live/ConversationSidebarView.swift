@@ -306,81 +306,88 @@ public struct ConversationSidebarView: View {
             ? memoryStatusHelp(reading: reading, fit: fit, helperBytes: helperBytes)
             : "\(plainReadiness) · \(store.selectedModel.displayName)\n点击可前往模型库或释放内存"
 
+        let isReady = if case .loaded = store.bundleState { true } else { false }
+        // Readiness lives in the toolbar dot; the plain footer only speaks up when something needs attention.
         return HStack(spacing: 8) {
-            Button {
-                showsResourcePopover.toggle()
-            } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 5) {
-                        Image(systemName: resident ? "checkmark.circle.fill" : "circle")
-                            .font(.caption2)
-                            .foregroundStyle(resident ? theme.jade : .secondary)
-                        // Plain mode: a quiet readiness line; model names and memory readings are technical small print.
-                        Text(tech ? store.selectedModel.displayName : plainReadiness)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(tech ? theme.ink : theme.ink2)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        if tech {
-                            Text(reading)
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(theme.ink2)
+            if tech || !isReady {
+                Button {
+                    showsResourcePopover.toggle()
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 5) {
+                            Image(systemName: resident ? "checkmark.circle.fill" : "circle")
+                                .font(.caption2)
+                                .foregroundStyle(resident ? theme.jade : .secondary)
+                            // Plain mode: a quiet readiness line; model names and memory readings are technical small print.
+                            Text(tech ? store.selectedModel.displayName : plainReadiness)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(tech ? theme.ink : theme.ink2)
                                 .lineLimit(1)
-                        }
-                    }
-                    if tech || isLoading { GeometryReader { proxy in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(theme.line.opacity(0.55))
-                            if let fill, fill.fraction > 0 {
-                                Capsule().fill(fill.color).frame(width: max(4, proxy.size.width * fill.fraction))
+                            Spacer(minLength: 4)
+                            if tech {
+                                Text(reading)
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(theme.ink2)
+                                    .lineLimit(1)
                             }
                         }
+                        if tech || isLoading { GeometryReader { proxy in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(theme.line.opacity(0.55))
+                                if let fill, fill.fraction > 0 {
+                                    Capsule().fill(fill.color).frame(width: max(4, proxy.size.width * fill.fraction))
+                                }
+                            }
+                        }
+                        .frame(height: 3.5) }
                     }
-                    .frame(height: 3.5) }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(help)
-            .popover(isPresented: $showsResourcePopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-                ControlWidthVStack(spacing: 8) {
-                    Text(store.selectedModel.displayName)
-                        .font(.callout.weight(.semibold))
+                .buttonStyle(.plain)
+                .help(help)
+                .popover(isPresented: $showsResourcePopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+                    ControlWidthVStack(spacing: 8) {
+                        Text(store.selectedModel.displayName)
+                            .font(.callout.weight(.semibold))
+                            .drivesStackWidth()
+                        Text(help)
+                            .font(.caption2)
+                            .foregroundStyle(theme.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        SidebandHairline()
+                        HStack(spacing: 6) {
+                            if let onOpenModelLibrary {
+                                Button("模型库") {
+                                    showsResourcePopover = false
+                                    onOpenModelLibrary()
+                                }
+                                .minicpmSecondaryPill()
+                            }
+                            if store.canModifyLoadedModel {
+                                Button("释放内存") {
+                                    showsResourcePopover = false
+                                    Task { try? await store.unloadModel() }
+                                }
+                                .minicpmSecondaryPill()
+                            }
+                            if tech, let onOpenPerformanceMonitor {
+                                Button("诊断") {
+                                    showsResourcePopover = false
+                                    onOpenPerformanceMonitor()
+                                }
+                                .minicpmSecondaryPill()
+                            }
+                        }
+                        .controlSize(.small)
+                        .fixedSize()
                         .drivesStackWidth()
-                    Text(help)
-                        .font(.caption2)
-                        .foregroundStyle(theme.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    SidebandHairline()
-                    HStack(spacing: 6) {
-                        if let onOpenModelLibrary {
-                            Button("模型库") {
-                                showsResourcePopover = false
-                                onOpenModelLibrary()
-                            }
-                            .minicpmSecondaryPill()
-                        }
-                        if store.canModifyLoadedModel {
-                            Button("释放内存") {
-                                showsResourcePopover = false
-                                Task { try? await store.unloadModel() }
-                            }
-                            .minicpmSecondaryPill()
-                        }
-                        if tech, let onOpenPerformanceMonitor {
-                            Button("诊断") {
-                                showsResourcePopover = false
-                                onOpenPerformanceMonitor()
-                            }
-                            .minicpmSecondaryPill()
-                        }
                     }
-                    .controlSize(.small)
-                    .fixedSize()
-                    .drivesStackWidth()
+                    .padding(12)
                 }
-                .padding(12)
+
+            } else {
+                Spacer(minLength: 0)
             }
 
             if let onOpenSettings {
