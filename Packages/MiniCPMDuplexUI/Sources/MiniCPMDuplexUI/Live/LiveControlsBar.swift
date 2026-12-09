@@ -18,6 +18,7 @@ struct LiveControlsBar: View {
     @State private var localListenMode = "freeTalk"
     @State private var isHoldingPushToListen = false
     @State private var liveTextDraft = ""
+    @State private var showsTextInput = false
     @State private var isSendingLiveText = false
     @State private var frameTask: Task<Void, Never>?
     @State private var pending: PendingFrame?
@@ -76,14 +77,6 @@ struct LiveControlsBar: View {
                     L1CapturePill(channels: activeChannelNames)
                 }
                 LiveWaveformStrip(store: store, style: .regular)
-                Picker("倾听模式", selection: listenModeBinding) {
-                    Text("自由对话").tag("freeTalk")
-                    Text("按键倾听").tag("pushToListen")
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .help("按键倾听只在按下按键时听你说，松开后它仍会继续说完；自由对话全程连续收听")
             }
 
             if showsViewfinderDemo {
@@ -96,22 +89,17 @@ struct LiveControlsBar: View {
 
             if let pending { pendingCard(pending) }
 
-            if store.capabilities.allows(.duplexTextInject) {
-                SidebandHairline()
-                HStack(spacing: 8) {
-                    TextField(pending == nil ? "通话中发文字补充…" : "补充说明（可选）", text: $liveTextDraft)
-                        .textFieldStyle(.plain).focused($editorFocused)
-                        .onSubmit { if pending == nil { sendLiveText() } else { sendPendingFrame() } }
-                        .disabled(store.lifecycle != .active)
-                    if pending == nil {
-                        Button("发送", action: sendLiveText)
-                            .buttonStyle(.bordered)
-                            .disabled(!canSendLiveText)
-                    }
-                }
+            // Text supplement is revealed on demand (打字 button) or for a pending frame's note.
+            if store.capabilities.allows(.duplexTextInject), showsTextInput || pending != nil {
+                TextField(pending == nil ? "输入文字补充，回车发送" : "补充说明（可选），回车发送", text: $liveTextDraft)
+                    .textFieldStyle(.plain).focused($editorFocused)
+                    .onSubmit { if pending == nil { sendLiveText() } else { sendPendingFrame() } }
+                    .onExitCommand { setTextInput(false) }
+                    .disabled(store.lifecycle != .active)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(theme.sunken.opacity(0.6), in: .rect(cornerRadius: 8, style: .continuous))
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-
-            SidebandHairline()
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
@@ -130,6 +118,8 @@ struct LiveControlsBar: View {
                 }
             }
         }
+        .animation(.snappy(duration: 0.2), value: showsTextInput)
+        .animation(.snappy(duration: 0.2), value: pending == nil)
         .controlSize(.small)
         .padding(12)
         // macOS 26+ Liquid Glass rule: never overlay an outer hard cinnabar stroke border on glass;
@@ -238,32 +228,63 @@ struct LiveControlsBar: View {
         .sidebandCard()
     }
 
+    private var isModelResponding: Bool { store.turnState == .responding || store.turnState == .overlap }
+
     @ViewBuilder private var voiceControls: some View {
         if isPushToListenMode {
             PushToListenButton(isHolding: $isHoldingPushToListen, isEnabled: store.lifecycle == .active) { holding in
                 store.setMicMuted(!holding)
             }
             .help("按住按键期间才收听你说话；松开后不听，但它仍会继续说完")
-        }
-        Button("停下回应") { runLiveAction { try await store.interruptResponse() } }
-            .buttonStyle(.bordered).disabled(store.lifecycle != .active)
-        if !isPushToListenMode {
+        } else {
             Button(store.forceListen ? "取消先听我说" : "先听我说") {
                 runLiveAction { try await store.setForceListen(!store.forceListen) }
             }
             .minicpmSecondaryPill(highlighted: store.forceListen)
             .disabled(store.lifecycle != .active)
-            Button(store.micOn ? "静音麦" : "取消静音") { store.setMicMuted(store.micOn) }
-                .buttonStyle(.bordered).disabled(!store.isLiveNonEnded)
+            Button { store.setMicMuted(store.micOn) } label: {
+                Label(store.micOn ? "静音麦" : "取消静音", systemImage: store.micOn ? "mic" : "mic.slash.fill")
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(store.micOn ? theme.ink : theme.amber)
+            }
+            .minicpmSecondaryPill()
+            .disabled(!store.isLiveNonEnded)
+            .help(store.micOn ? "静音麦克风" : "取消静音")
         }
+        // Only meaningful while it is speaking; stays in place so the row does not jump.
+        Button("停下回应") { runLiveAction { try await store.interruptResponse() } }
+            .minicpmSecondaryPill()
+            .disabled(store.lifecycle != .active || !isModelResponding)
+    }
+
+    private func setTextInput(_ shown: Bool) {
+        showsTextInput = shown
+        editorFocused = shown
+        if !shown { liveTextDraft = "" }
+    }
+
+    /// Mode switch lives behind 更多: the bar itself already changes shape with the mode.
+    private var moreMenu: some View {
+        Menu {
+            Picker("倾听方式", selection: listenModeBinding) {
+                Text("自由对话（一直在听）").tag("freeTalk")
+                Text("按键倾听（按住才听）").tag("pushToListen")
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Label("更多", systemImage: "ellipsis")
+        }
+        .menuStyle(.button).menuIndicator(.hidden).minicpmSecondaryPill()
+        .fixedSize()
+        .help("更多")
     }
 
     @ViewBuilder private var liveFrameControls: some View {
         let captureScreen = store.capabilities.allows(.screenSharing) ? onCaptureHDScreenFrame : nil
         if store.capabilities.allows(.visionStillFrame), captureScreen != nil || onChooseHDImageFrame != nil {
-            Menu("画面 / 圈注") {
+            Menu {
                 if let captureScreen {
-                    Button("截取当前屏幕（待发预览）", systemImage: "macwindow") { acquireFrame("屏幕截图.jpg", using: captureScreen) }
+                    Button("截取当前屏幕", systemImage: "macwindow") { acquireFrame("屏幕截图.jpg", using: captureScreen) }
                 }
                 if let onOpenAnnotate {
                     Button("定格并圈注…", systemImage: "pencil.tip.crop.circle", action: onOpenAnnotate)
@@ -278,9 +299,21 @@ struct LiveControlsBar: View {
                         showcase.showsLiveViewfinderPreview.toggle()
                     }
                 }
+            } label: {
+                Label("画面", systemImage: "photo.on.rectangle")
             }
-            .fixedSize().disabled(!canPrepareFrame).help("也可按 ⌘V 粘贴图片并先预览")
+            .menuStyle(.button).menuIndicator(.hidden).minicpmSecondaryPill()
+            .fixedSize().disabled(!canPrepareFrame).help("给它看一张截图或图片；也可按 ⌘V 粘贴")
         }
+        if store.capabilities.allows(.duplexTextInject) {
+            Button { setTextInput(!showsTextInput) } label: {
+                Label("打字", systemImage: "keyboard")
+            }
+            .minicpmSecondaryPill(highlighted: showsTextInput)
+            .disabled(store.lifecycle != .active)
+            .help("打字补充，回车发送，Esc 收起")
+        }
+        moreMenu
     }
 
     /// The continuous viewfinder is a review demo only; real screen capture state comes from `hardwareCapture`.
