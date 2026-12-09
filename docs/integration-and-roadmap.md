@@ -29,12 +29,12 @@ flowchart LR
 | **音频 AEC / `L3` 路由暂停 / 双轨录播 / 离线转写** | `MiniCPMMacMedia` | **部分闭环** | `VoiceProcessingIO` 9 声道混缩修复、`L3` 路由与双轨回放已通过测试；真实权重下中文离线 `SpeechAnalyzer` **[待实测]** |
 | **`MiniCPM-o` 全双工 `OmniDuplexAdapter`** | `OmniDuplexAdapter.swift` | **接口就绪（真机权重待测）** | 已接入 `E1` 多切片 / `E2` 换音色 / `VisionPolicy`；打包沙盒 `inherit` entitlement 冲突待按 Spike 1 拆分 |
 | **非 Omni 多模型库（`MiniCPM5` / `V 4.7` / `OCR` / `SALA`）** | `ModelCatalog`、`ModelSettingsPage`、`⌘K` | **UI + `SimulationRuntime` 就位（真实 TurnBased Helper 悬空）** | 界面完整呈现四角色与 UMA 四档拟合；`MiniCPM-SALA 9B` 标注 `待引擎支持后开放`；真实推理需独立 `sideband-turnbased-helper` |
-| **单一助理自动派发专才（类 subagent）与弱化手动切模** | `ModelReadinessDot`、`ActionTraceGroupView`、`LiveConversationTimeline` | **界面呈现就位（真实派发悬空）** | 工具栏模型胶囊改为单个就绪状态点（悬停说明、点击或菜单「显示 → 选择模型…」`⌘K`）；参与模型写入折叠步骤行（如「已请 MiniCPM-V 4.7 看图」，目前仅演示卡片）；回答旁模型名仅在「显示技术信息」开启时显示；「换用其他模型重新生成」收进回答「更多」菜单；真实派发与冷启准备进度需 `sideband-turnbased-helper` 与路由实现后接入 |
+| **单一助理自动派发专才（类 subagent）与弱化手动切模** | `ModelReadinessDot`、`ActionTraceGroupView`、`LiveConversationTimeline` | **界面呈现就位（真实派发悬空）** | 工具栏模型胶囊改为单个就绪状态点（悬停说明、点击或菜单「显示 → 选择模型…」`⌘K`）；参与模型写入折叠步骤行（如「已请 MiniCPM-V 4.7 看图」，目前仅演示卡片）；回答旁模型名仅在「显示技术信息」开启时显示；「换用其他模型重新生成」收进回答「更多」菜单；逐条消息操作在最新一问一答常显、其余悬停显现；实时控制条收为两行（倾听方式进「更多」，打字补充按需展开，「停下回应」仅说话时可用）；输入框语音听写接通前主钮为弱化 `↑`，「深度思考」为本对话开关；真实派发与冷启准备进度需 `sideband-turnbased-helper` 与路由实现后接入 |
 | **极简主窗（去检查器）+ `⌥⌘P` 诊断与性能窗** | `MacMainWindowView`、`PerformanceMonitorView` | **已收敛完成** | 已移除右侧 `.inspector` 与 `⌘I`；瀑布条、KV 分配与「导出脱敏诊断包…」均统一收口至 `⌥⌘P` 独立窗口 |
-| **精简状态与捕获 HUD（`⇧⌘L`）** | `CompanionHUDView`、`MacCompanionPanelController` | **已收敛完成** | 零输入框、零切模、零内存提醒与零脱敏入口；仅承载基础 `L1`/`L3` 状态控制与桌面捕获入口，捕获结果直接交付主窗当前对话草稿（实时态直接融入原通话） |
+| **精简状态与捕获 HUD（`⇧⌘L`）** | `CompanionHUDView`、`MacCompanionPanelController` | **已收敛完成** | 零输入框、零切模、零内存提醒与零脱敏入口；收起态点击胶囊本体展开；按键倾听模式下以「按住倾听」替代「先听我说 / 静音」；桌面捕获只留「附画面」（原「圈注」「识字」与其为同一动作，已移除，待各自接通后再加回）；捕获结果直接交付主窗当前对话草稿（实时态直接融入原通话） |
 | **独立隐私脱敏浮动窗** | `LocalRedactionView`、`local-redaction` SwiftUI 窗口 | **交互可用（规则真实 + 视觉遮罩/EXIF 悬空）** | 独立 SwiftUI `.windowLevel(.floating)` 默认置顶可切换（不关联会话与 HUD）；文本正则脱敏与内存还原对照表可用（关闭/息屏即清）；图片 Apple `Vision` / `ImageIO` 原生管线 **[待实测]** 接入 |
-| **极简圈注 / 本地视频时间戳 / 共听系统音 / 短时回录** | `AnnotateSheetView`、`LiveWorkspaceView`、`LiveControlsBar` | **交互骨架就位（媒体采集悬空）** | 3 工具圈注画布、视频时间戳灯箱与系统音共听/30s 回录开关均已接线；`AVFoundation` 抽帧与 Process Taps 均标 **[待实测]** |
-| **均衡 8 页原生设置（隐私审计 / 偏好 / iCloud 占位）** | `MacSettingsView` 及 7 个子页 | **偏好持久化就位（底层系统服务悬空）** | 通用/外观/声音人设/实时回录/模型运行/隐私安全/数据同步/关于齐全；人设 JSON 导出已实现；「显示技术信息」默认关闭；系统权限状态改为只读查询真实授权（麦克风/屏幕/辅助功能/语音识别），未开放能力显示「暂未开放」；访问与联网记录、iCloud 同步、三路音频分轨留存（目前普通通话固定保存你和模型两轨）、历史保存/自动清理/Spotlight、自动记住偏好、隐私窗口黑名单均以禁用控件或「暂未开放」诚实呈现；`SMAppService`、应用锁、CloudKit **[待实测]**；其余页（通用/声音与人设/实时会话/模型与运行）仍有只持久化未接线的控件待下一轮清理 |
+| **极简圈注 / 本地视频时间戳 / 共听系统音 / 短时回录** | `AnnotateSheetView`、`LiveWorkspaceView`、`LiveControlsBar` | **仅演示模式可见（媒体采集悬空）** | 圈注画布未把标注合成到真实画面、视频只记文件名、看屏取景条与系统音共听均无真实采集，因此只在 `-sim` 演示中出现；系统音共听菜单已从控制条移除（曾在无采集时点亮 `L1` 朱砂胶囊）。接通 `AVFoundation` 抽帧、Process Taps 与圈注合成后再放回主界面 **[待实测]** |
+| **均衡 8 页原生设置** | `MacSettingsView` 及 7 个子页 | **只保留有实际作用的控件** | 「显示技术信息」默认关闭（恢复默认也保持关闭）；登录启动接 `SMAppService`；回答语言偏好写入实时系统提示；系统权限只读查询真实授权。未接通能力不再摆禁用但看似开启的控件：应用隐私锁、访问与联网记录、隐私窗口自动遮蔽、分轨录音、自动清理与 Spotlight、个人偏好记忆、iCloud、导入导出均以一行「暂未开放」说明。已移除只持久化、不生效的控件（待对应能力实现后按规格加回）：界面语言、附现场捕获快捷键、系统快捷服务、预置参考音色、打断方式、默认收听来源、主动提醒冷却、闲置自动释放内存（及菜单栏对应文案）、省电档、导入方式、调度模式 |
 
 ---
 
