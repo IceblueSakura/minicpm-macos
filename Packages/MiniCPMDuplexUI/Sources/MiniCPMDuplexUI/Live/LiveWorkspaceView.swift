@@ -226,7 +226,8 @@ public struct LiveWorkspaceView: View {
                             recordings: store.recordings,
                             media: media,
                             replay: replay,
-                            isLive: store.isLiveNonEnded
+                            isLive: store.isLiveNonEnded,
+                            showsTechInfo: store.showsTechInfo
                         ) { id in
                             displayMode = .conversation
                             scrollTarget = id

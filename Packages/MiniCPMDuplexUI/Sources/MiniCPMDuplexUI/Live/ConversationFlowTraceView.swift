@@ -10,6 +10,8 @@ struct ConversationFlowTraceView: View {
     let media: WorkspaceMediaAccess
     let replay: WorkspaceReplayPresentation
     let isLive: Bool
+    /// Model badges and cross-model handoff nodes are technical small print (I12).
+    let showsTechInfo: Bool
     let locate: (UUID) -> Void
 
     private struct Node: Identifiable {
@@ -48,7 +50,7 @@ struct ConversationFlowTraceView: View {
             ForEach(nodes) { node in
                 switch node.stage {
                 case .textBlock(let messages): textBlock(messages, anchor: node.id)
-                case .modelSwitch(let event): modelSwitch(event)
+                case .modelSwitch(let event): if showsTechInfo { modelSwitch(event) }
                 case .liveCallBlock(_, let recording): liveBlock(recording, anchor: node.id)
                 }
             }
@@ -64,10 +66,9 @@ struct ConversationFlowTraceView: View {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 8) {
                     Label("文字对话", systemImage: "text.bubble").font(.callout.weight(.medium)).foregroundStyle(theme.ink)
-                    if let model = messages.first?.modelShortName { badge(model) }
+                    if showsTechInfo, let model = messages.first?.modelShortName { badge(model) }
                     Spacer(minLength: 8)
                     Text("\(turns) 轮").font(.caption.monospacedDigit()).foregroundStyle(theme.ink2)
-                    Image(systemName: "arrow.turn.up.left").font(.caption).foregroundStyle(theme.ink2)
                 }
                 Text(firstLine).lineLimit(2).font(.caption).foregroundStyle(theme.ink2)
                 if !assets.isEmpty {
@@ -84,6 +85,7 @@ struct ConversationFlowTraceView: View {
             .background(theme.raised, in: .rect(cornerRadius: 9)).contentShape(.rect)
         }
         .buttonStyle(.plain).minicpmHoverHighlight(cornerRadius: 9)
+        .help("回到对话中的这一段")
         .accessibilityHint("切回对话并定位到这段的开头")
     }
 
@@ -109,13 +111,15 @@ struct ConversationFlowTraceView: View {
                 Label("实时通话", systemImage: "waveform").font(.callout.weight(.medium)).foregroundStyle(theme.jade)
                 if let recording {
                     Text(workspaceClock(Double(recording.durationSeconds))).font(.caption.monospacedDigit()).foregroundStyle(theme.ink)
-                    badge(transcriptionLabel(recording.transcriptionState))
+                    if let transcription = transcriptionLabel(recording.transcriptionState) {
+                        Text(transcription).font(.caption).foregroundStyle(theme.ink2)
+                    }
                 } else {
                     Text("无可回放录音").font(.caption).foregroundStyle(theme.ink2)
                 }
                 Spacer(minLength: 0)
             }
-            if let recording { WorkspaceReplayWaveform(recording: recording, replay: replay).frame(maxWidth: 260) }
+            if let recording { WorkspaceReplayWaveform(recording: recording, replay: replay) }
             HStack(spacing: 12) {
                 Button("定位对话") { locate(anchor) }
                     .buttonStyle(.plain).foregroundStyle(theme.jade)
@@ -143,9 +147,9 @@ struct ConversationFlowTraceView: View {
             .padding(.horizontal, 6).padding(.vertical, 3).background(theme.sunken, in: .capsule)
     }
 
-    private func transcriptionLabel(_ state: SessionTranscriptionState) -> String {
+    private func transcriptionLabel(_ state: SessionTranscriptionState) -> String? {
         switch state {
-        case .idle: "未转写"
+        case .idle: nil
         case .transcribing: "转写中…"
         case .completed: "已转写"
         case .unavailable: "转写不可用"
