@@ -518,11 +518,19 @@ struct AmbientAudioRingBufferTests {
         #expect(tail.sampleCount == 8)
         #expect(tail.durationSeconds == 4.0)
 
-        // Invalid lastSeconds yields empty snapshot without corrupting ring.
+        // Invalid non-positive / NaN lastSeconds yields empty snapshot without corrupting ring.
         #expect(ring.extractSnapshot(lastSeconds: 0).isEmpty)
         #expect(ring.extractSnapshot(lastSeconds: -5).isEmpty)
+        #expect(ring.extractSnapshot(lastSeconds: -.infinity).isEmpty)
         #expect(ring.extractSnapshot(lastSeconds: .nan).isEmpty)
         #expect(ring.bufferedSamples == 30)
+
+        // Very large finite and +infinity lastSeconds clamp safely to buffered count without Int overflow.
+        for huge in [1e18, Double.greatestFiniteMagnitude, Double.infinity] {
+            let clamped = ring.extractSnapshot(lastSeconds: huge)
+            #expect(clamped.sampleCount == 30)
+            #expect(decodePCM16LE(clamped.pcm16le) == (16...45).map(Int16.init))
+        }
     }
 
     @Test("Oversized single append retains only the newest capacity window and rejects odd-byte payloads")

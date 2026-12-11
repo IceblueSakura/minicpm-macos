@@ -139,7 +139,7 @@ public final class AmbientAudioRingBuffer: @unchecked Sendable {
         lock.withLock {
             let take: Int
             if let lastSeconds {
-                guard lastSeconds.isFinite, lastSeconds > 0 else {
+                guard !lastSeconds.isNaN, lastSeconds > 0 else {
                     if clearAfterExtract { clearLocked() }
                     return AmbientAudioSnapshot(
                         pcm16le: Data(),
@@ -149,8 +149,13 @@ public final class AmbientAudioRingBuffer: @unchecked Sendable {
                         wasTruncatedByWindow: false
                     )
                 }
-                let requested = Int((lastSeconds * Double(sampleRate)).rounded(.down))
-                take = min(count, max(0, requested))
+                let maxDuration = Double(count) / Double(sampleRate)
+                if !lastSeconds.isFinite || lastSeconds >= maxDuration {
+                    take = count
+                } else {
+                    let scaled = (lastSeconds * Double(sampleRate)).rounded(.down)
+                    take = scaled >= Double(count) ? count : max(0, Int(scaled))
+                }
             } else {
                 take = count
             }
