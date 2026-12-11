@@ -39,6 +39,8 @@ final class MacCompanionPanelController {
     @ObservationIgnored private weak var prefs: AppPreferences?
     @ObservationIgnored private var onOpenMainWindow: (@MainActor () -> Void)?
     @ObservationIgnored private var onCaptureFrame: (@MainActor () -> Void)?
+    @ObservationIgnored private var onSelectPresenceMode: (@MainActor (PresenceMode) -> Void)?
+    @ObservationIgnored private var onConfirmAmbientReturn: (@MainActor () throws -> Void)?
     @ObservationIgnored private var appObservers: [NSObjectProtocol] = []
 
     private var surfaceID = SurfaceCatalog.defaultID
@@ -75,7 +77,9 @@ final class MacCompanionPanelController {
         store: DuplexSessionStore,
         prefs: AppPreferences? = nil,
         onOpenMainWindow: @escaping @MainActor () -> Void,
-        onCaptureFrame: (@MainActor () -> Void)? = nil
+        onCaptureFrame: (@MainActor () -> Void)? = nil,
+        onSelectPresenceMode: (@MainActor (PresenceMode) -> Void)? = nil,
+        onConfirmAmbientReturn: (@MainActor () throws -> Void)? = nil
     ) {
         let storeChanged = self.store !== store || self.prefs !== prefs
         self.store = store
@@ -87,6 +91,8 @@ final class MacCompanionPanelController {
         }
         self.onOpenMainWindow = onOpenMainWindow
         if let onCaptureFrame { self.onCaptureFrame = onCaptureFrame }
+        if let onSelectPresenceMode { self.onSelectPresenceMode = onSelectPresenceMode }
+        if let onConfirmAmbientReturn { self.onConfirmAmbientReturn = onConfirmAmbientReturn }
         refreshPanelContent(rebuildRoot: storeChanged)
         if storeChanged {
             startStoreObservation()
@@ -113,11 +119,20 @@ final class MacCompanionPanelController {
                 }
             }
         }
+        let selectPresence: @MainActor (PresenceMode) -> Void = { [weak self] mode in
+            workspace.selectPresenceMode(mode, companion: self)
+        }
+        let confirmAmbientReturn: @MainActor () throws -> Void = { [weak self] in
+            try workspace.confirmReturnToContinuousAmbient()
+            self?.noteExplicitPresenceModeChange(.continuousAmbient)
+        }
         configure(
             store: store,
             prefs: prefs,
             onOpenMainWindow: openMainWindow,
-            onCaptureFrame: captureAndDeliver
+            onCaptureFrame: captureAndDeliver,
+            onSelectPresenceMode: selectPresence,
+            onConfirmAmbientReturn: confirmAmbientReturn
         )
     }
 
@@ -386,6 +401,21 @@ final class MacCompanionPanelController {
     fileprivate func openMainWindow() { onOpenMainWindow?() }
     fileprivate func invokeCaptureFrame() { onCaptureFrame?() }
     fileprivate var hasCaptureFrameHandler: Bool { onCaptureFrame != nil }
+    fileprivate func invokeSelectPresenceMode(_ mode: PresenceMode) {
+        if let onSelectPresenceMode {
+            onSelectPresenceMode(mode)
+        } else {
+            store?.setPresenceMode(mode)
+            noteExplicitPresenceModeChange(mode)
+        }
+    }
+    fileprivate func invokeConfirmAmbientReturn() throws {
+        if let onConfirmAmbientReturn {
+            try onConfirmAmbientReturn()
+        } else {
+            try store?.confirmReturnToContinuousAmbient()
+        }
+    }
 }
 
 private struct CompanionPanelRootView: View {
@@ -407,7 +437,9 @@ private struct CompanionPanelRootView: View {
                 isPushToListen: prefs?.liveListenMode == "pushToListen",
                 onOpenMainWindow: { controller.openMainWindow() },
                 onCloseHUD: { controller.hide(byUser: true) },
-                onCaptureFrame: controller.hasCaptureFrameHandler ? { controller.invokeCaptureFrame() } : nil
+                onCaptureFrame: controller.hasCaptureFrameHandler ? { controller.invokeCaptureFrame() } : nil,
+                onSelectPresenceMode: { controller.invokeSelectPresenceMode($0) },
+                onConfirmAmbientReturn: { try controller.invokeConfirmAmbientReturn() }
             )
             .padding(12)
             .minicpmTheme(

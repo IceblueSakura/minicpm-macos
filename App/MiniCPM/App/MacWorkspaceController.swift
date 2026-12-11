@@ -185,6 +185,36 @@ final class MacWorkspaceController {
         }
     }
 
+    /// Unified 3-tier presence mode transition handler shared by MenuBar, Settings, and Companion HUD:
+    /// - Cleanly ends an active `.ambientListening` live session when stepping out of `.continuousAmbient`.
+    /// - Resumes `MacAudioHost` after contention yield when explicitly returning to `.continuousAmbient`.
+    /// - Auto-starts RAM-only ambient listening when Omni live voice is loaded and ready.
+    func selectPresenceMode(_ mode: PresenceMode, companion: MacCompanionPanelController? = nil) {
+        if mode != .continuousAmbient, store.isLiveNonEnded, store.liveSessionKind == .ambientListening {
+            Task {
+                await store.endLiveSession()
+                store.setPresenceMode(mode)
+                companion?.noteExplicitPresenceModeChange(mode)
+            }
+            return
+        }
+        store.setPresenceMode(mode)
+        companion?.noteExplicitPresenceModeChange(mode)
+        if mode == .continuousAmbient {
+            if audioHost.isYieldedForContention {
+                _ = try? audioHost.resumeAfterContention()
+            }
+            if store.isModelLoaded,
+               !store.isLiveNonEnded,
+               !store.isGeneratingTurn,
+               store.capabilities.allows(.liveVoice) {
+                Task {
+                    try? await store.startAmbientListeningSession()
+                }
+            }
+        }
+    }
+
     /// 1-click return to `.continuousAmbient` after an operational step-down or contention yield,
     /// resuming `MacAudioHost`'s hardware capture graph if it had yielded for audio contention.
     func confirmReturnToContinuousAmbient() throws {
@@ -192,6 +222,15 @@ final class MacWorkspaceController {
         if audioHost.isYieldedForContention {
             _ = try audioHost.resumeAfterContention()
         }
+    }
+
+    /// Reads original image attachment bytes strictly in memory for turn-based Vision/OCR specialists.
+    func loadAttachmentImageData(_ asset: MediaAssetRef) -> Data? {
+        if let tempData = store.temporaryMedia[asset.id] {
+            return tempData
+        }
+        guard !store.isTemporary, let archiver else { return nil }
+        return try? archiver.readMediaData(asset, conversationID: store.activeConversationID)
     }
 
     /// Reconciles local `UNUserNotificationCenter` pending/cancelled reminder requests with `store.reminders`.

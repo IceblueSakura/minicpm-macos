@@ -343,25 +343,7 @@ struct MacMenuBarView: View {
     }
 
     private func selectPresenceMode(_ mode: PresenceMode) {
-        if mode != .continuousAmbient, store.isLiveNonEnded, store.liveSessionKind == .ambientListening {
-            Task {
-                await store.endLiveSession()
-                store.setPresenceMode(mode)
-                companion.noteExplicitPresenceModeChange(mode)
-            }
-            return
-        }
-        store.setPresenceMode(mode)
-        companion.noteExplicitPresenceModeChange(mode)
-        if mode == .continuousAmbient,
-           store.isModelLoaded,
-           !store.isLiveNonEnded,
-           !store.isGeneratingTurn,
-           store.capabilities.allows(.liveVoice) {
-            Task {
-                try? await store.startAmbientListeningSession()
-            }
-        }
+        workspace.selectPresenceMode(mode, companion: companion)
     }
 
     private func toggleQuickMute() {

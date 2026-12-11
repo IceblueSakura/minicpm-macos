@@ -17,6 +17,19 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
         }
     }
 
+    public struct TurnBasedModelValidation: Sendable, Equatable {
+        public let profile: ModelProfile
+        public let directoryURL: URL
+        public let modelURL: URL
+        public let mmprojURL: URL?
+
+        public var modelFilename: String { modelURL.lastPathComponent }
+        public var mmprojFilename: String? { mmprojURL?.lastPathComponent }
+        public var location: SpecialistWeightLocation {
+            SpecialistWeightLocation(modelURL: modelURL, mmprojURL: mmprojURL)
+        }
+    }
+
     public enum AdapterError: LocalizedError {
         case missingHelperExecutable
         case unsupportedProfile(String)
@@ -70,11 +83,10 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
     public var isModelLoaded: Bool { loadedProfile != nil && loadedLocation != nil }
     public var isGenerating: Bool { activeTurn != nil }
 
+    /// Engine-level capabilities stay constant regardless of which specialist is currently loaded,
+    /// because `TurnBasedSpecialistAdapter` can swap between text, vision, and OCR specialists on demand.
     public var capabilities: Set<RuntimeCapability> {
-        if let profile = loadedProfile {
-            return profile.capabilities.intersection([.turnBasedText, .turnBasedVisionDocs, .localDirectoryImport])
-        }
-        return [.turnBasedText, .turnBasedVisionDocs, .localDirectoryImport]
+        [.turnBasedText, .turnBasedVisionDocs, .localDirectoryImport]
     }
 
     private let log = Logger(subsystem: "MiniCPM", category: "TurnBasedSpecialistAdapter")
@@ -91,6 +103,106 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
 
     public func registerWeights(_ location: SpecialistWeightLocation, forProfileID profileID: String) {
         registeredWeights[profileID] = location
+    }
+
+    public func unregisterWeights(forProfileID profileID: String) {
+        registeredWeights.removeValue(forKey: profileID)
+    }
+
+    /// Validates a user-selected directory or standalone `.gguf` file for turn-based specialists
+    /// (`MiniCPM5`, `MiniCPM-V 4.7`, `MiniCPM-OCR 1.0`).
+    public static func validateImportURL(_ url: URL) throws -> TurnBasedModelValidation {
+        let manager = FileManager.default
+        func isReadableGGUF(_ candidate: URL) -> Bool {
+            candidate.pathExtension.lowercased() == "gguf"
+                && (try? candidate.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+                && manager.isReadableFile(atPath: candidate.path)
+        }
+
+        guard url.isFileURL else {
+            throw AdapterError.invalidModelDirectory("请选择本机可读的模型文件夹或 .gguf 文件。")
+        }
+        let resolved = url.resolvingSymlinksInPath()
+        let values = try? resolved.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
+
+        if values?.isRegularFile == true {
+            guard isReadableGGUF(url) else {
+                throw AdapterError.invalidModelDirectory("请选择可读的 .gguf 模型文件或包含模型的文件夹。")
+            }
+            let lower = url.lastPathComponent.lowercased()
+            if lower.hasPrefix("mmproj") || lower.hasPrefix("dspark-") {
+                throw AdapterError.invalidModelDirectory("请选择主模型 .gguf 文件或完整模型目录，而非 mmproj 辅助文件。")
+            }
+            if lower.contains("sala") {
+                throw AdapterError.unsupportedProfile(ModelCatalog.sala9B.displayName)
+            }
+            let parentDir = url.deletingLastPathComponent().standardizedFileURL
+            let siblingEntries = (try? manager.contentsOfDirectory(at: parentDir, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+            let mmprojCandidates = siblingEntries
+                .filter { isReadableGGUF($0) && $0.lastPathComponent.lowercased().hasPrefix("mmproj") }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            let profile = inferProfile(fromFilename: url.lastPathComponent, hasVision: !mmprojCandidates.isEmpty)
+            let selectedMMProj = pickMMProj(from: mmprojCandidates, for: profile)
+            if (profile.family == .visionDocs || profile.family == .ocrDocs) && selectedMMProj == nil {
+                throw AdapterError.invalidModelDirectory("\(profile.displayName) 还需要同目录下的 mmproj*.gguf 视觉投影文件。")
+            }
+            return TurnBasedModelValidation(
+                profile: profile,
+                directoryURL: parentDir,
+                modelURL: url.standardizedFileURL,
+                mmprojURL: selectedMMProj?.standardizedFileURL
+            )
+        }
+
+        guard values?.isDirectory == true,
+              let entries = try? manager.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) else {
+            throw AdapterError.invalidModelDirectory("请选择可读取的模型文件夹或 .gguf 文件。")
+        }
+        let ggufs = entries.filter(isReadableGGUF).sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let mmprojCandidates = ggufs.filter { $0.lastPathComponent.lowercased().hasPrefix("mmproj") }
+        let mainCandidates = ggufs.filter { candidate in
+            let lower = candidate.lastPathComponent.lowercased()
+            return !lower.hasPrefix("mmproj") && !lower.hasPrefix("dspark-") && !lower.hasPrefix("minicpm-o-4_5-")
+        }
+        guard !mainCandidates.isEmpty else {
+            throw AdapterError.invalidModelDirectory("目录中未找到可读的专才 .gguf 主模型文件。")
+        }
+        let selectedMain: URL = {
+            if let les = mainCandidates.first(where: { $0.lastPathComponent.localizedCaseInsensitiveContains("-LES.") }) {
+                return les
+            }
+            if let q3 = mainCandidates.first(where: { $0.lastPathComponent.localizedCaseInsensitiveContains("q3") }) {
+                return q3
+            }
+            if let q4 = mainCandidates.first(where: { $0.lastPathComponent.localizedCaseInsensitiveContains("q4") }) {
+                return q4
+            }
+            return mainCandidates[0]
+        }()
+        if selectedMain.lastPathComponent.lowercased().contains("sala") {
+            throw AdapterError.unsupportedProfile(ModelCatalog.sala9B.displayName)
+        }
+        let profile = inferProfile(fromFilename: selectedMain.lastPathComponent, hasVision: !mmprojCandidates.isEmpty)
+        let selectedMMProj = pickMMProj(from: mmprojCandidates, for: profile)
+        if (profile.family == .visionDocs || profile.family == .ocrDocs) && selectedMMProj == nil {
+            throw AdapterError.invalidModelDirectory("\(profile.displayName) 目录缺少 mmproj*.gguf 视觉投影文件。")
+        }
+        return TurnBasedModelValidation(
+            profile: profile,
+            directoryURL: url.standardizedFileURL,
+            modelURL: selectedMain.standardizedFileURL,
+            mmprojURL: selectedMMProj?.standardizedFileURL
+        )
+    }
+
+    private static func pickMMProj(from candidates: [URL], for profile: ModelProfile) -> URL? {
+        guard profile.family == .visionDocs || profile.family == .ocrDocs else { return nil }
+        if profile.id == ModelCatalog.ocr10.id {
+            return candidates.first(where: { $0.lastPathComponent.localizedCaseInsensitiveContains("4x") })
+                ?? candidates.first
+        }
+        return candidates.first(where: { !$0.lastPathComponent.localizedCaseInsensitiveContains("4x") })
+            ?? candidates.first
     }
 
     public static func defaultTaskDescription(for profile: ModelProfile) -> String {
@@ -755,10 +867,13 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
         }
     }
 
-    private static func inferProfile(fromFilename filename: String, hasVision: Bool) -> ModelProfile {
+    public static func inferProfile(fromFilename filename: String, hasVision: Bool) -> ModelProfile {
         let lower = filename.lowercased()
         if lower.contains("ocr") { return ModelCatalog.ocr10 }
-        if lower.contains("minicpm-v") || lower.contains("35b") { return ModelCatalog.vision35B }
+        if lower.contains("35b") { return ModelCatalog.vision35B }
+        if lower.contains("minicpm-v") {
+            return lower.contains("1b") ? ModelCatalog.vision1B : ModelCatalog.vision35B
+        }
         if hasVision { return ModelCatalog.vision1B }
         return ModelCatalog.text15B
     }

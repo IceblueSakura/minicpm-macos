@@ -336,7 +336,7 @@ final class AppPreferences {
         self.pinnedConversationIDs = Set(savedPins.compactMap(UUID.init(uuidString:)))
         self.hasCompletedOnboarding = launch.contains("-onboarding")
             ? false
-            : (defaults?.object(forKey: Keys.hasCompletedOnboarding) as? Bool ?? false)
+            : (defaults?.bool(forKey: Keys.hasCompletedOnboarding) ?? false)
         self.preset = savedPreset
         self.tuningParams = savedTuning
     }
@@ -452,7 +452,8 @@ struct MiniCPMApp: App {
         let launch = LaunchArguments()
         let initialPrefs = AppPreferences(launch: launch, defaults: .standard)
         _prefs = State(initialValue: initialPrefs)
-        _savedModels = State(initialValue: SavedModelDirectoryStore(defaults: .standard))
+        let initialSavedModels = SavedModelDirectoryStore(defaults: .standard)
+        _savedModels = State(initialValue: initialSavedModels)
 
         let initialCompanion = MacCompanionPanelController()
         initialCompanion.autoShowInBackground = initialPrefs.autoShowCompanionInBackground
@@ -462,7 +463,9 @@ struct MiniCPMApp: App {
         initialMonitor.preventDisplaySleep = initialPrefs.preventDisplaySleepDuringLive
         _lifecycleMonitor = State(initialValue: initialMonitor)
 
-        let adapter = OmniDuplexAdapter()
+        let omniAdapter = OmniDuplexAdapter()
+        let turnBasedAdapter = TurnBasedSpecialistAdapter()
+        let runtime = DualEngineRuntimeRouter(omni: omniAdapter, turnBased: turnBasedAdapter)
         let conversationsDirectory = MacDesktopActions.conversationsDirectory()
         let sidelampDirectory = Self.sidelampSupportDirectory()
         let remindersURL = sidelampDirectory.appendingPathComponent("reminders.json", isDirectory: false)
@@ -478,9 +481,12 @@ struct MiniCPMApp: App {
         let mediaHostAdapter = MacAudioHostAdapter(audioHost: audioHost)
 
         let createdStore = DuplexSessionStore(
-            runtime: adapter,
+            runtime: runtime,
             mediaHost: mediaHostAdapter,
-            platformVerified: [.liveVoice, .visionStillFrame, .screenSharing, .duplexTextInject, .voiceCloning, .localDirectoryImport],
+            platformVerified: [
+                .liveVoice, .visionStillFrame, .screenSharing, .duplexTextInject, .voiceCloning,
+                .turnBasedText, .turnBasedVisionDocs, .localDirectoryImport
+            ],
             conversationsDirectory: conversationsDirectory,
             remindersPersistenceURL: remindersURL,
             systemReminderSync: reminderSync,
@@ -514,14 +520,46 @@ struct MiniCPMApp: App {
                 createdStore.isTemporary = true
             }
         }
-        adapter.onSystemPressureChanged = { [weak createdStore] level in
+        runtime.onSystemPressureChanged = { [weak createdStore] level in
             Task { await createdStore?.applySystemPressure(level) }
+        }
+        turnBasedAdapter.weightResolver = { [weak initialSavedModels] profile in
+            guard let initialSavedModels else { return nil }
+            return try? initialSavedModels.resolveSpecialistLocation(for: profile.id)
+        }
+        runtime.omniBundleRequestProvider = { [weak createdStore, weak initialSavedModels] in
+            guard let createdStore else { return nil }
+            if let initialSavedModels, let directory = try? initialSavedModels.resolveDirectoryURL() {
+                if let validation = try? OmniDuplexAdapter.validateOmniDirectory(directory) {
+                    return BundleLoadRequest(
+                        directoryURL: directory,
+                        modelFilename: validation.modelFilename,
+                        params: createdStore.params,
+                        enableVision: false
+                    )
+                }
+                directory.stopAccessingSecurityScopedResource()
+            }
+            if let managed = MacDesktopActions.managedModelDirectory(for: ModelCatalog.omni45),
+               let validation = try? OmniDuplexAdapter.validateOmniDirectory(managed) {
+                return BundleLoadRequest(
+                    directoryURL: managed,
+                    modelFilename: validation.modelFilename,
+                    params: createdStore.params,
+                    enableVision: false
+                )
+            }
+            return nil
         }
         let createdWorkspace = MacWorkspaceController(
             store: createdStore,
             audioHost: audioHost,
             reminderSync: reminderSync
         )
+        turnBasedAdapter.attachmentDataProvider = { [weak createdWorkspace] attachment in
+            guard let asset = attachment.asset else { return nil }
+            return createdWorkspace?.loadAttachmentImageData(asset)
+        }
         _workspace = State(initialValue: createdWorkspace)
         _store = State(initialValue: createdStore)
     }

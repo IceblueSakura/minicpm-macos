@@ -80,13 +80,12 @@ struct ModelSettingsPage: View {
                 }
             }
             HStack(spacing: 10) {
-                // With a remembered folder, 更换目录… lives in that section instead.
-                if store.capabilities.allows(.localDirectoryImport), savedModels.savedInfo == nil {
-                    Button("选择模型目录", action: onChooseModelDirectory)
+                if store.capabilities.allows(.localDirectoryImport) {
+                    Button(savedModels.savedInfo == nil ? "导入本地模型…" : "导入其他模型…", action: onChooseModelDirectory)
                         .disabled(store.isLiveNonEnded || store.isGeneratingTurn || !store.canReloadOrStartModel)
                 }
-                if savedModels.savedInfo != nil, !store.isModelLoaded {
-                    Button("载入上次模型", action: onLoadSavedModel)
+                if savedModels.savedInfo != nil, !store.residentModelIDs.contains(ModelCatalog.omni45.id) {
+                    Button("载入上次 Omni", action: onLoadSavedModel)
                         .disabled(store.isLiveNonEnded || store.isGeneratingTurn || !store.canReloadOrStartModel)
                 }
                 if store.isModelLoaded || store.pendingReloadRequired {
@@ -139,9 +138,13 @@ struct ModelSettingsPage: View {
     }
 
     private var savedDirectorySection: some View {
-        Section {
+        let rememberedSpecialists = store.availableModels.compactMap { profile -> (ModelProfile, SavedSpecialistModelInfo)? in
+            guard let info = savedModels.savedSpecialists[profile.id] else { return nil }
+            return (profile, info)
+        }
+        return Section {
             if let info = savedModels.savedInfo {
-                LabeledContent("已保存文件夹") {
+                LabeledContent("Omni 4.5 已记住目录") {
                     Text(info.folderName).foregroundStyle(.secondary)
                 }
                 LabeledContent("外部目录占用") {
@@ -155,7 +158,7 @@ struct ModelSettingsPage: View {
                     }
                 }
                 HStack(spacing: 12) {
-                    Button("更换目录…", action: onChooseModelDirectory)
+                    Button("导入或更换…", action: onChooseModelDirectory)
                         .disabled(store.isLiveNonEnded || store.isGeneratingTurn || !store.canReloadOrStartModel)
                     Button("取消关联", role: .destructive) {
                         savedModels.clear()
@@ -163,13 +166,30 @@ struct ModelSettingsPage: View {
                     .foregroundStyle(theme.cinnabar)
                     .tint(theme.cinnabar)
                 }
-            } else {
-                Text("尚未导入外部模型目录。导入并通过校验后会优先复制到受管目录，空间不足时也可仅作只读安全书签关联。")
+            }
+            ForEach(rememberedSpecialists, id: \.0.id) { profile, info in
+                LabeledContent(profile.displayName) {
+                    HStack(spacing: 8) {
+                        Text(info.folderName)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Button("取消关联", role: .destructive) {
+                            savedModels.clearSpecialist(profileID: profile.id)
+                            (store.runtime as? any ModelImportRuntime)?.unregisterSpecialistWeights(forProfileID: profile.id)
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(theme.cinnabar)
+                    }
+                }
+            }
+            if savedModels.savedInfo == nil && rememberedSpecialists.isEmpty {
+                Text("尚未导入外部模型目录或 GGUF 文件。支持导入 MiniCPM-o 4.5 目录及 MiniCPM5 / MiniCPM-V 4.7 / MiniCPM-OCR 1.0 专才目录或 .gguf 文件。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         } header: {
-            Text("已记住的外部模型目录")
+            Text("已记住的本地模型目录")
         }
         .task(id: savedModels.associationRevision) { await estimateSavedDirectorySize() }
     }
@@ -501,11 +521,6 @@ struct ModelSettingsPage: View {
         let fit = store.memoryFit(for: profile)
         guard fit.level == .fits || fit.level == .tight else {
             onReportError(fit.summaryText)
-            return
-        }
-        if profile.family == .omniDuplex, !store.capabilities.engine.contains(.turnBasedText),
-           !store.residentModelIDs.contains(profile.id) {
-            onReportError("请先点击「选择模型目录」导入模型文件。")
             return
         }
         switchingID = profile.id

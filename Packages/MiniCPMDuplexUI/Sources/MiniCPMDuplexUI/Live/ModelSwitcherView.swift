@@ -127,7 +127,7 @@ public struct ModelSwitcherSheet: View {
         !isBusy && !store.isGeneratingTurn && store.canReloadOrStartModel
     }
     private var canChooseDirectory: Bool {
-        store.selectedModel.id == ModelCatalog.omni45.id && store.capabilities.allows(.localDirectoryImport)
+        store.capabilities.allows(.localDirectoryImport)
     }
 
     private func isEngineSupported(_ profile: ModelProfile) -> Bool {
@@ -149,7 +149,8 @@ public struct ModelSwitcherSheet: View {
             return .loadFiles(files)
         }
         // The real Omni adapter needs a directory, not a catalog profile command.
-        if profile.family == .omniDuplex, !store.capabilities.engine.contains(.turnBasedText) {
+        if profile.family == .omniDuplex,
+           (!store.capabilities.engine.contains(.turnBasedText) || directoryAccess.load != nil) {
             return canChooseDirectory ? .chooseDirectory : nil
         }
         return .switchProfile
@@ -372,7 +373,11 @@ public struct ModelSwitcherSheet: View {
             operation = .load(profile.id)
             Task {
                 defer { operation = nil }
-                if let message = await load(profile, files) { failure = message }
+                if let message = await load(profile, files) {
+                    failure = message
+                } else if store.residentModelIDs.contains(profile.id) {
+                    dismiss()
+                }
                 localFiles = directoryAccess.readFiles()
             }
         case .switchProfile:

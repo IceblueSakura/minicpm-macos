@@ -194,15 +194,27 @@ struct MacMainWindowView: View {
             if let saved = savedModels.savedInfo {
                 files[ModelCatalog.omni45.id] = .remembered(folderName: saved.folderName, revision: savedModels.associationRevision)
             }
+            for (profileID, info) in savedModels.savedSpecialists {
+                files[profileID] = .remembered(folderName: info.folderName, revision: savedModels.associationRevision)
+            }
             return files
         }, load: { profile, source in
             switch source {
             case .remembered(let folder, let revision):
-                guard profile.id == ModelCatalog.omni45.id, !store.isModelLoaded,
-                      savedModels.associationRevision == revision, savedModels.savedInfo?.folderName == folder else {
+                guard !store.residentModelIDs.contains(profile.id),
+                      savedModels.associationRevision == revision else {
                     return "记住的模型目录已变更，请重新选择。"
                 }
-                return await MacDesktopActions.loadSavedDirectory(store: store, savedStore: savedModels)
+                if profile.id == ModelCatalog.omni45.id {
+                    guard savedModels.savedInfo?.folderName == folder else {
+                        return "记住的模型目录已变更，请重新选择。"
+                    }
+                    return await MacDesktopActions.loadSavedDirectory(store: store, savedStore: savedModels)
+                }
+                guard savedModels.savedSpecialists[profile.id]?.folderName == folder else {
+                    return "记住的模型目录已变更，请重新选择。"
+                }
+                return await MacDesktopActions.loadSavedSpecialist(profile, store: store, savedStore: savedModels)
             case .downloaded:
                 return await MacDesktopActions.loadManagedModel(profile, store: store)
             }

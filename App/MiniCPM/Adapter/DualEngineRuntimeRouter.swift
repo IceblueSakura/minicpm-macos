@@ -2,17 +2,34 @@ import Foundation
 import MiniCPMDuplexCore
 import OSLog
 
-/// App-layer runtime contract for validating and importing local Omni model directories without
-/// coupling `MacDesktopActions` to a concrete `OmniDuplexAdapter` type.
+public enum LocalModelImportValidation: Sendable, Equatable {
+    case omni(directoryURL: URL, validation: OmniModelDirectoryValidation)
+    case specialist(TurnBasedSpecialistAdapter.TurnBasedModelValidation)
+}
+
+/// App-layer runtime contract for validating and importing local Omni and turn-based specialist
+/// model directories/files without coupling `MacDesktopActions` to concrete adapter types.
 @MainActor
 public protocol ModelImportRuntime: AssistantRuntime {
     func validateOmniModelDirectory(_ url: URL) throws -> OmniModelDirectoryValidation
+    func validateLocalModelImport(_ url: URL) throws -> LocalModelImportValidation
+    func registerSpecialistWeights(_ validation: TurnBasedSpecialistAdapter.TurnBasedModelValidation)
+    func unregisterSpecialistWeights(forProfileID profileID: String)
+    func hasResolvableSpecialistWeights(for profile: ModelProfile) -> Bool
 }
 
 public extension ModelImportRuntime {
     func validateOmniModelDirectory(_ url: URL) throws -> OmniModelDirectoryValidation {
         try OmniDuplexAdapter.validateOmniDirectory(url)
     }
+
+    func validateLocalModelImport(_ url: URL) throws -> LocalModelImportValidation {
+        .omni(directoryURL: url.standardizedFileURL, validation: try validateOmniModelDirectory(url))
+    }
+
+    func registerSpecialistWeights(_ validation: TurnBasedSpecialistAdapter.TurnBasedModelValidation) {}
+    func unregisterSpecialistWeights(forProfileID profileID: String) {}
+    func hasResolvableSpecialistWeights(for profile: ModelProfile) -> Bool { false }
 }
 
 extension OmniDuplexAdapter: ModelImportRuntime {}
@@ -29,6 +46,7 @@ public final class DualEngineRuntimeRouter: ModelImportRuntime {
     public let turnBased: TurnBasedSpecialistAdapter
 
     public var onEvent: (@MainActor (RuntimeEvent) -> Void)?
+    public var omniBundleRequestProvider: (@MainActor () -> BundleLoadRequest?)?
     public var onSystemPressureChanged: (@MainActor (PressureLevel) -> Void)? {
         get { omni.onSystemPressureChanged }
         set { omni.onSystemPressureChanged = newValue }
@@ -62,6 +80,9 @@ public final class DualEngineRuntimeRouter: ModelImportRuntime {
     private var activeProfile: ModelProfile = ModelCatalog.omni45
     private var suppressingIntermediateTurnBasedUnload = false
     private var isDispatchingCoResidentSpecialist = false
+    private var isAwaitingOmniLoad = false
+    private var earlyOmniLoadError: (any Error)?
+    private var pendingOmniReadyContinuation: CheckedContinuation<Void, any Error>?
 
     public init(
         omni: OmniDuplexAdapter = OmniDuplexAdapter(),
@@ -70,6 +91,48 @@ public final class DualEngineRuntimeRouter: ModelImportRuntime {
         self.omni = omni
         self.turnBased = turnBased
         wireChildCallbacks()
+    }
+
+    // MARK: - ModelImportRuntime
+
+    public func validateLocalModelImport(_ url: URL) throws -> LocalModelImportValidation {
+        let resolved = url.resolvingSymlinksInPath()
+        let values = try? resolved.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
+
+        if values?.isRegularFile == true {
+            let filename = url.lastPathComponent
+            if filename.hasPrefix("MiniCPM-o-4_5-") && url.pathExtension.lowercased() == "gguf" {
+                let parentDir = url.deletingLastPathComponent().standardizedFileURL
+                let omniValidation = try OmniDuplexAdapter.validateOmniDirectory(parentDir)
+                return .omni(directoryURL: parentDir, validation: omniValidation)
+            }
+            return .specialist(try TurnBasedSpecialistAdapter.validateImportURL(url))
+        }
+
+        if let omniValidation = try? OmniDuplexAdapter.validateOmniDirectory(url) {
+            return .omni(directoryURL: url.standardizedFileURL, validation: omniValidation)
+        }
+
+        // Preserve detailed missing-component Omni diagnostics if this directory contains an Omni main GGUF.
+        if let entries = try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: .skipsHiddenFiles),
+           entries.contains(where: { $0.lastPathComponent.hasPrefix("MiniCPM-o-4_5-") && $0.pathExtension.lowercased() == "gguf" }) {
+            let omniValidation = try OmniDuplexAdapter.validateOmniDirectory(url)
+            return .omni(directoryURL: url.standardizedFileURL, validation: omniValidation)
+        }
+
+        return .specialist(try TurnBasedSpecialistAdapter.validateImportURL(url))
+    }
+
+    public func registerSpecialistWeights(_ validation: TurnBasedSpecialistAdapter.TurnBasedModelValidation) {
+        turnBased.registerWeights(validation.location, forProfileID: validation.profile.id)
+    }
+
+    public func unregisterSpecialistWeights(forProfileID profileID: String) {
+        turnBased.unregisterWeights(forProfileID: profileID)
+    }
+
+    public func hasResolvableSpecialistWeights(for profile: ModelProfile) -> Bool {
+        profile.family != .omniDuplex && turnBased.resolveWeights(for: profile) != nil
     }
 
     // MARK: - AssistantRuntime Routing
@@ -93,6 +156,7 @@ public final class DualEngineRuntimeRouter: ModelImportRuntime {
     public func unloadBundle() async throws {
         // I4: always drain any in-flight specialist generation before destructive unload.
         await turnBased.cancelTurnGeneration()
+        failPendingOmniLoad(OmniDuplexAdapter.AdapterError.commandRejected("unload_cancelled_load"))
 
         let hadOmni = isOmniLoaded
         let hadTurnBased = turnBased.isModelLoaded
@@ -168,6 +232,7 @@ public final class DualEngineRuntimeRouter: ModelImportRuntime {
     }
 
     public func abortAndTerminate() async {
+        failPendingOmniLoad(OmniDuplexAdapter.AdapterError.commandRejected("terminated"))
         await turnBased.abortAndTerminate()
         await omni.abortAndTerminate()
         isOmniLoaded = false
@@ -200,21 +265,47 @@ public final class DualEngineRuntimeRouter: ModelImportRuntime {
     public func selectModelProfile(_ profile: ModelProfile) async throws {
         // I4 drain fence before switching active profile.
         await turnBased.cancelTurnGeneration()
-        activeProfile = profile
 
         if profile.family == .omniDuplex {
             // Keep co-resident Omni untouched; surface readiness immediately if already loaded.
             if isOmniLoaded {
+                activeProfile = profile
                 onEvent?(.bundleReady(
                     modelName: omniModelName ?? profile.displayName,
                     helperFootprintBytes: aggregatedFootprintBytes
                 ))
+                return
             }
+            guard !isAwaitingOmniLoad, pendingOmniReadyContinuation == nil else {
+                throw StoreActionRejection.invalidState
+            }
+            guard let request = omniBundleRequestProvider?() else {
+                throw OmniDuplexAdapter.AdapterError.invalidModelDirectory(
+                    "尚未导入 MiniCPM-o 4.5 模型目录，请先点击「选择模型目录」导入。"
+                )
+            }
+            isAwaitingOmniLoad = true
+            earlyOmniLoadError = nil
+            defer {
+                isAwaitingOmniLoad = false
+                earlyOmniLoadError = nil
+            }
+            try await omni.loadBundle(request)
+            if let earlyError = earlyOmniLoadError {
+                throw earlyError
+            }
+            if !isOmniLoaded {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                    pendingOmniReadyContinuation = continuation
+                }
+            }
+            activeProfile = profile
             return
         }
 
         // Load specialist in the independent TurnBased helper without unloading co-resident Omni.
         try await turnBased.selectModelProfile(profile)
+        activeProfile = profile
     }
 
     public func sendTurnMessage(_ request: TurnMessageRequest) async throws {
@@ -226,7 +317,37 @@ public final class DualEngineRuntimeRouter: ModelImportRuntime {
             try await dispatchSpecialistTurn(request, specialist: activeProfile)
             return
         }
-        throw StoreActionRejection.capabilityUnavailable(.turnBasedText)
+        // Co-resident dispatch when MiniCPM-o 4.5 is active: route text/vision/OCR turns to the best
+        // available TurnBased specialist without unloading co-resident Omni.
+        let specialist = selectCoResidentSpecialist(for: request)
+        try await dispatchSpecialistTurn(request, specialist: specialist)
+    }
+
+    private func selectCoResidentSpecialist(for request: TurnMessageRequest) -> ModelProfile {
+        if !request.attachments.isEmpty {
+            if let loaded = turnBased.loadedProfile, loaded.capabilities.contains(.turnBasedVisionDocs) {
+                return loaded
+            }
+            let lower = request.prompt.lowercased()
+            let wantsOCR = lower.contains("ocr")
+                || request.prompt.contains("表格")
+                || request.prompt.contains("票据")
+                || request.prompt.contains("发票")
+                || request.prompt.contains("扫描")
+                || request.prompt.contains("公式")
+                || request.prompt.contains("提取文字")
+                || request.attachments.contains(where: { $0.kind == .document })
+            let candidates = wantsOCR
+                ? [ModelCatalog.ocr10, ModelCatalog.vision35B, ModelCatalog.vision1B]
+                : [ModelCatalog.vision35B, ModelCatalog.vision1B, ModelCatalog.ocr10]
+            return candidates.first(where: { turnBased.resolveWeights(for: $0) != nil }) ?? candidates[0]
+        }
+
+        if let loaded = turnBased.loadedProfile, loaded.capabilities.contains(.turnBasedText) {
+            return loaded
+        }
+        let candidates = [ModelCatalog.text15B, ModelCatalog.vision35B, ModelCatalog.vision1B, ModelCatalog.ocr10]
+        return candidates.first(where: { turnBased.resolveWeights(for: $0) != nil }) ?? ModelCatalog.text15B
     }
 
     public func dispatchSpecialistTurn(_ request: TurnMessageRequest, specialist: ModelProfile) async throws {
@@ -265,6 +386,7 @@ public final class DualEngineRuntimeRouter: ModelImportRuntime {
             omniModelName = name
             omniFootprintBytes = bytes
             onEvent?(.bundleReady(modelName: name, helperFootprintBytes: aggregatedFootprintBytes))
+            resumePendingOmniLoad()
 
         case .bundleUnloaded(let bytes):
             isOmniLoaded = false
@@ -296,20 +418,43 @@ public final class DualEngineRuntimeRouter: ModelImportRuntime {
             if let bytes { omniFootprintBytes = bytes }
             onEvent?(.closed(sessionID: id, summary: summary, helperFootprintBytes: aggregatedFootprintBytes))
 
+        case .commandRejected(let op, let reason):
+            if op == "load_bundle" {
+                failPendingOmniLoad(OmniDuplexAdapter.AdapterError.commandRejected(reason))
+            }
+            onEvent?(event)
+
         case .faulted(let quarantined, let reason):
             isOmniLoaded = false
             omniModelName = nil
             omniFootprintBytes = nil
+            failPendingOmniLoad(OmniDuplexAdapter.AdapterError.commandRejected(reason))
             onEvent?(.faulted(quarantined: quarantined, reason: reason))
 
         case .processReaped:
             isOmniLoaded = false
             omniModelName = nil
             omniFootprintBytes = nil
+            failPendingOmniLoad(OmniDuplexAdapter.AdapterError.commandRejected("helper_exited"))
             onEvent?(.processReaped)
 
         default:
             onEvent?(event)
+        }
+    }
+
+    private func resumePendingOmniLoad() {
+        guard let continuation = pendingOmniReadyContinuation else { return }
+        pendingOmniReadyContinuation = nil
+        continuation.resume(returning: ())
+    }
+
+    private func failPendingOmniLoad(_ error: any Error) {
+        if let continuation = pendingOmniReadyContinuation {
+            pendingOmniReadyContinuation = nil
+            continuation.resume(throwing: error)
+        } else if isAwaitingOmniLoad && earlyOmniLoadError == nil {
+            earlyOmniLoadError = error
         }
     }
 

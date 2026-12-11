@@ -123,44 +123,97 @@ enum MacDesktopActions {
     @MainActor
     static func pickModelDirectory(store: DuplexSessionStore, savedStore: SavedModelDirectoryStore? = nil) async -> String? {
         let panel = NSOpenPanel()
-        panel.title = "选择模型文件夹"
+        panel.title = "选择本地模型目录或 GGUF 文件"
         panel.prompt = "导入"
         panel.canChooseDirectories = true
-        panel.canChooseFiles = false
+        panel.canChooseFiles = true
+        if let ggufType = UTType(filenameExtension: "gguf") {
+            panel.allowedContentTypes = [.folder, ggufType]
+        }
         let response = await withCheckedContinuation { continuation in
             panel.begin { continuation.resume(returning: $0) }
         }
-        guard response == .OK, let directory = panel.url else { return nil }
-        if let importRuntime = store.runtime as? any ModelImportRuntime {
-            let validation: OmniModelDirectoryValidation
-            do {
-                validation = try importRuntime.validateOmniModelDirectory(directory)
-            } catch {
-                directory.stopAccessingSecurityScopedResource()
-                return error.localizedDescription
-            }
+        guard response == .OK, let selectedURL = panel.url else { return nil }
+        guard let importRuntime = store.runtime as? any ModelImportRuntime else {
+            selectedURL.stopAccessingSecurityScopedResource()
+            return "当前版本暂不支持导入此模型。"
+        }
+
+        let importKind: LocalModelImportValidation
+        do {
+            importKind = try importRuntime.validateLocalModelImport(selectedURL)
+        } catch {
+            selectedURL.stopAccessingSecurityScopedResource()
+            return error.localizedDescription
+        }
+
+        switch importKind {
+        case .omni(let directory, let validation):
             let appBookmark = try? savedStore?.createBookmarkData(for: directory)
-            do {
-                try await store.loadModel(BundleLoadRequest(
-                    directoryURL: directory,
-                    modelFilename: validation.modelFilename,
-                    params: store.params,
-                    enableVision: false
-                ))
+            if store.selectedModel.id == ModelCatalog.omni45.id {
+                do {
+                    try await store.loadModel(BundleLoadRequest(
+                        directoryURL: directory,
+                        modelFilename: validation.modelFilename,
+                        params: store.params,
+                        enableVision: false
+                    ))
+                    if selectedURL.standardizedFileURL != directory.standardizedFileURL {
+                        selectedURL.stopAccessingSecurityScopedResource()
+                    }
+                    if let appBookmark {
+                        savedStore?.save(bookmarkData: appBookmark, directoryURL: directory, modelFilename: validation.modelFilename)
+                    }
+                    return nil
+                } catch {
+                    if error is StoreActionRejection || selectedURL.standardizedFileURL != directory.standardizedFileURL {
+                        selectedURL.stopAccessingSecurityScopedResource()
+                    }
+                    return error.localizedDescription
+                }
+            } else {
+                defer { selectedURL.stopAccessingSecurityScopedResource() }
                 if let appBookmark {
                     savedStore?.save(bookmarkData: appBookmark, directoryURL: directory, modelFilename: validation.modelFilename)
                 }
+                do {
+                    try await store.switchModel(to: ModelCatalog.omni45)
+                    return nil
+                } catch {
+                    return error.localizedDescription
+                }
+            }
+
+        case .specialist(let validation):
+            defer { selectedURL.stopAccessingSecurityScopedResource() }
+            let isSingleFile = (try? selectedURL.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+            let appBookmark = try? savedStore?.createBookmarkData(for: selectedURL)
+            importRuntime.registerSpecialistWeights(validation)
+            if let appBookmark {
+                savedStore?.saveSpecialist(
+                    profileID: validation.profile.id,
+                    bookmarkData: appBookmark,
+                    sourceURL: selectedURL,
+                    modelFilename: validation.modelFilename,
+                    mmprojFilename: validation.mmprojFilename,
+                    isSingleFile: isSingleFile
+                )
+            }
+            do {
+                if store.selectedModel.id == validation.profile.id && store.residentModelIDs.contains(validation.profile.id) {
+                    try await store.loadModel(BundleLoadRequest(
+                        directoryURL: validation.directoryURL,
+                        modelFilename: validation.modelFilename,
+                        params: store.params,
+                        enableVision: validation.mmprojURL != nil
+                    ))
+                } else {
+                    try await store.switchModel(to: validation.profile)
+                }
                 return nil
             } catch {
-                // If Store rejected before entering adapter, release security scope cleanly.
-                if error is StoreActionRejection {
-                    directory.stopAccessingSecurityScopedResource()
-                }
                 return error.localizedDescription
             }
-        } else {
-            directory.stopAccessingSecurityScopedResource()
-            return "当前版本暂不支持导入此模型。"
         }
     }
 
@@ -168,6 +221,14 @@ enum MacDesktopActions {
     static func loadSavedDirectory(store: DuplexSessionStore, savedStore: SavedModelDirectoryStore) async -> String? {
         guard let importRuntime = store.runtime as? any ModelImportRuntime else {
             return "当前版本暂不支持载入已保存目录。"
+        }
+        if store.selectedModel.id != ModelCatalog.omni45.id {
+            do {
+                try await store.switchModel(to: ModelCatalog.omni45)
+                return nil
+            } catch {
+                return error.localizedDescription
+            }
         }
         let directory: URL
         do {
@@ -200,7 +261,47 @@ enum MacDesktopActions {
     }
 
     @MainActor
+    static func loadSavedSpecialist(
+        _ profile: ModelProfile,
+        store: DuplexSessionStore,
+        savedStore: SavedModelDirectoryStore
+    ) async -> String? {
+        guard let importRuntime = store.runtime as? any ModelImportRuntime, profile.family != .omniDuplex else {
+            return "当前版本暂不支持载入此专才模型。"
+        }
+        do {
+            let location = try savedStore.resolveSpecialistLocation(for: profile.id)
+            let validation = TurnBasedSpecialistAdapter.TurnBasedModelValidation(
+                profile: profile,
+                directoryURL: location.modelURL.deletingLastPathComponent(),
+                modelURL: location.modelURL,
+                mmprojURL: location.mmprojURL
+            )
+            importRuntime.registerSpecialistWeights(validation)
+            try await store.switchModel(to: profile)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    @MainActor
     static func reloadCurrentDirectory(store: DuplexSessionStore, savedStore: SavedModelDirectoryStore) async -> String? {
+        if store.selectedModel.family != .omniDuplex {
+            let target = store.selectedModel
+            let hasSpecialist = savedStore.savedSpecialists[target.id] != nil
+                || (store.runtime as? any ModelImportRuntime)?.hasResolvableSpecialistWeights(for: target) == true
+            guard hasSpecialist else {
+                return await pickModelDirectory(store: store, savedStore: savedStore)
+            }
+            do {
+                if store.isModelLoaded { try await store.unloadModel() }
+                try await store.switchModel(to: target)
+                return nil
+            } catch {
+                return error.localizedDescription
+            }
+        }
         guard savedStore.savedInfo != nil else {
             return await pickModelDirectory(store: store, savedStore: savedStore)
         }
@@ -234,13 +335,30 @@ enum MacDesktopActions {
 
     @MainActor
     static func loadManagedModel(_ profile: ModelProfile, store: DuplexSessionStore) async -> String? {
-        guard let importRuntime = store.runtime as? any ModelImportRuntime, profile.id == ModelCatalog.omni45.id,
-              store.selectedModel.id == profile.id, !store.isModelLoaded else { return "当前无法载入此模型。" }
+        guard let importRuntime = store.runtime as? any ModelImportRuntime,
+              !store.residentModelIDs.contains(profile.id) else { return "当前无法载入此模型。" }
         guard let directory = managedModelDirectory(for: profile) else { return "找不到已下载的模型文件夹，请重新选择。" }
         do {
-            let validated = try importRuntime.validateOmniModelDirectory(directory)
-            try await store.loadModel(.init(directoryURL: directory, modelFilename: validated.modelFilename,
-                                            params: store.params, enableVision: false))
+            if profile.id == ModelCatalog.omni45.id {
+                let validated = try importRuntime.validateOmniModelDirectory(directory)
+                if store.selectedModel.id == profile.id {
+                    try await store.loadModel(.init(directoryURL: directory, modelFilename: validated.modelFilename,
+                                                    params: store.params, enableVision: false))
+                } else {
+                    try await store.switchModel(to: profile)
+                }
+                return nil
+            }
+            guard let location = TurnBasedSpecialistAdapter.discoverWeights(in: directory, for: profile) else {
+                return "托管目录中未找到 \(profile.displayName) 的完整模型文件。"
+            }
+            importRuntime.registerSpecialistWeights(.init(
+                profile: profile,
+                directoryURL: directory,
+                modelURL: location.modelURL,
+                mmprojURL: location.mmprojURL
+            ))
+            try await store.switchModel(to: profile)
             return nil
         } catch { return error.localizedDescription }
     }

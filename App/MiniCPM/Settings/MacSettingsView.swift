@@ -246,7 +246,10 @@ struct MacSettingsView: View {
     private func resetAllSettings() {
         guard !store.isLiveNonEnded, !store.isGeneratingTurn else { return }
         prefs.resetToDefaults()
-        savedModels.clear()
+        for profileID in savedModels.savedSpecialists.keys {
+            (store.runtime as? any ModelImportRuntime)?.unregisterSpecialistWeights(forProfileID: profileID)
+        }
+        savedModels.clearAll()
         store.showsTechInfo = prefs.savedShowsTechInfo()
         store.idleTimeoutSeconds = prefs.idleTimeoutSeconds
         store.customSystemPrompt = prefs.effectiveLiveSystemPrompt

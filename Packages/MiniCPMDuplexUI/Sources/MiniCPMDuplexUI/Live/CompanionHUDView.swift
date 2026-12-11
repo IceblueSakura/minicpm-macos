@@ -20,6 +20,7 @@ public struct CompanionHUDView: View {
     private let onCloseHUD: (() -> Void)?
     private let onCaptureFrame: (() -> Void)?
     private let onSelectPresenceMode: ((PresenceMode) -> Void)?
+    private let onConfirmAmbientReturn: (() throws -> Void)?
 
     public init(
         store: DuplexSessionStore,
@@ -28,7 +29,8 @@ public struct CompanionHUDView: View {
         onOpenMainWindow: @escaping () -> Void,
         onCloseHUD: (() -> Void)? = nil,
         onCaptureFrame: (() -> Void)? = nil,
-        onSelectPresenceMode: ((PresenceMode) -> Void)? = nil
+        onSelectPresenceMode: ((PresenceMode) -> Void)? = nil,
+        onConfirmAmbientReturn: (() throws -> Void)? = nil
     ) {
         self.store = store
         self._isExpanded = isExpanded
@@ -37,6 +39,7 @@ public struct CompanionHUDView: View {
         self.onCloseHUD = onCloseHUD
         self.onCaptureFrame = onCaptureFrame
         self.onSelectPresenceMode = onSelectPresenceMode
+        self.onConfirmAmbientReturn = onConfirmAmbientReturn
     }
 
     static func activeCaptureChannels(for store: DuplexSessionStore) -> [CaptureChannel] {
@@ -514,7 +517,11 @@ public struct CompanionHUDView: View {
     private func confirmAmbientReturn() {
         hudNotice = nil
         do {
-            try store.confirmReturnToContinuousAmbient()
+            if let onConfirmAmbientReturn {
+                try onConfirmAmbientReturn()
+            } else {
+                try store.confirmReturnToContinuousAmbient()
+            }
         } catch {
             hudNotice = error.localizedDescription
         }

@@ -6,6 +6,17 @@ struct SavedModelDirectoryInfo: Sendable, Equatable {
     let modelFilename: String
 }
 
+struct SavedSpecialistModelInfo: Identifiable, Codable, Sendable, Equatable {
+    let profileID: String
+    let folderName: String
+    let modelFilename: String
+    let mmprojFilename: String?
+    let bookmarkData: Data
+    let isSingleFile: Bool
+
+    var id: String { profileID }
+}
+
 enum SavedModelDirectoryError: LocalizedError {
     case missingSavedDirectory
     case staleBookmark
@@ -28,6 +39,7 @@ final class SavedModelDirectoryStore {
         static let bookmark = "minicpm.savedModelDirectory.bookmark"
         static let folderName = "minicpm.savedModelDirectory.folderName"
         static let modelFilename = "minicpm.savedModelDirectory.modelFilename"
+        static let specialists = "sidelamp.savedSpecialistModels"
     }
 
     private static var isAppSandboxed: Bool {
@@ -36,6 +48,7 @@ final class SavedModelDirectoryStore {
 
     private let defaults: UserDefaults?
     private(set) var savedInfo: SavedModelDirectoryInfo?
+    private(set) var savedSpecialists: [String: SavedSpecialistModelInfo] = [:]
     private(set) var associationRevision: UInt64 = 0
 
     init(defaults: UserDefaults? = .standard) {
@@ -44,6 +57,10 @@ final class SavedModelDirectoryStore {
            let folder = defaults?.string(forKey: Keys.folderName),
            let filename = defaults?.string(forKey: Keys.modelFilename) {
             savedInfo = SavedModelDirectoryInfo(folderName: folder, modelFilename: filename)
+        }
+        if let data = defaults?.data(forKey: Keys.specialists),
+           let decoded = try? JSONDecoder().decode([String: SavedSpecialistModelInfo].self, from: data) {
+            savedSpecialists = decoded
         }
     }
 
@@ -135,5 +152,104 @@ final class SavedModelDirectoryStore {
         defaults?.removeObject(forKey: Keys.modelFilename)
         savedInfo = nil
         associationRevision &+= 1
+    }
+
+    func saveSpecialist(
+        profileID: String,
+        bookmarkData: Data,
+        sourceURL: URL,
+        modelFilename: String,
+        mmprojFilename: String?,
+        isSingleFile: Bool
+    ) {
+        let info = SavedSpecialistModelInfo(
+            profileID: profileID,
+            folderName: sourceURL.lastPathComponent,
+            modelFilename: modelFilename,
+            mmprojFilename: mmprojFilename,
+            bookmarkData: bookmarkData,
+            isSingleFile: isSingleFile
+        )
+        savedSpecialists[profileID] = info
+        persistSpecialists()
+        associationRevision &+= 1
+    }
+
+    func resolveSpecialistLocation(for profileID: String) throws -> TurnBasedSpecialistAdapter.SpecialistWeightLocation {
+        guard let info = savedSpecialists[profileID] else {
+            throw SavedModelDirectoryError.missingSavedDirectory
+        }
+        var stale = false
+        let url: URL
+        do {
+            url = try resolve(info.bookmarkData, stale: &stale)
+        } catch {
+            clearSpecialist(profileID: profileID)
+            throw SavedModelDirectoryError.staleBookmark
+        }
+        let startedScope = url.startAccessingSecurityScopedResource()
+        if Self.isAppSandboxed {
+            guard startedScope else {
+                clearSpecialist(profileID: profileID)
+                throw SavedModelDirectoryError.staleBookmark
+            }
+        } else if startedScope {
+            url.stopAccessingSecurityScopedResource()
+        }
+
+        let fm = FileManager.default
+        let modelURL: URL
+        let mmprojURL: URL?
+        if info.isSingleFile {
+            modelURL = url.standardizedFileURL
+            mmprojURL = info.mmprojFilename.map { url.deletingLastPathComponent().appendingPathComponent($0).standardizedFileURL }
+        } else {
+            modelURL = url.appendingPathComponent(info.modelFilename).standardizedFileURL
+            mmprojURL = info.mmprojFilename.map { url.appendingPathComponent($0).standardizedFileURL }
+        }
+
+        let modelReadable = fm.isReadableFile(atPath: modelURL.path)
+        let mmprojReadable = mmprojURL.map { fm.isReadableFile(atPath: $0.path) } ?? true
+        guard modelReadable && mmprojReadable else {
+            if Self.isAppSandboxed && startedScope { url.stopAccessingSecurityScopedResource() }
+            clearSpecialist(profileID: profileID)
+            throw SavedModelDirectoryError.staleBookmark
+        }
+
+        if stale, let refreshed = try? createBookmarkData(for: url) {
+            saveSpecialist(
+                profileID: profileID,
+                bookmarkData: refreshed,
+                sourceURL: url,
+                modelFilename: info.modelFilename,
+                mmprojFilename: info.mmprojFilename,
+                isSingleFile: info.isSingleFile
+            )
+        }
+        return TurnBasedSpecialistAdapter.SpecialistWeightLocation(modelURL: modelURL, mmprojURL: mmprojURL)
+    }
+
+    func clearSpecialist(profileID: String) {
+        guard savedSpecialists.removeValue(forKey: profileID) != nil else { return }
+        persistSpecialists()
+        associationRevision &+= 1
+    }
+
+    func clearAll() {
+        defaults?.removeObject(forKey: Keys.bookmark)
+        defaults?.removeObject(forKey: Keys.folderName)
+        defaults?.removeObject(forKey: Keys.modelFilename)
+        defaults?.removeObject(forKey: Keys.specialists)
+        savedInfo = nil
+        savedSpecialists.removeAll()
+        associationRevision &+= 1
+    }
+
+    private func persistSpecialists() {
+        if savedSpecialists.isEmpty {
+            defaults?.removeObject(forKey: Keys.specialists)
+        } else if let data = try? JSONEncoder().encode(savedSpecialists) {
+            defaults?.set(data, forKey: Keys.specialists)
+        }
     }
 }
