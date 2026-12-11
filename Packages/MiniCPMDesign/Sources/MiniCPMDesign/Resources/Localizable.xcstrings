@@ -1,6 +1,30 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "Sidelamp · 持续倾听（未采集）": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Sidelamp · Continuous Listening (Idle)" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "Sidelamp · 持续倾听（未采集）" } }
+      }
+    },
+    "Sidelamp · 持续倾听（正在采集）": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Sidelamp · Continuous Listening (Capturing)" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "Sidelamp · 持续倾听（正在采集）" } }
+      }
+    },
+    "Sidelamp · 轻量唤醒": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Sidelamp · Wake Ready" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "Sidelamp · 轻量唤醒" } }
+      }
+    },
+    "Sidelamp · 静默待命": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Sidelamp · Standby" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "Sidelamp · 静默待命" } }
+      }
+    },
     "theme.celadon": {
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Celadon" } },

@@ -1,7 +1,7 @@
 import CoreGraphics
 import SwiftUI
 
-/// Preferred layout metrics for macOS Sideband surfaces (caps and preferred wrap widths, not rigid fixed frames).
+/// Preferred layout metrics for macOS Sidelamp surfaces (caps and preferred wrap widths, not rigid fixed frames).
 public struct MiniCPMMetrics: Sendable {
     public var readingMaxWidth: CGFloat
     public var dialogIdealWidth: CGFloat
