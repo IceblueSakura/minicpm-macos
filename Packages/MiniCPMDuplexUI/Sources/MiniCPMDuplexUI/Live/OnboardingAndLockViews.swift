@@ -48,9 +48,14 @@ public struct WelcomeOnboardingSheet: View {
             HStack(spacing: 12) {
                 BrandMark().frame(width: 42, height: 42)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("欢迎使用 Sideband")
-                        .font(.title2.weight(.semibold))
-                    Text("你的 Mac 桌面智能伴侣")
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("欢迎使用 \(RuntimeCopy.brandName)")
+                            .font(.title2.weight(.semibold))
+                        Text(RuntimeCopy.brandSubtitle)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(theme.ink3)
+                    }
+                    Text("你的 Mac 桌面全天候端侧伴侣")
                         .font(.callout)
                         .foregroundStyle(theme.ink2)
                 }
@@ -218,8 +223,13 @@ public struct AppLockOverlayView: View {
 
     public var body: some View {
         VStack(spacing: 16) {
-            BrandMark().frame(width: 48, height: 48)
-            Text("Sideband 已锁定")
+            VStack(spacing: 6) {
+                BrandMark().frame(width: 48, height: 48)
+                Text(RuntimeCopy.brandFullTitle)
+                    .font(.caption)
+                    .foregroundStyle(theme.ink3)
+            }
+            Text("\(RuntimeCopy.brandName) 已锁定")
                 .font(.title2.weight(.semibold))
             Text("对话内容和附件已隐藏，隐私脱敏对照表也已清空。")
                 .font(.callout)
@@ -253,7 +263,7 @@ public struct AppLockOverlayView: View {
         .background(theme.usesThemePaper ? theme.surface : Color(nsColor: .windowBackgroundColor))
         .foregroundStyle(theme.ink)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Sideband 已锁定")
+        .accessibilityLabel("\(RuntimeCopy.brandName) 已锁定")
     }
 }
 

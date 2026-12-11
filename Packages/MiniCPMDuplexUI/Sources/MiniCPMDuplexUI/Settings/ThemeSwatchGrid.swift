@@ -55,6 +55,10 @@ public struct ThemeSwatchGrid: View {
                                         Text("默认")
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
+                                    } else if surface.id == "xuan" {
+                                        Text("护眼暖纸")
+                                            .font(.caption2)
+                                            .foregroundStyle(palette.jade)
                                     }
                                     Spacer(minLength: 0)
                                     if isSelected {

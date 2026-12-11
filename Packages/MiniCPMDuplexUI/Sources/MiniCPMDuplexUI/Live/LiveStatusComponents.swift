@@ -186,7 +186,11 @@ struct LivePauseBanner: View {
                 Task {
                     defer { isResuming = false }
                     do {
-                        try await store.userResumeFromPause()
+                        if store.requiresManualPresenceResume {
+                            try await store.confirmResumePresenceAfterHardBrake()
+                        } else {
+                            try await store.userResumeFromPause()
+                        }
                     } catch {
                         onFailure?(error.localizedDescription)
                     }

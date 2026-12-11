@@ -5,6 +5,7 @@ import SwiftUI
 
 public struct ConversationSidebarView: View {
     @Environment(\.minicpmTheme) private var theme
+    @Environment(\.displayScale) private var displayScale
     @Bindable private var store: DuplexSessionStore
     @Binding private var pinnedIDs: Set<UUID>
     private let onOpenPerformanceMonitor: (() -> Void)?
@@ -18,6 +19,8 @@ public struct ConversationSidebarView: View {
     @State private var showsRename = false
     @State private var proposedTitle = ""
     @State private var revealError: String?
+    @State private var showsClearAmbientConfirm = false
+    @State private var ambientActionError: String?
     @State private var showsResourcePopover = false
 
     public init(
@@ -55,6 +58,10 @@ public struct ConversationSidebarView: View {
                     .padding(.bottom, 8)
             }
 
+            pinnedAmbientStreamEntry
+                .padding(.horizontal, 12)
+                .padding(.bottom, 6)
+
             conversationList
             Divider()
             memoryStatusFooter
@@ -68,6 +75,18 @@ public struct ConversationSidebarView: View {
         .alert("无法显示工作区", isPresented: Binding(get: { revealError != nil }, set: { if !$0 { revealError = nil } })) {
             Button("好", role: .cancel) {}
         } message: { Text(revealError ?? "") }
+        .alert("清空今日伴随流？", isPresented: $showsClearAmbientConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("清空", role: .destructive) {
+                do { try store.clearAmbientStream() }
+                catch { ambientActionError = error.localizedDescription }
+            }
+        } message: {
+            Text("将清空「今日（伴随流）」内的对话记录与归档媒体，保留此常驻入口且不可撤销。")
+        }
+        .alert("无法清空今日伴随流", isPresented: Binding(get: { ambientActionError != nil }, set: { if !$0 { ambientActionError = nil } })) {
+            Button("好", role: .cancel) {}
+        } message: { Text(ambientActionError ?? "") }
     }
 
     private var sidebarHeader: some View {
@@ -165,6 +184,133 @@ public struct ConversationSidebarView: View {
         .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 8, style: .continuous))
     }
 
+    private var isAmbientStreamEmpty: Bool {
+        if store.isViewingAmbientStream {
+            return store.timeline.isEmpty &&
+                store.recordings.isEmpty &&
+                store.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                store.draftAttachments.isEmpty
+        }
+        let ambient = store.ambientStream
+        return ambient.messageCount == 0 && ambient.callCount == 0 && ambient.lastRecording == nil
+    }
+
+    private var activeAmbientReminderCount: Int {
+        guard !store.isTemporary else { return 0 }
+        return AmbientReminderFilter.activeLinkedReminders(
+            from: store.reminders.activeReminders,
+            activeConversationID: store.ambientStreamID,
+            ambientStreamID: store.ambientStreamID,
+            isViewingAmbientStream: true,
+            isTemporary: false
+        ).count
+    }
+
+    private var ambientStreamSubtitle: String {
+        let isLiveHere = store.liveConversationID == store.ambientStreamID
+        if isLiveHere {
+            return store.liveSessionKind == .ambientListening ? "持续倾听中" : "实时通话进行中"
+        }
+        let ambient = store.ambientStream
+        if store.presenceMode == .continuousAmbient {
+            if let summary = rowSubtitle(ambient, isLive: false) {
+                return "持续倾听 · \(summary)"
+            }
+            return "持续倾听中 · 随口可聊与提醒"
+        }
+        if let summary = rowSubtitle(ambient, isLive: false) {
+            return summary
+        }
+        return "全天候互动、提醒与随手提问"
+    }
+
+    private var pinnedAmbientStreamEntry: some View {
+        let isSelected = store.isViewingAmbientStream
+        let isLiveHere = store.liveConversationID == store.ambientStreamID
+        let reminderCount = activeAmbientReminderCount
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let strokeWidth = 1 / max(displayScale, 1)
+
+        return Button {
+            try? store.selectAmbientStream()
+        } label: {
+            HStack(alignment: .center, spacing: 8) {
+                BrandMark()
+                    .frame(width: 16, height: 16)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text("今日（伴随流）")
+                            .font(.callout.weight(isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? theme.jade : theme.ink)
+                            .lineLimit(1)
+                        if isLiveHere || store.presenceMode == .continuousAmbient {
+                            StatusDot(
+                                store.isActivelyCapturing
+                                    ? theme.cinnabar
+                                    : (store.requiresManualPresenceResume ? theme.amber : theme.jade)
+                            )
+                        }
+                    }
+                    Text(ambientStreamSubtitle)
+                        .font(.caption2)
+                        .foregroundStyle(theme.ink2)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                if reminderCount > 0 {
+                    HStack(spacing: 3) {
+                        Image(systemName: "bell.fill")
+                            .font(.system(size: 9))
+                        Text("\(reminderCount)")
+                            .font(.caption2.monospacedDigit().weight(.medium))
+                    }
+                    .foregroundStyle(theme.amber)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(theme.amberSoft, in: .capsule)
+                    .fixedSize()
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                isSelected ? theme.jadeSoft.opacity(0.85) : theme.jadeSoft.opacity(0.28),
+                in: shape
+            )
+            .overlay {
+                shape
+                    .strokeBorder(
+                        isSelected ? theme.jade.opacity(0.45) : theme.line.opacity(0.85),
+                        lineWidth: strokeWidth
+                    )
+                    .allowsHitTesting(false)
+            }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .minicpmHoverHighlight(cornerRadius: 10)
+        .disabled(store.isGeneratingTurn)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityLabel("今日（伴随流），\(ambientStreamSubtitle)")
+        .help("置顶常驻入口，按日期连续沉淀伴随互动、提醒与随手提问（不可删除）")
+        .contextMenu {
+            Button("在访达中显示工作区") {
+                do { try mediaBridge.revealWorkspace?(store.ambientStreamID) }
+                catch { revealError = error.localizedDescription }
+            }
+            .disabled(!canReveal(store.ambientStream))
+            Divider()
+            Button("清空今日伴随流…", role: .destructive) {
+                showsClearAmbientConfirm = true
+            }
+            .disabled(store.liveConversationID == store.ambientStreamID || store.isGeneratingTurn || isAmbientStreamEmpty)
+        }
+    }
+
     private var conversationList: some View {
         let grouped = store.groupedFilteredConversations()
         let allItems = grouped.flatMap(\.items)
@@ -175,7 +321,7 @@ public struct ConversationSidebarView: View {
         }
 
         let selectionBinding = Binding<UUID?>(
-            get: { store.activeConversationID },
+            get: { (store.isViewingAmbientStream || store.isTemporary) ? nil : store.activeConversationID },
             set: { next in
                 guard let next, next != store.activeConversationID else { return }
                 try? store.selectConversation(next)

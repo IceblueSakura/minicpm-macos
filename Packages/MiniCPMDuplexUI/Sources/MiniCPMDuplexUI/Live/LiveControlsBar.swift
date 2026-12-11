@@ -57,13 +57,14 @@ struct LiveControlsBar: View {
     }
 
     private var activeChannels: [CaptureChannel] {
-        guard store.lifecycle == .active else { return [] }
+        guard store.isActivelyCapturing else { return [] }
         var channels: [CaptureChannel] = []
         if store.hardwareCapture.micCapturing { channels.append(.microphone) }
         if store.hardwareCapture.cameraSending { channels.append(.camera) }
         if store.hardwareCapture.screenSending || store.l1VisionStatus?.isModelSeeingFrames == true {
             channels.append(.screen)
         }
+        if store.hardwareCapture.systemAudioCapturing { channels.append(.systemAudio) }
         return channels
     }
 

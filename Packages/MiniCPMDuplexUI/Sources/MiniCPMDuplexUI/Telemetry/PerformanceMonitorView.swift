@@ -240,7 +240,7 @@ public struct PerformanceMonitorView: View {
         formatter.dateFormat = "yyyyMMdd-HHmmss"
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
-        panel.nameFieldStringValue = "sideband-diagnostics-\(formatter.string(from: .now))"
+        panel.nameFieldStringValue = "sidelamp-diagnostics-\(formatter.string(from: .now))"
         panel.title = "导出脱敏引擎诊断包（新建文件夹）"
         panel.prompt = "导出文件夹"
         guard panel.runModal() == .OK, let directoryURL = panel.url else { return }
@@ -308,7 +308,7 @@ public struct PerformanceMonitorView: View {
     private func buildSanitizedCountersLog() -> String {
         let fit = store.memoryFit(for: store.selectedModel)
         var lines: [String] = [
-            "Sideband Sanitized Engine Counters",
+            "Sidelamp Sanitized Engine Counters",
             "exported_at=\(ISO8601DateFormatter().string(from: .now))",
             "selected_model_id=\(store.selectedModel.id)",
             "selected_model_name=\(store.selectedModel.displayName)",
@@ -496,7 +496,7 @@ private struct ActivityProcessTable: View {
             SidebandHairline().gridCellUnsizedAxes(.horizontal)
 
             GridRow {
-                Text("Sideband.app").fontWeight(.medium)
+                Text("Sidelamp.app").fontWeight(.medium)
                 Text("桌面界面与媒体宿主").foregroundStyle(theme.ink2)
                 Text("运行中").foregroundStyle(theme.jade)
                 Text(store.showsTechInfo ? "实测 phys_footprint" : "实测").foregroundStyle(theme.ink2)
@@ -506,7 +506,7 @@ private struct ActivityProcessTable: View {
             SidebandHairline().gridCellUnsizedAxes(.horizontal)
 
             GridRow {
-                Text(store.selectedModel.family == .omniDuplex ? "omni-duplex-helper" : "sideband-turnbased-helper")
+                Text(store.selectedModel.family == .omniDuplex ? "omni-duplex-helper" : "sidelamp-turnbased-helper")
                     .fontWeight(.medium)
                 Text(store.selectedModel.displayName).foregroundStyle(theme.ink2)
                 Text(store.isModelLoaded ? "运行中" : "未加载")

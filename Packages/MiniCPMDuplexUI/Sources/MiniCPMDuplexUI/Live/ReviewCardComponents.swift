@@ -15,55 +15,89 @@ public enum PersonalProposalKind: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
-/// Carrier 1 (Borderless Hairline Stream): collapsible ActionTrace steps without card-in-card borders.
+/// Carrier 1 (Borderless Hairline Stream): ultra-light default-visible specialist dispatch & ActionTrace row
+/// rendered above assistant replies (decoupled from `showsTechInfo`, `I12`).
 public struct ActionTraceGroupView: View {
+    struct StepRow: Equatable {
+        let icon: String
+        let label: String
+        let detail: String
+        let readiness: SpecialistReadinessState
+    }
+
     @Environment(\.minicpmTheme) private var theme
+    @ScaledMetric(relativeTo: .caption2) private var dotDiameter: CGFloat = 5
     let summary: String
-    let steps: [(icon: String, label: String, detail: String)]
+    let steps: [StepRow]
     @State private var expanded = false
 
     public init(summary: String, steps: [(icon: String, label: String, detail: String)]) {
         self.summary = summary
-        self.steps = steps
+        self.steps = steps.map { StepRow(icon: $0.icon, label: $0.label, detail: $0.detail, readiness: .completed) }
+    }
+
+    public init(trace: TurnActionTrace, summary: String? = nil) {
+        self.summary = summary ?? trace.collapsedSummary ?? ""
+        self.steps = Self.stepRows(from: trace)
+    }
+
+    static func stepRows(from trace: TurnActionTrace) -> [StepRow] {
+        trace.displaySteps.map { item in
+            StepRow(icon: item.iconName, label: item.label, detail: item.detail, readiness: item.readiness)
+        }
+    }
+
+    private var indicatorColor: Color {
+        if steps.last?.readiness == .fallback { return theme.amber }
+        return theme.jade
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
             Button {
+                guard !steps.isEmpty else { return }
                 expanded.toggle()
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(theme.ink3)
-                        .frame(width: 10)
-                    Image(systemName: "checklist")
-                        .font(.caption)
-                        .foregroundStyle(theme.jade)
+                    Circle()
+                        .fill(indicatorColor)
+                        .frame(width: dotDiameter, height: dotDiameter)
+                        .accessibilityHidden(true)
                     Text(summary)
                         .font(.caption)
-                        .foregroundStyle(theme.ink2)
+                        .foregroundStyle(theme.ink3)
                         .lineLimit(1)
+                        .truncationMode(.tail)
+                    if !steps.isEmpty {
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 9, weight: .medium))
+                            .foregroundStyle(theme.ink3.opacity(0.85))
+                    }
                     Spacer(minLength: 0)
                 }
+                .padding(.vertical, 1)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(summary)
+            .accessibilityHint(steps.isEmpty ? "" : (expanded ? "收起专才协作详情" : "展开查看专才协作详情"))
 
-            if expanded {
+            if expanded, !steps.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
                     ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Image(systemName: step.icon)
                                 .font(.caption2)
-                                .foregroundStyle(theme.ink3)
+                                .foregroundStyle(step.readiness == .fallback ? theme.amber : theme.ink3)
                                 .frame(width: 14)
                             Text(step.label)
                                 .font(.caption.weight(.medium))
-                                .foregroundStyle(theme.ink)
-                            Text(step.detail)
-                                .font(.caption)
                                 .foregroundStyle(theme.ink2)
+                            if !step.detail.isEmpty {
+                                Text(step.detail)
+                                    .font(.caption)
+                                    .foregroundStyle(theme.ink3)
+                            }
                         }
                     }
                 }
@@ -72,7 +106,7 @@ public struct ActionTraceGroupView: View {
                     Rectangle()
                         .fill(theme.line2)
                         .frame(width: 2)
-                        .padding(.leading, 4)
+                        .padding(.leading, 2)
                 }
             }
         }
@@ -306,7 +340,7 @@ public struct PersonalActionProposalCard: View {
              ("归档", "report_v2_final.pdf → 工作文档/2026-12-体检对照.pdf"),
              ("清理", "installer_old.dmg → 移入系统废纸篓")]
         case .calendarDraft:
-            [("日历", "本周四 14:30–15:15 · Sideband UI 评审"),
+            [("日历", "本周四 14:30–15:15 · Sidelamp UI 评审"),
              ("邮件草稿", "收件人：团队列表 · 仅在邮件应用打开草稿，不自动发信")]
         }
     }
@@ -462,7 +496,7 @@ public struct BatchProposalReviewSheet: View {
             ])
         case .calendarDraft:
             _items = State(initialValue: [
-                Item(included: true, category: "新建日程", beforeText: "周四 14:30–15:15", afterText: "Sideband UI 评审（工作历）"),
+                Item(included: true, category: "新建日程", beforeText: "周四 14:30–15:15", afterText: "Sidelamp UI 评审（工作历）"),
                 Item(included: true, category: "邮件草稿", beforeText: "收件人：团队列表", afterText: "在邮件 App 打开草稿（绝不自动发信）")
             ])
         }

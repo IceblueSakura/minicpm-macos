@@ -10,7 +10,7 @@ struct WorkspaceReplayPresentation {
     let fallbackSamples: [WaveBarSample]
 }
 
-/// Replay card for one live session. Labels describe the tracks this recording actually holds (you + Sideband),
+/// Replay card for one live session. Labels describe the tracks this recording actually holds (you + Sidelamp),
 /// never the current retention settings.
 struct WorkspaceReplayCard: View {
     @Environment(\.minicpmTheme) private var theme
@@ -35,7 +35,7 @@ struct WorkspaceReplayCard: View {
                 transcriptionControl
             }
 
-            Text("已保存你和 Sideband 的声音")
+            Text("已保存你和 \(RuntimeCopy.brandName) 的声音")
                 .font(.caption)
                 .foregroundStyle(theme.ink2)
 

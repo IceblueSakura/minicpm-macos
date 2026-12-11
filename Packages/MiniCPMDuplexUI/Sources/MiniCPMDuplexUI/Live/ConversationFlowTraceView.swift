@@ -62,6 +62,7 @@ struct ConversationFlowTraceView: View {
         let turns = messages.filter { $0.role == .user }.count
         let firstLine = messages.lazy.map(\.text).flatMap { $0.split(whereSeparator: \.isNewline) }
             .first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }).map(String.init) ?? "附件对话"
+        let dispatchSummaries = messages.compactMap(\.visibleDispatchSummary)
         return Button { locate(anchor) } label: {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 8) {
@@ -71,6 +72,18 @@ struct ConversationFlowTraceView: View {
                     Text("\(turns) 轮").font(.caption.monospacedDigit()).foregroundStyle(theme.ink2)
                 }
                 Text(firstLine).lineLimit(2).font(.caption).foregroundStyle(theme.ink2)
+                if let primaryDispatch = dispatchSummaries.last {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(theme.jade)
+                            .frame(width: 4.5, height: 4.5)
+                            .accessibilityHidden(true)
+                        Text(dispatchSummaries.count > 1 ? "\(primaryDispatch) 等 \(dispatchSummaries.count) 次协作" : primaryDispatch)
+                            .font(.caption2)
+                            .foregroundStyle(theme.ink3)
+                            .lineLimit(1)
+                    }
+                }
                 if !assets.isEmpty {
                     HStack(spacing: 5) {
                         ForEach(Array(assets.prefix(4).enumerated()), id: \.offset) { _, asset in

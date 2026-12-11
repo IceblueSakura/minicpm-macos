@@ -27,5 +27,14 @@ let package = Package(
             ],
             swiftSettings: swiftSettings
         ),
+        .testTarget(
+            name: "MiniCPMDuplexUITests",
+            dependencies: [
+                "MiniCPMDuplexUI",
+                .product(name: "MiniCPMDesign", package: "MiniCPMDesign"),
+                .product(name: "MiniCPMDuplexCore", package: "MiniCPMDuplexCore"),
+            ],
+            swiftSettings: swiftSettings
+        ),
     ]
 )

@@ -25,6 +25,7 @@ struct LiveConversationTimeline: View {
     @State private var alternateReplies: [UUID: (modelName: String, text: String, showingAlternate: Bool)] = [:]
     @State private var hoveredMessageID: UUID?
     @State private var hoveredTranscriptID: UUID?
+    @State private var busyReminderIDs: Set<UUID> = []
 
     /// Per-message actions stay visible on the latest question/answer and reveal on hover elsewhere,
     /// so long histories are not a wall of buttons. They keep their space to avoid layout jumps.
@@ -71,11 +72,45 @@ struct LiveConversationTimeline: View {
             if case .liveSessionCard(let recording) = item { return recording.id }
             return nil
         })
+        let rhythmDividers = AmbientRhythmTimelineBuilder.dividers(
+            for: store.timeline,
+            isAmbientStream: store.isViewingAmbientStream
+        )
+        let activeReminders = AmbientReminderFilter.activeLinkedReminders(
+            from: store.reminders.activeReminders,
+            activeConversationID: store.activeConversationID,
+            ambientStreamID: store.ambientStreamID,
+            isViewingAmbientStream: store.isViewingAmbientStream,
+            isTemporary: store.isTemporary
+        )
 
         return LazyVStack(alignment: .leading, spacing: 16) {
+            PresenceTimelineBannerStrip(store: store, onFailure: onFailure)
+
+            if !store.isTemporary, !activeReminders.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(activeReminders) { reminder in
+                        InlineReminderCardView(
+                            item: reminder,
+                            isBusy: busyReminderIDs.contains(reminder.id),
+                            onSnoozeTenMinutes: { performReminderAction(reminder.id) { try await store.reminders.snoozeReminder(id: reminder.id, by: 600) } },
+                            onComplete: { performReminderAction(reminder.id) { try await store.reminders.completeReminder(id: reminder.id) } },
+                            onCancel: {
+                                performReminderAction(reminder.id) {
+                                    await store.reminders.cancelReminder(id: reminder.id)
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
             if store.timeline.isEmpty, !store.isLiveNonEnded { modelStatusHero }
             ForEach(store.timeline) { item in
-                Group {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let divider = rhythmDividers[item.id] {
+                        AmbientRhythmDividerView(model: divider)
+                    }
                     switch item {
                     case .turnMessage(let message):
                         messageRow(message)
@@ -96,9 +131,24 @@ struct LiveConversationTimeline: View {
         }
     }
 
+    private func performReminderAction(_ id: UUID, action: @escaping @MainActor () async throws -> Void) {
+        guard !busyReminderIDs.contains(id) else { return }
+        busyReminderIDs.insert(id)
+        Task {
+            defer { busyReminderIDs.remove(id) }
+            do { try await action() }
+            catch { onFailure(error.localizedDescription) }
+        }
+    }
+
     private var modelStatusHero: some View {
         VStack(spacing: 12) {
-            BrandMark().frame(width: 44, height: 44)
+            VStack(spacing: 6) {
+                BrandMark().frame(width: 44, height: 44)
+                Text(RuntimeCopy.brandFullTitle)
+                    .font(.caption)
+                    .foregroundStyle(theme.ink3)
+            }
             switch store.bundleState {
             case .unloaded, .failed:
                 Text("载入模型").font(.title3.weight(.semibold))
@@ -122,7 +172,17 @@ struct LiveConversationTimeline: View {
                     .font(.callout).foregroundStyle(theme.cinnabar)
                 if !waiting { modelLoadButtons }
             case .loaded:
-                Text(store.isTemporary ? "这段对话不会留下记录" : "想一起做点什么？").font(.title2.weight(.semibold))
+                Text(
+                    store.isTemporary
+                        ? "这段对话不会留下记录"
+                        : (store.isViewingAmbientStream ? "今天想一起做点什么？" : "想一起做点什么？")
+                )
+                .font(.title2.weight(.semibold))
+                if store.isViewingAmbientStream, !store.isTemporary {
+                    Text("全天候伴随互动、时间提醒与随手提问会按时段自然沉淀在这里")
+                        .font(.callout)
+                        .foregroundStyle(theme.ink2)
+                }
                 if store.showsTechInfo {
                     Text("\(store.selectedModel.displayName) · 已就绪").font(.footnote).foregroundStyle(theme.ink2)
                 }
@@ -265,6 +325,11 @@ struct LiveConversationTimeline: View {
                     if message.wasCancelled { Text("已停止").font(.caption2).foregroundStyle(theme.ink2) }
                     else if message.isStreaming { ProgressView().controlSize(.mini) }
                 } }
+                // Default-visible single-line collapsed specialist dispatch row (I12, decoupled from showsTechInfo).
+                if let trace = message.effectiveActionTrace, trace.isVisibleByDefault,
+                   let summary = message.visibleDispatchSummary {
+                    ActionTraceGroupView(trace: trace, summary: summary)
+                }
                 if let thinking = message.thinkingText, !thinking.isEmpty {
                     DisclosureGroup("已思考") {
                         MarkdownView(text: thinking, replyFont: replyFont, customReplyFontFamily: customReplyFontFamily, isStreaming: message.isStreaming)
@@ -299,7 +364,7 @@ struct LiveConversationTimeline: View {
 
                                 Button("另存为…", systemImage: "square.and.arrow.down") {
                                     let panel = NSSavePanel()
-                                    panel.nameFieldStringValue = "sideband-reply.md"
+                                    panel.nameFieldStringValue = "sidelamp-reply.md"
                                     if panel.runModal() == .OK, let url = panel.url {
                                         try? shownText.write(to: url, atomically: true, encoding: .utf8)
                                     }
@@ -347,7 +412,7 @@ struct LiveConversationTimeline: View {
             let reveal = showsCopy && revealsTranscriptActions(entry)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text("Sideband · 实时").font(.caption.weight(.semibold)).foregroundStyle(theme.jade)
+                    Text("\(RuntimeCopy.brandName) · 实时").font(.caption.weight(.semibold)).foregroundStyle(theme.jade)
                     if interrupted { Text("被你打断").font(.caption2).foregroundStyle(theme.amber) }
                     timestamp(entry, recording: recording)
                     Spacer(minLength: 0)

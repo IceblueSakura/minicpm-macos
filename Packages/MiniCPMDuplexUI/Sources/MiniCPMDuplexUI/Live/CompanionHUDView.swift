@@ -2,8 +2,9 @@ import MiniCPMDesign
 import MiniCPMDuplexCore
 import SwiftUI
 
-/// Minimal non-activating Status & Capture HUD capsule (functional layer: `.ultraThinMaterial`).
-/// Holds only base `L1`/`L3` live status controls and quick desktop capture triggers that hand off to the main window.
+/// Minimal non-activating Status & Capture HUD capsule (functional layer: border-free Liquid Glass).
+/// Holds only 3-tier presence controls, `L1`/`L3` live status & controls, ambient return prompt pill,
+/// and quick desktop capture triggers that hand off to the main window / Today Ambient Stream.
 /// Zero composer input box, zero `⌘K` model switcher, zero memory/performance numbers, and zero redaction entry.
 public struct CompanionHUDView: View {
     @Environment(\.minicpmTheme) private var theme
@@ -11,11 +12,14 @@ public struct CompanionHUDView: View {
     @Binding private var isExpanded: Bool
     @State private var hudNotice: String?
     @State private var isHoldingPushToListen = false
+    @State private var modeBeforeQuickMute: PresenceMode = .continuousAmbient
+    @State private var isResumingHardBrake = false
 
     private let isPushToListen: Bool
     private let onOpenMainWindow: () -> Void
     private let onCloseHUD: (() -> Void)?
     private let onCaptureFrame: (() -> Void)?
+    private let onSelectPresenceMode: ((PresenceMode) -> Void)?
 
     public init(
         store: DuplexSessionStore,
@@ -23,7 +27,8 @@ public struct CompanionHUDView: View {
         isPushToListen: Bool = false,
         onOpenMainWindow: @escaping () -> Void,
         onCloseHUD: (() -> Void)? = nil,
-        onCaptureFrame: (() -> Void)? = nil
+        onCaptureFrame: (() -> Void)? = nil,
+        onSelectPresenceMode: ((PresenceMode) -> Void)? = nil
     ) {
         self.store = store
         self._isExpanded = isExpanded
@@ -31,15 +36,23 @@ public struct CompanionHUDView: View {
         self.onOpenMainWindow = onOpenMainWindow
         self.onCloseHUD = onCloseHUD
         self.onCaptureFrame = onCaptureFrame
+        self.onSelectPresenceMode = onSelectPresenceMode
     }
 
-    private var activeLiveChannels: [CaptureChannel] {
-        guard store.isLiveNonEnded, store.lifecycle == .active else { return [] }
+    static func activeCaptureChannels(for store: DuplexSessionStore) -> [CaptureChannel] {
+        guard store.isActivelyCapturing else { return [] }
         var channels: [CaptureChannel] = []
         if store.hardwareCapture.micCapturing { channels.append(.microphone) }
         if store.hardwareCapture.cameraSending { channels.append(.camera) }
-        if store.hardwareCapture.screenSending || store.l1VisionStatus?.isModelSeeingFrames == true { channels.append(.screen) }
+        if store.hardwareCapture.screenSending || store.l1VisionStatus?.isModelSeeingFrames == true {
+            channels.append(.screen)
+        }
+        if store.hardwareCapture.systemAudioCapturing { channels.append(.systemAudio) }
         return channels
+    }
+
+    private var activeCaptureChannels: [CaptureChannel] {
+        Self.activeCaptureChannels(for: store)
     }
 
     private var latestSubtitle: String {
@@ -50,13 +63,46 @@ public struct CompanionHUDView: View {
     }
 
     private var idleStatusText: String {
+        if store.requiresManualPresenceResume { return "需手动继续" }
+        if store.isYieldedForAudioContention { return "已退让静音" }
         switch store.bundleState {
-        case .loaded: "已就绪"
-        case .loading: "加载中"
-        case .unloading: "释放中"
-        case .failed, .quarantined: "需处理"
-        case .unloaded: "未加载"
+        case .loaded: return RuntimeCopy.presenceModeTitle(store.presenceMode)
+        case .loading: return "加载中"
+        case .unloading: return "释放中"
+        case .failed, .quarantined: return "需处理"
+        case .unloaded: return "未加载"
         }
+    }
+
+    private var collapsedPresenceTitle: String {
+        if store.pushToTalk.isActive { return "按住说话" }
+        if store.requiresManualPresenceResume { return "已暂停" }
+        if store.isYieldedForAudioContention { return "已退让静音" }
+        return RuntimeCopy.presenceModeTitle(store.presenceMode)
+    }
+
+    private var presenceDotColor: Color {
+        if store.requiresManualPresenceResume { return theme.amber }
+        if store.isYieldedForAudioContention { return theme.ink3 }
+        switch store.presenceMode {
+        case .continuousAmbient, .wake:
+            return store.isModelLoaded ? theme.jade : theme.ink3
+        case .standby:
+            return theme.ink3
+        }
+    }
+
+    private var isPresenceBlocked: Bool {
+        store.isScreenLocked || store.isAppLocked || store.currentPressure == .critical
+    }
+
+    private var presenceModeBinding: Binding<PresenceMode> {
+        Binding(
+            get: { store.presenceMode },
+            set: { next in
+                applyPresenceMode(next)
+            }
+        )
     }
 
     public var body: some View {
@@ -66,15 +112,50 @@ public struct CompanionHUDView: View {
         .onChange(of: store.lifecycle) { _, _ in
             hudNotice = nil
         }
+        .onChange(of: store.presenceMode) { _, mode in
+            if mode != .standby {
+                modeBeforeQuickMute = mode
+            }
+        }
     }
 
-    /// Clicking the capsule body expands it; only "open main window" stays as a separate control.
+    /// Clicking the capsule body expands it; quick mute / return prompt / open main window stay crisp and compact.
     private var collapsedCapsule: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Button { isExpanded = true } label: { collapsedStatus }
                 .buttonStyle(.plain)
                 .help("展开伴侣浮条")
                 .accessibilityLabel("展开伴侣浮条")
+
+            if store.isLiveNonEnded {
+                if !isPushToListen {
+                    Button { store.setMicMuted(store.micOn) } label: {
+                        Label(store.micOn ? "静音" : "取消静音", systemImage: store.micOn ? "mic" : "mic.slash.fill")
+                            .labelStyle(.iconOnly)
+                            .foregroundStyle(store.micOn ? theme.ink2 : theme.amber)
+                    }
+                    .minicpmIconButton()
+                    .help(store.micOn ? "静音麦克风" : "取消静音")
+                }
+            } else if let prompt = store.pendingAmbientReturnPrompt {
+                Button(prompt.actionLabel) {
+                    confirmAmbientReturn()
+                }
+                .minicpmProminentPill()
+                .help(prompt.headline)
+            } else if !store.requiresManualPresenceResume {
+                Button {
+                    toggleIdleQuickMute()
+                } label: {
+                    let isMutedStandby = store.presenceMode == .standby
+                    Label(isMutedStandby ? "恢复监听" : "一键静音", systemImage: isMutedStandby ? "mic.slash.fill" : "mic")
+                        .labelStyle(.iconOnly)
+                        .foregroundStyle(isMutedStandby ? theme.ink3 : theme.jade)
+                }
+                .minicpmIconButton()
+                .disabled(isPresenceBlocked)
+                .help(store.presenceMode == .standby ? "恢复\(RuntimeCopy.presenceModeTitle(modeBeforeQuickMute))" : "一键静音（切至静默待命）")
+            }
 
             Button("打开主对话窗", systemImage: "arrow.up.left.and.arrow.down.right", action: onOpenMainWindow)
                 .minicpmIconButton()
@@ -83,29 +164,30 @@ public struct CompanionHUDView: View {
         .controlSize(.small)
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: .capsule)
-        .overlay {
-            Capsule()
-                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
-                .allowsHitTesting(false)
-        }
+        // Border-free macOS 26+ Liquid Glass: no outer strokeBorder overlay; L1 uses interior cinnabar pill.
+        .glassEffect(.regular, in: .capsule)
         .fixedSize(horizontal: true, vertical: true)
     }
 
     private var collapsedStatus: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             if store.isLiveNonEnded {
-                LiveTurnBadge(store: store, showsCaptureDot: activeLiveChannels.isEmpty)
-                L1CapturePill(channels: activeLiveChannels)
+                LiveTurnBadge(store: store, showsCaptureDot: activeCaptureChannels.isEmpty)
+                L1CapturePill(channels: activeCaptureChannels)
                 LiveWaveformStrip(store: store, style: .compact)
                     .frame(width: 78)
             } else {
                 BrandMark()
                     .frame(width: 14, height: 14)
-                StatusDot(store.isModelLoaded ? theme.jade : theme.ink3)
-                Text(idleStatusText)
+                if !activeCaptureChannels.isEmpty {
+                    L1CapturePill(channels: activeCaptureChannels)
+                } else {
+                    StatusDot(presenceDotColor)
+                }
+                Text(collapsedPresenceTitle)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.primary)
+                    .lineLimit(1)
             }
         }
         .contentShape(.rect)
@@ -118,11 +200,21 @@ public struct CompanionHUDView: View {
                 LiveWaveformStrip(store: store, style: .regular)
                 if store.lifecycle == .paused {
                     LivePauseBanner(store: store, compact: true) { hudNotice = $0 }
+                } else if let prompt = store.pendingAmbientReturnPrompt {
+                    ambientReturnPromptRow(prompt)
                 }
                 subtitleSlot
                 liveControlsRow.drivesStackWidth()
             } else {
                 idleHeader.drivesStackWidth()
+                presenceControlsRow.drivesStackWidth()
+                if store.requiresManualPresenceResume {
+                    hardBrakeResumeRow
+                } else if let prompt = store.pendingAmbientReturnPrompt {
+                    ambientReturnPromptRow(prompt)
+                } else if store.isYieldedForAudioContention {
+                    contentionNoticeRow
+                }
                 captureActionsRow.drivesStackWidth()
             }
             hudNoticeRow
@@ -130,18 +222,20 @@ public struct CompanionHUDView: View {
         .controlSize(.small)
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(.ultraThinMaterial, in: .rect(cornerRadius: 18, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
-                .allowsHitTesting(false)
-        }
+        // Border-free macOS 26+ Liquid Glass: no outer strokeBorder overlay; L1 uses interior cinnabar pill & End button.
+        .glassEffect(.regular, in: .rect(cornerRadius: 18, style: .continuous))
     }
 
     private var liveBoundHeader: some View {
         HStack(spacing: 8) {
-            LiveTurnBadge(store: store, showsCaptureDot: activeLiveChannels.isEmpty)
-            L1CapturePill(channels: activeLiveChannels)
+            LiveTurnBadge(store: store, showsCaptureDot: activeCaptureChannels.isEmpty)
+            L1CapturePill(channels: activeCaptureChannels)
+            if store.liveSessionKind == .ambientListening {
+                Text(RuntimeCopy.presenceModeTitle(.continuousAmbient))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+            }
             Spacer(minLength: 4)
             windowChromeButtons
         }
@@ -151,8 +245,12 @@ public struct CompanionHUDView: View {
         HStack(spacing: 8) {
             BrandMark()
                 .frame(width: 15, height: 15)
-            StatusDot(store.isModelLoaded ? theme.jade : theme.ink3)
-            Text("Sideband")
+            if !activeCaptureChannels.isEmpty {
+                L1CapturePill(channels: activeCaptureChannels)
+            } else {
+                StatusDot(presenceDotColor)
+            }
+            Text(RuntimeCopy.brandName)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
@@ -160,10 +258,108 @@ public struct CompanionHUDView: View {
             Text("· \(idleStatusText)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
                 .fixedSize()
             Spacer(minLength: 4)
             windowChromeButtons
         }
+    }
+
+    private var presenceControlsRow: some View {
+        HStack(spacing: 6) {
+            Picker("在场模式", selection: presenceModeBinding) {
+                ForEach(PresenceMode.allCases) { mode in
+                    Text(RuntimeCopy.presenceModeTitle(mode)).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .disabled(isPresenceBlocked || store.requiresManualPresenceResume)
+            .help(RuntimeCopy.presenceModeSubtitle(store.presenceMode))
+
+            Button {
+                toggleIdleQuickMute()
+            } label: {
+                let isMutedStandby = store.presenceMode == .standby
+                Label(isMutedStandby ? "恢复监听" : "一键静音", systemImage: isMutedStandby ? "mic.slash.fill" : "mic")
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(isMutedStandby ? theme.amber : theme.ink)
+            }
+            .minicpmSecondaryPill()
+            .disabled(isPresenceBlocked || store.requiresManualPresenceResume)
+            .help(store.presenceMode == .standby ? "恢复\(RuntimeCopy.presenceModeTitle(modeBeforeQuickMute))" : "一键静音（切至静默待命）")
+        }
+    }
+
+    private var hardBrakeResumeRow: some View {
+        let message = store.stepDownReason.map(RuntimeCopy.stepDownMessage)
+            ?? "已暂停监听，请由你手动确认后再继续。"
+        let actionTitle = store.stepDownReason == .headphoneUnplugged ? "外放继续" : "继续"
+
+        return HStack(spacing: 8) {
+            Image(systemName: "pause.circle.fill")
+                .foregroundStyle(theme.amber)
+            Text(message)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button(isResumingHardBrake ? "恢复中…" : actionTitle) {
+                guard !isResumingHardBrake else { return }
+                isResumingHardBrake = true
+                runHUDAction {
+                    defer { isResumingHardBrake = false }
+                    try await store.confirmResumePresenceAfterHardBrake()
+                }
+            }
+            .minicpmProminentPill()
+            .disabled(isResumingHardBrake || isPresenceBlocked)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(theme.amberSoft, in: .rect(cornerRadius: 10, style: .continuous))
+    }
+
+    private func ambientReturnPromptRow(_ prompt: AmbientReturnPrompt) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "waveform")
+                .font(.caption2)
+                .foregroundStyle(theme.jade)
+            Text(prompt.headline)
+                .font(.caption2)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button(prompt.actionLabel) {
+                confirmAmbientReturn()
+            }
+            .minicpmProminentPill()
+            Button("关闭提示", systemImage: "xmark") {
+                store.dismissAmbientReturnPrompt()
+            }
+            .minicpmIconButton()
+            .help("稍后再说")
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(theme.jadeSoft.opacity(0.8), in: .rect(cornerRadius: 10, style: .continuous))
+    }
+
+    private var contentionNoticeRow: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "speaker.slash")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(RuntimeCopy.stepDownMessage(.audioContention(source: store.audioContentionSource)))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(.primary.opacity(0.05), in: .rect(cornerRadius: 8, style: .continuous))
     }
 
     @ViewBuilder
@@ -192,7 +388,7 @@ public struct CompanionHUDView: View {
                 Label("实时", systemImage: "waveform")
             }
             .minicpmProminentPill()
-            .disabled(!store.capabilities.allows(.liveVoice) || !store.isModelLoaded)
+            .disabled(!store.capabilities.allows(.liveVoice) || !store.isModelLoaded || isPresenceBlocked)
             .help(store.isModelLoaded ? "开始实时语音通话" : "请先在主窗载入支持实时语音的模型")
 
             if let onCaptureFrame {
@@ -201,15 +397,17 @@ public struct CompanionHUDView: View {
                 }
                 .minicpmSecondaryPill()
                 .disabled(store.isGeneratingTurn)
-                .help("截取当前画面并交付主窗当前对话")
+                .help("截取当前画面并交付主窗当前对话或今日伴随流")
             }
-
         }
     }
 
     private var subtitleSlot: some View {
         HStack(alignment: .top, spacing: 6) {
-            Text("Sideband").font(.caption2.weight(.semibold)).foregroundStyle(theme.jade).padding(.top, 1)
+            Text(RuntimeCopy.brandName)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(theme.jade)
+                .padding(.top, 1)
             Text(latestSubtitle)
                 .font(.callout)
                 .foregroundStyle(.primary)
@@ -287,6 +485,38 @@ public struct CompanionHUDView: View {
                 }
                 .buttonStyle(.plain).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private func applyPresenceMode(_ mode: PresenceMode) {
+        hudNotice = nil
+        if mode != .standby {
+            modeBeforeQuickMute = mode
+        }
+        if let onSelectPresenceMode {
+            onSelectPresenceMode(mode)
+        } else {
+            store.setPresenceMode(mode)
+        }
+    }
+
+    private func toggleIdleQuickMute() {
+        guard !isPresenceBlocked, !store.requiresManualPresenceResume else { return }
+        if store.presenceMode == .standby {
+            let target = modeBeforeQuickMute == .standby ? .continuousAmbient : modeBeforeQuickMute
+            applyPresenceMode(target)
+        } else {
+            modeBeforeQuickMute = store.presenceMode
+            applyPresenceMode(.standby)
+        }
+    }
+
+    private func confirmAmbientReturn() {
+        hudNotice = nil
+        do {
+            try store.confirmReturnToContinuousAmbient()
+        } catch {
+            hudNotice = error.localizedDescription
         }
     }
 
