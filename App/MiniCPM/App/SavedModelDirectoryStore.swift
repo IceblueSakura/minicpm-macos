@@ -18,8 +18,9 @@ enum SavedModelDirectoryError: LocalizedError {
     }
 }
 
-/// Persists app-scope security-scoped bookmarks for the last validated local model folder (A3).
-/// Cross-relaunch handoff to the inherited-sandbox Helper must be verified on signed builds [待实测].
+/// Persists bookmarks for the last validated local model folder (A3).
+/// Non-sandbox Hardened Runtime builds store plain bookmarks (with fallback resolution for legacy
+/// security-scoped bookmarks), while sandboxed builds retain read-only app-scope bookmarks.
 @MainActor
 @Observable
 final class SavedModelDirectoryStore {
@@ -27,6 +28,10 @@ final class SavedModelDirectoryStore {
         static let bookmark = "minicpm.savedModelDirectory.bookmark"
         static let folderName = "minicpm.savedModelDirectory.folderName"
         static let modelFilename = "minicpm.savedModelDirectory.modelFilename"
+    }
+
+    private static var isAppSandboxed: Bool {
+        ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
     }
 
     private let defaults: UserDefaults?
@@ -43,15 +48,18 @@ final class SavedModelDirectoryStore {
     }
 
     func createBookmarkData(for directoryURL: URL) throws -> Data {
-        do {
-            return try directoryURL.bookmarkData(
-                options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
-                includingResourceValuesForKeys: nil,
-                relativeTo: nil
-            )
-        } catch {
-            return try directoryURL.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        if Self.isAppSandboxed {
+            do {
+                return try directoryURL.bookmarkData(
+                    options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
+                    includingResourceValuesForKeys: nil,
+                    relativeTo: nil
+                )
+            } catch {
+                // Fall back to a plain bookmark if security-scoped creation is unavailable.
+            }
         }
+        return try directoryURL.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
     }
 
     func save(bookmarkData: Data, directoryURL: URL, modelFilename: String) {
@@ -75,9 +83,20 @@ final class SavedModelDirectoryStore {
             clear()
             throw SavedModelDirectoryError.staleBookmark
         }
-        guard url.startAccessingSecurityScopedResource() else {
-            clear()
-            throw SavedModelDirectoryError.staleBookmark
+        let startedScope = url.startAccessingSecurityScopedResource()
+        if Self.isAppSandboxed {
+            guard startedScope else {
+                clear()
+                throw SavedModelDirectoryError.staleBookmark
+            }
+        } else {
+            let isReadableDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+                && FileManager.default.isReadableFile(atPath: url.path)
+            guard isReadableDirectory else {
+                if startedScope { url.stopAccessingSecurityScopedResource() }
+                clear()
+                throw SavedModelDirectoryError.staleBookmark
+            }
         }
         if stale, let filename = savedInfo?.modelFilename, let refreshed = try? createBookmarkData(for: url) {
             save(bookmarkData: refreshed, directoryURL: url, modelFilename: filename)
@@ -95,8 +114,19 @@ final class SavedModelDirectoryStore {
     }
 
     private func resolve(_ data: Data, stale: inout Bool) throws -> URL {
-        try URL(resolvingBookmarkData: data, options: [.withSecurityScope, .withoutUI, .withoutMounting],
-                relativeTo: nil, bookmarkDataIsStale: &stale)
+        let primaryOptions: URL.BookmarkResolutionOptions = Self.isAppSandboxed
+            ? [.withSecurityScope, .withoutUI, .withoutMounting]
+            : [.withoutUI, .withoutMounting]
+        let fallbackOptions: URL.BookmarkResolutionOptions = Self.isAppSandboxed
+            ? [.withoutUI, .withoutMounting]
+            : [.withSecurityScope, .withoutUI, .withoutMounting]
+        do {
+            return try URL(resolvingBookmarkData: data, options: primaryOptions,
+                           relativeTo: nil, bookmarkDataIsStale: &stale)
+        } catch {
+            return try URL(resolvingBookmarkData: data, options: fallbackOptions,
+                           relativeTo: nil, bookmarkDataIsStale: &stale)
+        }
     }
 
     func clear() {

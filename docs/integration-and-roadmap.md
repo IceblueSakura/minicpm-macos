@@ -29,7 +29,7 @@
 flowchart LR
     DESIGN["minicpm-design\n产品规格 · I1–I12 / L1–L5\n1,600 组 OKLCH 门禁 Tokens"] -->|"scripts/sync-tokens.sh\n单向导出 Colors.xcassets"| MAC["minicpm-macos\nSidelamp macOS 27 原生桌面壳\n单一 SwiftUI 渲染 · 双轨实机联调"]
     OMNI["omni-duplex (2073c3b)\n锁定 llama.cpp-omni 7bee433\nMiniCPM-o 全双工与 TLA+ 内核"] == "vendor/omni-duplex\nSubmodule" ==> MAC
-    LCPP["tc-mb/llama.cpp-omni (34b4b36)\nLES MiniCPM5 / V 4.7 / OCR"] -.->|"独立 TurnBased Helper 演进"| MAC
+    LCPP["tc-mb/llama.cpp-omni (7bee433 · tag b301)\n已内置 LES MiniCPM5 / V 4.7 / OCR"] -.->|"独立 TurnBased Helper 演进"| MAC
     MAC -.->|"真实集成痛点登记至\n第 4 节反馈台账"| OMNI
 ```
 
@@ -46,7 +46,7 @@ flowchart LR
 | **DTCG 3 表面 × 4 强调色 / 字体 / 品牌波形** | `MiniCPMDesign`、`FontRegistry`、`WrappingFlowLayout` | **已真机闭环** | 1,600 组门禁同步就绪；系统与模型强调色正交解耦（零私有键探测）；正文使用 macOS 原生无衬线/衬线/本机字体；空态人设条支持自适应居中折行 |
 | **每会话 Workspace / 宏观流图 / 7 秒撤销** | `ConversationPersistenceStore`、`ConversationSidebarView` | **已真机闭环** | 独立目录持久化、多段通话互不覆盖、`I5` 临时旁路、`I9` 7 秒撤销与存储管理已实机验证 |
 | **音频 AEC / `L3` 路由暂停 / 双轨录播 / 离线转写** | `MiniCPMMacMedia` | **部分闭环** | `VoiceProcessingIO` 9 声道混缩修复、`L3` 路由与双轨回放已通过测试；真实权重下中文离线 `SpeechAnalyzer` **[待实测]** |
-| **`MiniCPM-o` 全双工 `OmniDuplexAdapter`** | `OmniDuplexAdapter.swift` | **接口就绪（真机权重待测）** | 已接入 `E1` 多切片 / `E2` 换音色 / `VisionPolicy`；打包沙盒 `inherit` entitlement 冲突待按 Spike 1 拆分 |
+| **`MiniCPM-o` 全双工 `OmniDuplexAdapter`** | `OmniDuplexAdapter.swift` | **接口就绪（非沙盒打包已旁路，真机权重待测）** | 已接入 `E1` 多切片 / `E2` 换音色 / `VisionPolicy`；宿主侧已落地 `MiniCPMHelper.entitlements` + 非沙盒 `modelPath` 加载（`FB-05` 宿主旁路就绪，上游 CMake 拆分待跟进） |
 | **非 Omni 多模型库（`MiniCPM5` / `V 4.7` / `OCR` / `SALA`）** | `ModelCatalog`、`ModelSettingsPage`、`⌘K` | **UI 就位（真实 TurnBased Helper 悬空）** | 模型库按实际引擎能力区分可用与暂未开放状态；`MiniCPM-SALA 9B` 标注 `后续版本开放`；真实推理需独立 `sidelamp-turnbased-helper` |
 | **单一伴侣双栏主窗 / HUD 骨架** | `ModelReadinessDot`、`LiveConversationTimeline`、`LiveWorkspaceView`、`CompanionHUDView` | **基础骨架就绪（待补齐新定版交互与自动派发）** | 顶栏采用单个 `ModelReadinessDot`（`⌘K` 切模）、实时陪伴态与两行实时控制条骨架已就绪；尚待按新定版补齐置顶「今日伴随流」、默认可见的轻盈单行折叠专才派发行、三档在场切换及按需浮现 HUD；待挂载卡片组件位于 `ReviewCardComponents.swift` |
 | **极简双栏主窗 + `⌥⌘P` 诊断与性能窗** | `MacMainWindowView`、`PerformanceMonitorView` | **已真机闭环** | 主窗无右侧 `.inspector`；工具栏与菜单栏统一使用指针负载仪表 `LoadGaugeSymbol`；`⌥⌘P` 导出真实 3 文件脱敏诊断目录（`hardware-signature.json`、`runtime-timings.json`、`engine-counters-sanitized.log`） |
@@ -58,12 +58,12 @@ flowchart LR
 
 ## 3. 核查确认的双引擎工程决策与 Spike 1–5 准入路径
 
-经对照 `omni-duplex`（`2073c3b`）与 `tc-mb/llama.cpp-omni`（`34b4b36`）源码实证核实，下一阶段从“UI 悬空接线”推向完整真机运行时前须执行以下 6 项硬决策与 5 个独立探针：
+经对照 `omni-duplex`（`2073c3b`）与本机 `tc-mb/llama.cpp-omni`（`7bee433` / `tag: b301`）源码实证核实，下一阶段从“UI 悬空接线”推向完整真机运行时前须执行以下 6 项硬决策与 5 个独立探针：
 
 ### 6 项底层工程硬决策
-1. **非沙盒主应用 Helper Entitlements 拆分**：`Sidelamp` 主发行形态为非 App Sandbox 的 Developer ID 公证 DMG；`vendor/omni-duplex/macos/Helper/Helper.entitlements` 当前包含 `com.apple.security.app-sandbox = true` + `com.apple.security.inherit = true`，非沙盒父进程拉起带 `inherit` 的子进程会被 macOS `secinitd` 瞬间以 `EXC_BAD_INSTRUCTION` 拒杀。面向 DMG 分发时须拆分为非沙盒 Hardened Runtime profile（见反馈 `FB-05`）。
-2. **双独立 Helper 进程隔离**：`omni-duplex` 强制钉死上游 `7bee433`，而 `MiniCPM5` LES、`MiniCPM-V 4.7`、`MiniCPM-OCR 1.0` 位于 `tc-mb/llama.cpp-omni` `34b4b36`。两版 `libllama` / `libggml` C++ 符号已分叉，宿主必须以双独立常驻 Helper（`omni-duplex-helper` 与 `sidelamp-turnbased-helper`）+ 宿主 `I4` 排空仲裁隔离加载与崩溃（`I6`），绝不静态混链。
-3. **LES 原生红利与 `--thinking keep` 模板守卫**：`sidelamp-turnbased-helper` 应直接开启 `LLAMA_MOE_F_NOCACHE=auto`、回合末调用 `park_expert_memory()` 归还物理页，并通过 `llama_moe_experts_geometry_from_file()` / `counters_snapshot()` 获取真实 UMA 拟合与 LES 统计；打包/加载 `MiniCPM5` 须统一使用 `--thinking keep`（或由宿主拼接前缀），避免 `convert_les_gguf.py` 默认 `--thinking off` 焊死 `<think>` 切换。
+1. **非沙盒主应用 Helper Entitlements 拆分**：`Sidelamp` 主发行形态为非 App Sandbox 的 Developer ID 公证 DMG；`vendor/omni-duplex/macos/Helper/Helper.entitlements` 当前包含 `com.apple.security.app-sandbox = true` + `com.apple.security.inherit = true`，非沙盒父进程拉起带 `inherit` 的子进程会被 macOS `secinitd` 瞬间以 `EXC_BAD_INSTRUCTION` 拒杀。本仓已在宿主侧落地非沙盒 Hardened Runtime 旁路（`App/MiniCPM.entitlements` 去沙盒 + `App/MiniCPMHelper.entitlements` 空字典 + `scripts/build-signed-app.sh` 暂存期省略 `-DAPP_HELPER_IDENTIFIER` 并以空字典重签 + `OmniDuplexAdapter` 非沙盒走 `modelPath`），同时保持对上游 `omni-duplex` CMake 打包配置拆分的反馈诉求（见反馈 `FB-05`）。
+2. **双独立 Helper 进程隔离**：经源码核实，`omni-duplex` 锁定的 `tc-mb/llama.cpp-omni` `7bee433`（`tag: b301`）**已内置** `MiniCPM-V 4.7`、`MiniCPM-OCR 1.0`（`PROJECTOR_TYPE_MINICPM_OCR_1_0`）与 `MiniCPM5` MoE LES（`llama_moe_experts_geometry_from_file()`、`llama_moe_park_expert_memory()`、`LLAMA_MOE_F_NOCACHE=auto`、`convert_les_gguf.py --thinking keep`），无需另拉分叉仓库即可推进 Spike 1。但因 `omni-duplex` 通过 CMake 源码覆层（`staged-omni-source.cmake`）深度定制全双工管线且后续上游版本仍会独立演进，宿主仍必须维持双独立常驻 Helper（`omni-duplex-helper` 与独立静态链接或私有 rpath 的 `sidelamp-turnbased-helper`）+ 宿主 `I4` 排空仲裁隔离加载、崩溃（`I6`）与 UMA 归因，绝不静态混链或混放冲突 dylib。
+3. **LES 原生红利与 `--thinking keep` 模板守卫**：`sidelamp-turnbased-helper` 应直接开启 `LLAMA_MOE_F_NOCACHE=auto`、回合末调用已导出的 C API `llama_moe_park_expert_memory()` 归还物理页，并通过 `llama_moe_experts_geometry_from_file()` 获取真实 UMA 拟合几何；需注意 `7bee433` 中 `llama_moe_slot_runtime::counters_snapshot()` 目前仍为 C++ 内部符号（尚未导出至 `include/llama.h`），在上游补齐 C API 前 LES 命中率/I/O 指标按遥测诚实原则省略、绝不补 `0`。打包/加载 `MiniCPM5` 须统一使用 `--thinking keep`（或由宿主拼接前缀），避免 `convert_les_gguf.py` 默认 `--thinking off` 焊死 `<think>` 切换。
 4. **`MiniCPM-OCR 1.0` 与 Apple `Vision` 协同分工**：`MiniCPM-OCR` 为自回归生成式 VLM，不直接产出像素坐标框或传统 OCR 置信度——图像脱敏遮罩先走 Apple `Vision` 零冷启快路径；表格/数值低把握琥珀标黄由 `sidelamp-turnbased-helper` 采样循环记录数字 span 的最小 softmax 概率元数据实现。
 5. **自定义参考音色特征提取路线**：`od_bundle_set_voice` 换裸 WAV 不生成 Token2Wav `prompt_cache.gguf` / `PromptBundle`；短期先支持预置音色与离线音色包，任意用户录音即时克隆需迁移特征提取子图至 C++/GGUF（见反馈 `FB-06`）。
 6. **全双工三路混音、5 分钟滑窗停顿（`P1-4`）与同模型预填**：开启共听时由 `MiniCPMMacMedia` 并行留存多路原声供 `I9` 落盘，内存混音后送入 `pushUnit`；默认 `4096` 窗口约第 290 单元触发 `~6.567 s` 因果重算停顿及 `F1-4` 前置图文交接策略须通过独立探针压低至流畅体感。
@@ -98,5 +98,5 @@ flowchart LR
 | `FB-02` | `⌥⌘P` 统一内存地图展示 | 验证仅拿到单一 `helper_footprint_bytes` 总数是否足够解释 32 GiB+ 下“LLM / KV / 编码器 / 声码器”各自占比 | 若调优需要分项对比，评估按需接口上报各活跃组件估计或实测常驻字节数（缺失仍省略） | `F0-3` / `P1-1` | 待实测评估 |
 | `FB-03` | 多模型切换 + 首音与长会话体感 | 测量 `ModelBundle` 切换与 `first_pcm_s ~1.80 s`、以及 `4096` 窗口约第 290 单元 `~6.567 s` 滑窗停顿的实际影响 | 依据实测裁决优先推进 `P0-1`（流式切片降首音）、`F1-4` 还是 `P1-4`（`PruneKv` 滑窗水位/后台重算） | `P0-1` / `F1-4` / `P1-4` | 待实测裁决 |
 | `FB-04` | 同对话先图文铺垫，再切实时通话 | `MiniCPM-o` 需支持先发文字/图片后再将历史原序无损预填进全双工 KV | 补齐 `F1-4` 同权重单工 `TurnBasedSession` 及上下文预填 RPC；未就绪前首期走文本摘要 + 首帧 `kind=4` | `F1-4` | 待引擎实现 |
-| `FB-05` | 非沙盒公证 DMG 拉起 Helper | 当前 `Helper.entitlements` 写死 `app-sandbox` + `inherit`，非沙盒主应用启动会被内核 `EXC_BAD_INSTRUCTION` 拒杀 | 在 `omni-duplex` CMake 打包配置拆分非沙盒 Hardened Runtime Helper signature profile（与沙盒 App 商店模式解耦） | Spike 1 阻塞项 | 待修改 |
+| `FB-05` | 非沙盒公证 DMG 拉起 Helper | 当前 `Helper.entitlements` 写死 `app-sandbox` + `inherit`，非沙盒主应用启动会被内核 `EXC_BAD_INSTRUCTION` 拒杀 | 在 `omni-duplex` CMake 打包配置拆分非沙盒 Hardened Runtime Helper signature profile（与沙盒 App 商店模式解耦）；本仓已通过 `App/MiniCPMHelper.entitlements`、`build-signed-app.sh` 省略 `-DAPP_HELPER_IDENTIFIER` 重签及 `OmniDuplexAdapter` 非沙盒 `modelPath` 旁路解除阻塞 | Spike 1 阻塞项 | 宿主已旁路（上游待拆分） |
 | `FB-06` | 自定义参考音色录制/导入任意 WAV | 仅替换裸 WAV 不生成 Token2Wav `PromptBundle`，合成仍退回默认音色声纹；当前提取脚本停留在 Python `pyt2w` | 评估将 CAMPPlus + SpeechTokenizer + Mel 特征提取子图迁移至 C++/GGUF 并入 `od_bundle_set_voice` | `F1-2` 扩展 | 待排期 |

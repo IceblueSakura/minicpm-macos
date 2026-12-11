@@ -50,10 +50,25 @@ public final class OmniDuplexAdapter: AssistantRuntime {
             forwardPressure(level)
         }
     }
+    private enum BundleLoadSource {
+        case directModelPath(URL)
+        case securityScopedDirectory(bookmark: ResidentHelperHost.ModelDirectoryBookmark, filename: String)
+    }
+
+    private struct PendingBundleLoad {
+        let source: BundleLoadSource
+        let referenceAudio: URL
+        let options: ResidentHelperHost.BundleLoadOptions
+    }
+
+    private static var isAppSandboxed: Bool {
+        ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
+    }
+
     private let log = Logger(subsystem: "MiniCPM", category: "OmniDuplexAdapter")
     private var acceptsSessionControls = false
     private var activeSessionID: String?
-    private var pendingLoad: (ResidentHelperHost.ModelDirectoryBookmark, String, URL, ResidentHelperHost.BundleLoadOptions)?
+    private var pendingLoad: PendingBundleLoad?
     private var pendingHasVisionWeights: Bool?
     private var loadedHasVisionWeights: Bool?
     private var pendingVoice: (displayName: String, completion: CheckedContinuation<Void, any Error>)?
@@ -89,8 +104,8 @@ public final class OmniDuplexAdapter: AssistantRuntime {
     }
 
     public func loadBundle(_ request: BundleLoadRequest) async throws {
-        // Release the App's Powerbox grant before launching/sending to the Helper.
-        let (bookmark, hasVisionWeights): (ResidentHelperHost.ModelDirectoryBookmark, Bool) = try {
+        // Release the App's security-scoped grant before launching/sending to the Helper.
+        let (source, hasVisionWeights): (BundleLoadSource, Bool) = try {
             defer { request.directoryURL.stopAccessingSecurityScopedResource() }
             let validation = try Self.validateOmniDirectory(request.directoryURL)
             guard validation.modelFilename == request.modelFilename else {
@@ -99,22 +114,37 @@ public final class OmniDuplexAdapter: AssistantRuntime {
             guard !request.enableVision || validation.hasVisionWeights else {
                 throw AdapterError.invalidModelDirectory("要启用视觉，请补齐 vision/MiniCPM-o-4_5-vision-F16.gguf。")
             }
-            return (try ResidentHelperHost.ModelDirectoryBookmark(selectedDirectory: request.directoryURL),
-                    validation.hasVisionWeights)
+            if Self.isAppSandboxed {
+                let bookmark = try ResidentHelperHost.ModelDirectoryBookmark(selectedDirectory: request.directoryURL)
+                return (.securityScopedDirectory(bookmark: bookmark, filename: request.modelFilename),
+                        validation.hasVisionWeights)
+            }
+            let modelURL = request.directoryURL.appendingPathComponent(request.modelFilename).standardizedFileURL
+            return (.directModelPath(modelURL), validation.hasVisionWeights)
         }()
         guard let voice = Bundle.main.url(forResource: "default_ref_audio", withExtension: "wav") else { throw AdapterError.missingReferenceAudio }
         guard let ctx = Int32(exactly: request.params.nCtx), let gpu = Int32(exactly: request.params.nGpuLayers) else { throw AdapterError.invalidTuning }
         let options = ResidentHelperHost.BundleLoadOptions(nCtx: ctx, nGpuLayers: gpu, enableVision: request.enableVision)
+        let load = PendingBundleLoad(source: source, referenceAudio: voice, options: options)
         pendingHasVisionWeights = hasVisionWeights
         if host.processID != nil {
-            try host.loadBundle(modelDirectory: bookmark, modelFilename: request.modelFilename, referenceAudio: voice, options: options)
+            try sendLoadBundle(load)
         } else {
             let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/omni-duplex-helper")
             guard FileManager.default.isExecutableFile(atPath: helper.path) else { throw AdapterError.missingHelperExecutable }
             try host.launch(executable: helper, log: .nullDevice, operationTimeout: 60)
-            pendingLoad = (bookmark, request.modelFilename, voice, options)
+            pendingLoad = load
         }
         activeModelName = request.modelFilename
+    }
+
+    private func sendLoadBundle(_ load: PendingBundleLoad) throws {
+        switch load.source {
+        case .directModelPath(let modelURL):
+            try host.loadBundle(modelPath: modelURL, referenceAudio: load.referenceAudio, options: load.options)
+        case .securityScopedDirectory(let bookmark, let filename):
+            try host.loadBundle(modelDirectory: bookmark, modelFilename: filename, referenceAudio: load.referenceAudio, options: load.options)
+        }
     }
 
     public func unloadBundle() async throws {
@@ -296,9 +326,9 @@ public final class OmniDuplexAdapter: AssistantRuntime {
     private func handleControl(_ control: ResidentHelperHost.ControlEvent, event: ResidentHelperHost.Event) {
         switch control {
         case .hello:
-            guard let (bookmark, filename, voice, options) = pendingLoad else { return }
+            guard let load = pendingLoad else { return }
             pendingLoad = nil
-            do { try host.loadBundle(modelDirectory: bookmark, modelFilename: filename, referenceAudio: voice, options: options) }
+            do { try sendLoadBundle(load) }
             catch { onEvent?(.faulted(quarantined: false, reason: error.localizedDescription)) }
         case .bundleLoading(let stage, let progress): onEvent?(.bundleLoading(stage: stage, progress: progress))
         case .bundleReady(let bytes):
