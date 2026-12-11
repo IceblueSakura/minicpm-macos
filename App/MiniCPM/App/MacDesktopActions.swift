@@ -131,10 +131,10 @@ enum MacDesktopActions {
             panel.begin { continuation.resume(returning: $0) }
         }
         guard response == .OK, let directory = panel.url else { return nil }
-        if store.runtime is OmniDuplexAdapter {
+        if let importRuntime = store.runtime as? any ModelImportRuntime {
             let validation: OmniModelDirectoryValidation
             do {
-                validation = try OmniDuplexAdapter.validateOmniDirectory(directory)
+                validation = try importRuntime.validateOmniModelDirectory(directory)
             } catch {
                 directory.stopAccessingSecurityScopedResource()
                 return error.localizedDescription
@@ -166,7 +166,7 @@ enum MacDesktopActions {
 
     @MainActor
     static func loadSavedDirectory(store: DuplexSessionStore, savedStore: SavedModelDirectoryStore) async -> String? {
-        guard store.runtime is OmniDuplexAdapter else {
+        guard let importRuntime = store.runtime as? any ModelImportRuntime else {
             return "当前版本暂不支持载入已保存目录。"
         }
         let directory: URL
@@ -177,7 +177,7 @@ enum MacDesktopActions {
         }
         let validation: OmniModelDirectoryValidation
         do {
-            validation = try OmniDuplexAdapter.validateOmniDirectory(directory)
+            validation = try importRuntime.validateOmniModelDirectory(directory)
         } catch {
             directory.stopAccessingSecurityScopedResource()
             savedStore.clear()
@@ -234,11 +234,11 @@ enum MacDesktopActions {
 
     @MainActor
     static func loadManagedModel(_ profile: ModelProfile, store: DuplexSessionStore) async -> String? {
-        guard store.runtime is OmniDuplexAdapter, profile.id == ModelCatalog.omni45.id,
+        guard let importRuntime = store.runtime as? any ModelImportRuntime, profile.id == ModelCatalog.omni45.id,
               store.selectedModel.id == profile.id, !store.isModelLoaded else { return "当前无法载入此模型。" }
         guard let directory = managedModelDirectory(for: profile) else { return "找不到已下载的模型文件夹，请重新选择。" }
         do {
-            let validated = try OmniDuplexAdapter.validateOmniDirectory(directory)
+            let validated = try importRuntime.validateOmniModelDirectory(directory)
             try await store.loadModel(.init(directoryURL: directory, modelFilename: validated.modelFilename,
                                             params: store.params, enableVision: false))
             return nil

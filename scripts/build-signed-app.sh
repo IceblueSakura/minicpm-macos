@@ -7,8 +7,8 @@ set -euo pipefail
 #
 # Usage:
 #   OMNI_SIGN_IDENTITY="<Apple Development or Developer ID identity>" bash scripts/build-signed-app.sh \
-#     [--helper /path/to/omni-duplex-helper] [--out /private/tmp/minicpm-out] \
-#     [--configuration Debug|Release] [--timestamp|--no-timestamp]
+#     [--helper /path/to/omni-duplex-helper] [--turnbased-helper /path/to/sidelamp-turnbased-helper] \
+#     [--out /private/tmp/minicpm-out] [--configuration Debug|Release] [--timestamp|--no-timestamp]
 
 REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OMNI_DIR="$REPO_ROOT/vendor/omni-duplex"
@@ -16,6 +16,7 @@ VOICE_WAV="$REPO_ROOT/App/MiniCPM/Resources/default_ref_audio.wav"
 APP_ENTITLEMENTS="$REPO_ROOT/App/MiniCPM.entitlements"
 HELPER_ENTITLEMENTS="$REPO_ROOT/App/MiniCPMHelper.entitlements"
 HELPER_PATH=""
+TURNBASED_HELPER_PATH=""
 OUT_DIR=""
 CONFIGURATION="Debug"
 TIMESTAMP_MODE="auto"
@@ -23,6 +24,7 @@ TIMESTAMP_MODE="auto"
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --helper) HELPER_PATH="$2"; shift 2 ;;
+        --turnbased-helper) TURNBASED_HELPER_PATH="$2"; shift 2 ;;
         --out) OUT_DIR="$2"; shift 2 ;;
         --configuration) CONFIGURATION="$2"; shift 2 ;;
         --timestamp) TIMESTAMP_MODE="on"; shift ;;
@@ -59,6 +61,9 @@ if [[ -z "$HELPER_PATH" ]]; then
 fi
 
 [[ -x "$HELPER_PATH" ]] || { printf 'Helper is not executable: %s\n' "$HELPER_PATH" >&2; exit 2; }
+if [[ -n "$TURNBASED_HELPER_PATH" ]]; then
+    [[ -x "$TURNBASED_HELPER_PATH" ]] || { printf 'TurnBased helper is not executable: %s\n' "$TURNBASED_HELPER_PATH" >&2; exit 2; }
+fi
 [[ -f "$VOICE_WAV" ]] || { printf 'Missing bundled reference WAV: %s\n' "$VOICE_WAV" >&2; exit 2; }
 [[ -f "$APP_ENTITLEMENTS" ]] || { printf 'Missing app entitlements: %s\n' "$APP_ENTITLEMENTS" >&2; exit 2; }
 [[ -f "$HELPER_ENTITLEMENTS" ]] || { printf 'Missing helper entitlements: %s\n' "$HELPER_ENTITLEMENTS" >&2; exit 2; }
@@ -88,6 +93,15 @@ cmake -DHELPER="$HELPER_PATH" -DSTAGE="$STAGE" \
 cp -R "$STAGE/Helpers" "$CONTENTS/"
 ditto "$STAGE/Frameworks" "$CONTENTS/Frameworks"
 
+if [[ -n "$TURNBASED_HELPER_PATH" ]]; then
+    install -m 755 "$TURNBASED_HELPER_PATH" "$CONTENTS/Helpers/sidelamp-turnbased-helper"
+    non_system_deps=$(otool -L "$CONTENTS/Helpers/sidelamp-turnbased-helper" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/System/Library/|/usr/lib/|@executable_path/|@loader_path/)' || true)
+    if [[ -n "$non_system_deps" ]]; then
+        printf 'Unexpected non-system dynamic dependencies in sidelamp-turnbased-helper:\n%s\n' "$non_system_deps" >&2
+        exit 1
+    fi
+fi
+
 if [[ "$TIMESTAMP_MODE" == "on" ]] || [[ "$TIMESTAMP_MODE" == "auto" && "$OMNI_SIGN_IDENTITY" == Developer\ ID\ Application:* ]]; then
     TIMESTAMP_FLAG="--timestamp"
 else
@@ -101,13 +115,21 @@ done
 "${SIGN[@]}" --options runtime --identifier "$WORKER_ID" \
     --entitlements "$HELPER_ENTITLEMENTS" \
     "$CONTENTS/Helpers/omni-duplex-helper"
+VERIFY_TARGETS=("$APP" "$CONTENTS/Helpers/omni-duplex-helper")
+if [[ -n "$TURNBASED_HELPER_PATH" ]]; then
+    TURNBASED_WORKER_ID="$IDENTIFIER.sidelamp-turnbased-helper"
+    "${SIGN[@]}" --options runtime --identifier "$TURNBASED_WORKER_ID" \
+        --entitlements "$HELPER_ENTITLEMENTS" \
+        "$CONTENTS/Helpers/sidelamp-turnbased-helper"
+    VERIFY_TARGETS+=("$CONTENTS/Helpers/sidelamp-turnbased-helper")
+fi
 "${SIGN[@]}" --options runtime \
     --entitlements "$APP_ENTITLEMENTS" \
     "$APP"
 
 codesign --verify --strict --deep "$APP"
 
-for target in "$APP" "$CONTENTS/Helpers/omni-duplex-helper"; do
+for target in "${VERIFY_TARGETS[@]}"; do
     entitlements_xml=$(codesign -d --entitlements - --xml "$target" 2>/dev/null || true)
     if grep -qE 'com\.apple\.security\.(app-sandbox|inherit)' <<<"$entitlements_xml"; then
         printf 'Unexpected sandbox/inherit entitlement detected on: %s\n' "$target" >&2
