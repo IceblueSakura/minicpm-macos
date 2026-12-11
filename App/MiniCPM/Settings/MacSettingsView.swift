@@ -9,7 +9,7 @@ struct MacSettingsView: View {
         case general = "通用"
         case appearance = "外观"
         case voicePersona = "声音与人设"
-        case liveSession = "实时会话"
+        case liveSession = "实时与在场"
         case models = "模型与运行"
         case privacySecurity = "隐私与安全"
         case dataSync = "数据与同步"
@@ -89,6 +89,24 @@ struct MacSettingsView: View {
         .onChange(of: prefs.iCloudSyncEnabled) { _, next in
             store.backupOn = next
         }
+        .onChange(of: prefs.proactivityLevel) { _, next in
+            store.proactivityLevel = next
+        }
+        .onChange(of: prefs.autoYieldOnMeetingContention) { _, next in
+            workspace.syncAutoYieldOnContention(next)
+        }
+        .onChange(of: prefs.audioRetentionPolicy) { _, next in
+            workspace.syncAudioRetention(next)
+        }
+        .onChange(of: prefs.idleAutoUnloadPolicy) { _, next in
+            store.idleAutoUnloadPolicy = next
+        }
+        .onChange(of: prefs.ambient24hTextRecall) { _, next in
+            store.ambient24hTextRecall = next
+        }
+        .onChange(of: prefs.syncDurableToAppleReminders) { _, next in
+            store.reminders.syncDurableToAppleReminders = next
+        }
         .onChange(of: store.idleTimeoutSeconds) { _, next in
             if prefs.idleTimeoutSeconds != next { prefs.idleTimeoutSeconds = next }
         }
@@ -128,7 +146,12 @@ struct MacSettingsView: View {
                 onReportError: { actionErrorMessage = $0 }
             )
         case .liveSession:
-            LiveSessionSettingsPage(prefs: prefs, store: store)
+            LiveSessionSettingsPage(
+                prefs: prefs,
+                store: store,
+                companion: companion,
+                workspace: workspace
+            )
         case .models:
             ModelSettingsPage(
                 prefs: prefs,
@@ -144,14 +167,17 @@ struct MacSettingsView: View {
         case .privacySecurity:
             PrivacyAndSecuritySettingsPage(
                 prefs: prefs,
-                store: store
+                store: store,
+                workspace: workspace
             )
         case .dataSync:
             DataAndSyncSettingsPage(
                 prefs: prefs,
                 store: store,
                 savedModels: savedModels,
+                workspace: workspace,
                 onDeleteConversation: { try workspace.deleteConversation($0, immediately: true) },
+                onClearAmbientStream: { try workspace.clearAmbientStream() },
                 onClearAllConversations: clearAllConversations,
                 onResetAllSettings: resetAllSettings
             )
@@ -226,6 +252,13 @@ struct MacSettingsView: View {
         store.customSystemPrompt = prefs.effectiveLiveSystemPrompt
         store.offlineMode = prefs.offlineMode
         store.backupOn = prefs.iCloudSyncEnabled
+        store.proactivityLevel = prefs.proactivityLevel
+        workspace.syncAudioRetention(prefs.audioRetentionPolicy)
+        workspace.syncAutoYieldOnContention(prefs.autoYieldOnMeetingContention)
+        store.idleAutoUnloadPolicy = prefs.idleAutoUnloadPolicy
+        store.ambient24hTextRecall = prefs.ambient24hTextRecall
+        store.reminders.syncDurableToAppleReminders = prefs.syncDurableToAppleReminders
+        store.setPresenceMode(.standby)
         store.restoreSavedTuning(preset: prefs.preset, params: prefs.tuningParams)
         companion.autoShowInBackground = prefs.autoShowCompanionInBackground
         lifecycleMonitor.preventDisplaySleep = prefs.preventDisplaySleepDuringLive

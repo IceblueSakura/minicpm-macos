@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import ApplicationServices
+import EventKit
 import MiniCPMDesign
 import MiniCPMDuplexCore
 import MiniCPMDuplexUI
@@ -11,6 +12,7 @@ struct PrivacyAndSecuritySettingsPage: View {
     @Environment(\.minicpmTheme) private var theme
     @Bindable var prefs: AppPreferences
     let store: DuplexSessionStore
+    let workspace: MacWorkspaceController
 
     @State private var previewPermissionKind: PermissionPrePromptSheet.PermissionKind?
     @State private var permissions = PermissionSnapshot()
@@ -34,6 +36,7 @@ struct PrivacyAndSecuritySettingsPage: View {
         var screen: PermissionBadge = .notRequested
         var accessibility: PermissionBadge = .notRequested
         var speech: PermissionBadge = .notRequested
+        var reminders: PermissionBadge = .notRequested
 
         static func read() -> PermissionSnapshot {
             func badge(_ status: AVAuthorizationStatus) -> PermissionBadge {
@@ -48,11 +51,18 @@ struct PrivacyAndSecuritySettingsPage: View {
             case .notDetermined: .notRequested
             default: .denied
             }
+            let reminders: PermissionBadge = switch EventKitReminderSync.currentRemindersAuthorizationStatus() {
+            case .fullAccess: .granted
+            case .notDetermined: .notRequested
+            case .writeOnly, .denied, .restricted: .denied
+            @unknown default: .notRequested
+            }
             return PermissionSnapshot(
                 microphone: badge(AVCaptureDevice.authorizationStatus(for: .audio)),
                 screen: CGPreflightScreenCaptureAccess() ? .granted : .notRequested,
                 accessibility: AXIsProcessTrusted() ? .granted : .notRequested,
-                speech: speech
+                speech: speech,
+                reminders: reminders
             )
         }
     }
@@ -100,27 +110,68 @@ struct PrivacyAndSecuritySettingsPage: View {
             }
 
             Section {
-                Toggle("新建对话默认使用临时对话", isOn: $prefs.defaultTemporary)
-                LabeledContent("通话录音") {
-                    Text("保存你和 Sideband 的声音").font(.caption).foregroundStyle(.secondary)
+                LabeledContent("持续倾听背景音频") {
+                    Text("纯内存处理 · 默认零落盘")
+                        .font(.caption)
+                        .foregroundStyle(theme.jade)
                 }
+
+                Toggle("24 小时纯文本回顾（默认关闭）", isOn: Binding(
+                    get: { prefs.ambient24hTextRecall },
+                    set: { next in
+                        prefs.ambient24hTextRecall = next
+                        store.ambient24hTextRecall = next
+                    }
+                ))
+
+                if prefs.ambient24hTextRecall {
+                    let count = store.ambientRecall.entries.count
+                    HStack {
+                        Text("当前本机保留 \(count) 条 24 小时内纯文本摘录")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if count > 0 {
+                            Button("立即清空", role: .destructive) {
+                                store.ambientRecall.clearAll()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .foregroundStyle(theme.cinnabar)
+                            .tint(theme.cinnabar)
+                        }
+                    }
+                }
+            } header: {
+                Text("持续倾听纯内存保障")
+            } footer: {
+                Text("持续倾听模式下麦克风流仅驻留内存，默认绝不写盘保存原始背景录音，只按需沉淀有效对话、提醒与主动捕获画面。可选开启「24 小时纯文本回顾」后仅记录纯文本摘录，满 24 小时自动焚毁，关闭即刻清空，临时对话严格隔离（I5）。")
+            }
+
+            Section {
+                Toggle("新建对话默认使用临时对话", isOn: $prefs.defaultTemporary)
+
+                Toggle("保存我的麦克风原声", isOn: retentionBinding(\.retainUserMicAudio))
+                Toggle("保存模型回答原声", isOn: retentionBinding(\.retainModelVoiceAudio))
+                Toggle("保存系统共听原声", isOn: retentionBinding(\.retainSystemCoListenAudio))
+
                 LabeledContent("应用隐私锁") {
                     Text("暂未开放").font(.caption).foregroundStyle(.secondary)
                 }
             } header: {
-                Text("记录与锁定")
+                Text("主动通话三轨录音留存与锁定")
             } footer: {
-                Text("临时对话不留记录、不录音；分轨录音选择暂未开放。")
+                Text("三路开关仅作用于普通会话的主动专注通话（默认全开），可在回放卡中按留存音轨回听。持续倾听背景模式与临时对话（I5）会物理旁路全部落盘写入器，绝不创建录音文件。")
             }
 
             Section {
-                permissionRow(title: "麦克风", detail: "用于实时语音通话。", status: permissions.microphone, anchor: "Privacy_Microphone", previewKind: nil)
-                permissionRow(title: "屏幕与系统音频录制", detail: "用于截取屏幕给它看。", status: permissions.screen, anchor: "Privacy_ScreenCapture", previewKind: .screenRecording)
+                permissionRow(title: "麦克风", detail: "用于实时语音对话与持续倾听。", status: permissions.microphone, anchor: "Privacy_Microphone", previewKind: nil)
+                permissionRow(title: "屏幕与系统音频录制", detail: "用于截取屏幕给 Sidelamp 看或主动开启系统共听。", status: permissions.screen, anchor: "Privacy_ScreenCapture", previewKind: .screenRecording)
+                permissionRow(title: "提醒事项", detail: "仅用于将长期与周期提醒同步到 Apple 提醒事项。", status: permissions.reminders, anchor: "Privacy_Reminders", previewKind: .calendarReminders)
                 permissionRow(title: "摄像头", detail: "用于实时画面识别。", status: .unavailable, anchor: "Privacy_Camera", previewKind: nil)
                 permissionRow(title: "语音识别", detail: "用于系统离线语音转文字。", status: permissions.speech, anchor: "Privacy_SpeechRecognition", previewKind: nil)
                 permissionRow(title: "辅助功能", detail: "仅在你触发时读取普通窗口文字，自动跳过密码框。", status: permissions.accessibility, anchor: "Privacy_Accessibility", previewKind: .accessibility)
                 permissionRow(title: "照片", detail: "用于找图与相册整理预览，照片不会上传。", status: .unavailable, anchor: "Privacy_Photos", previewKind: .photos)
-                permissionRow(title: "日历与提醒事项", detail: "仅在你确认后创建或修改日程与待办。", status: .unavailable, anchor: "Privacy_Calendars", previewKind: .calendarReminders)
             } header: {
                 Text("系统权限")
             }
@@ -142,6 +193,16 @@ struct PrivacyAndSecuritySettingsPage: View {
         .sheet(item: $previewPermissionKind) { kind in
             PermissionPrePromptSheet(kind: kind)
         }
+    }
+
+    private func retentionBinding(_ keyPath: ReferenceWritableKeyPath<AppPreferences, Bool>) -> Binding<Bool> {
+        Binding(
+            get: { prefs[keyPath: keyPath] },
+            set: { next in
+                prefs[keyPath: keyPath] = next
+                workspace.syncAudioRetention(prefs.audioRetentionPolicy)
+            }
+        )
     }
 
     private func permissionRow(

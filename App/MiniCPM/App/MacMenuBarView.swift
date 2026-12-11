@@ -13,10 +13,24 @@ struct MacMenuBarView: View {
     let prefs: AppPreferences
     let workspace: MacWorkspaceController
 
-    private var modelStatus: String {
-        if store.isActivelyCapturing { return "实时通话中" }
-        if store.isModelLoaded { return "已就绪" }
+    private var statusSummary: String {
+        if store.hardwareCapture.isAnyCapturing {
+            return store.liveSessionKind == .ambientListening ? "持续倾听中" : "实时通话中"
+        }
+        if store.isYieldedForAudioContention {
+            return "会议退让中"
+        }
+        if store.isModelLoaded {
+            return RuntimeCopy.presenceModeTitle(store.presenceMode)
+        }
         return "未加载"
+    }
+
+    private var isMutedNow: Bool {
+        if store.isLiveNonEnded {
+            return !store.micOn
+        }
+        return store.presenceMode != .continuousAmbient || !store.hardwareCapture.micCapturing
     }
 
     private func memorySize(_ bytes: UInt64) -> String {
@@ -26,103 +40,130 @@ struct MacMenuBarView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        ControlWidthVStack(spacing: 4) {
             header
                 .padding(.horizontal, 8)
-                .padding(.vertical, 6)
+                .padding(.vertical, 4)
+                .drivesStackWidth()
 
-            Divider().padding(.vertical, 4)
+            presenceControls
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .drivesStackWidth()
 
-            row(
-                LocalizedStringKey(companion.isVisible ? "隐藏伴侣浮条" : "显示伴侣浮条"),
-                systemImage: "capsule",
-                shortcut: "⇧⌘L"
-            ) {
-                companion.configure(
-                    store: store,
-                    prefs: prefs,
-                    workspace: workspace,
-                    openMainWindow: {
-                        openWindow(id: "main")
-                        NSApp.activate()
-                    }
-                )
-                companion.toggle()
+            if let prompt = store.pendingAmbientReturnPrompt {
+                ambientReturnBanner(prompt)
+                    .padding(.horizontal, 6)
+            } else if store.requiresManualPresenceResume, let reason = store.stepDownReason {
+                hardBrakeResumeBanner(reason)
+                    .padding(.horizontal, 6)
+            } else if store.isYieldedForAudioContention {
+                Text(RuntimeCopy.stepDownMessage(.audioContention(source: store.audioContentionSource)))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 8)
             }
 
-            row("打开主对话窗", systemImage: "macwindow") {
-                openWindow(id: "main")
-                NSApp.activate()
+            if let reminder = store.reminders.nextUpcomingReminder {
+                Divider().padding(.vertical, 2)
+                nextReminderCard(reminder)
+                    .padding(.horizontal, 6)
+                    .drivesStackWidth()
             }
 
-            row("新建对话", systemImage: "square.and.pencil", shortcut: "⌘N") {
-                try? store.createNewConversation(isTemporary: prefs.defaultTemporary && !store.isLiveNonEnded)
-                openWindow(id: "main")
-                NSApp.activate()
-            }
-            .disabled(store.isGeneratingTurn)
+            Divider().padding(.vertical, 2)
 
-            row("新建临时对话", systemImage: "eye.slash") {
-                try? store.createNewConversation(isTemporary: true)
-                openWindow(id: "main")
-                NSApp.activate()
-            }
-            .disabled(store.isGeneratingTurn || store.isLiveNonEnded)
+            VStack(alignment: .leading, spacing: 2) {
+                row(
+                    LocalizedStringKey(companion.isVisible ? "隐藏伴侣浮条" : "显示伴侣浮条"),
+                    systemImage: "capsule",
+                    shortcut: "⇧⌘L"
+                ) {
+                    configureCompanion()
+                    companion.toggle()
+                }
 
-            row("隐私脱敏", systemImage: "checkmark.shield") {
-                openWindow(id: "local-redaction")
-                NSApp.activate()
-            }
+                row("打开主对话窗", systemImage: "macwindow") {
+                    openMainWindow()
+                }
 
-            let load = InstrumentText.loadSummary(in: store)
-            row("诊断与性能", shortcut: "⌥⌘P", action: {
-                openWindow(id: "performance-monitor")
-                NSApp.activate()
-            }) {
-                LoadGaugeSymbol(fraction: load.fraction, severity: load.severity)
-            }
+                row("新建对话", systemImage: "square.and.pencil", shortcut: "⌘N") {
+                    try? store.createNewConversation(isTemporary: prefs.defaultTemporary && !store.isLiveNonEnded)
+                    openMainWindow()
+                }
+                .disabled(store.isGeneratingTurn)
 
-            row("释放内存", systemImage: "memorychip") {
-                Task { try? await store.unloadModel() }
-            }
-            .disabled(!store.canModifyLoadedModel)
+                row("新建临时对话", systemImage: "eye.slash") {
+                    try? store.createNewConversation(isTemporary: true)
+                    openMainWindow()
+                }
+                .disabled(store.isGeneratingTurn || store.isLiveNonEnded)
 
-            Divider().padding(.vertical, 4)
+                row("隐私脱敏", systemImage: "checkmark.shield") {
+                    openWindow(id: "local-redaction")
+                    NSApp.activate()
+                }
 
-            row("设置…", systemImage: "gearshape") {
-                openSettings()
-                NSApp.activate()
-            }
+                let load = InstrumentText.loadSummary(in: store)
+                row("诊断与性能", shortcut: "⌥⌘P", action: {
+                    openWindow(id: "performance-monitor")
+                    NSApp.activate()
+                }) {
+                    LoadGaugeSymbol(fraction: load.fraction, severity: load.severity)
+                }
 
-            row("退出 Sideband", systemImage: "power") {
-                NSApp.terminate(nil)
+                row("释放内存", systemImage: "memorychip") {
+                    Task { try? await store.unloadModel() }
+                }
+                .disabled(!store.canModifyLoadedModel)
             }
+            .drivesStackWidth()
+
+            Divider().padding(.vertical, 2)
+
+            VStack(alignment: .leading, spacing: 2) {
+                row("设置…", systemImage: "gearshape", shortcut: "⌘,") {
+                    openSettings()
+                    NSApp.activate()
+                }
+
+                row("退出 Sidelamp", systemImage: "power") {
+                    NSApp.terminate(nil)
+                }
+            }
+            .drivesStackWidth()
         }
-        .padding(6)
-        .fixedSize()
+        .padding(8)
+        .onAppear {
+            configureCompanion()
+            workspace.reminderSync.attach(store: store, onOpenMainWindow: openMainWindow)
+        }
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
+            HStack(spacing: 8) {
                 BrandMark().frame(width: 20, height: 20)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Sideband").font(.headline)
+                    Text(RuntimeCopy.brandName).font(.headline)
                     if store.showsTechInfo {
                         Text(store.selectedModel.displayName).font(.caption2).foregroundStyle(.secondary)
                     }
                 }
-                Spacer(minLength: 12)
-                HStack(spacing: 4) {
-                    if store.isActivelyCapturing {
+                Spacer(minLength: 16)
+                HStack(spacing: 5) {
+                    if store.hardwareCapture.isAnyCapturing {
                         StatusDot(theme.cinnabar)
                     }
-                    Text(modelStatus).font(.caption).foregroundStyle(.secondary)
+                    Text(statusSummary)
+                        .font(.caption)
+                        .foregroundStyle(store.hardwareCapture.isAnyCapturing ? theme.cinnabar : .secondary)
                 }
             }
 
             let footprint = store.footprint
-            // Memory readings are technical small print; the plain header stays a quiet readiness line.
+            // Memory readings stay gated behind `showsTechInfo`; default header remains quiet.
             if store.showsTechInfo, footprint.appBytes != nil || footprint.helperBytes != nil {
                 HStack(spacing: 8) {
                     if let bytes = footprint.appBytes {
@@ -136,6 +177,215 @@ struct MacMenuBarView: View {
                 .foregroundStyle(.secondary)
             }
         }
+    }
+
+    private var presenceControls: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 2) {
+                ForEach(PresenceMode.allCases) { mode in
+                    let isSelected = store.presenceMode == mode
+                    let isCapturingContinuous = mode == .continuousAmbient && store.hardwareCapture.isAnyCapturing
+                    Button {
+                        selectPresenceMode(mode)
+                    } label: {
+                        Text(RuntimeCopy.presenceModeTitle(mode))
+                            .font(.caption.weight(isSelected ? .semibold : .regular))
+                            .foregroundStyle(
+                                isSelected
+                                    ? (isCapturingContinuous ? theme.cinnabar : theme.jade)
+                                    : .secondary
+                            )
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background {
+                                if isSelected {
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(isCapturingContinuous ? theme.cinnabarSoft : theme.jadeSoft)
+                                }
+                            }
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.isAppLocked || store.isScreenLocked)
+                    .help(RuntimeCopy.presenceModeSubtitle(mode))
+                }
+            }
+            .padding(2)
+            .background(.fill.quaternary, in: .rect(cornerRadius: 8, style: .continuous))
+
+            Button {
+                toggleQuickMute()
+            } label: {
+                Image(systemName: isMutedNow ? "mic.slash.fill" : "mic.fill")
+                    .foregroundStyle(isMutedNow ? theme.amber : theme.ink)
+            }
+            .minicpmIconButton()
+            .controlSize(.small)
+            .disabled(!store.isLiveNonEnded && store.presenceMode != .continuousAmbient)
+            .help(quickMuteHelpText)
+            .accessibilityLabel(quickMuteHelpText)
+        }
+    }
+
+    private var quickMuteHelpText: String {
+        if store.isLiveNonEnded {
+            return store.micOn ? "一键静音麦克风" : "取消静音"
+        }
+        return store.presenceMode == .continuousAmbient ? "一键静音并切至静默待命" : "麦克风已静音"
+    }
+
+    private func ambientReturnBanner(_ prompt: AmbientReturnPrompt) -> some View {
+        HStack(spacing: 8) {
+            Text(prompt.headline)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button(prompt.actionLabel) {
+                try? workspace.confirmReturnToContinuousAmbient()
+                companion.noteExplicitPresenceModeChange(.continuousAmbient)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+            Button("忽略") {
+                store.dismissAmbientReturnPrompt()
+            }
+            .minicpmTextAction(theme.ink2)
+            .font(.caption2)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(theme.jadeSoft.opacity(0.65), in: .rect(cornerRadius: 8, style: .continuous))
+    }
+
+    private func hardBrakeResumeBanner(_ reason: PresenceStepDownReason) -> some View {
+        HStack(spacing: 8) {
+            Text(RuntimeCopy.stepDownMessage(reason))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button("继续") {
+                Task { try? await store.confirmResumePresenceAfterHardBrake() }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(theme.amberSoft.opacity(0.75), in: .rect(cornerRadius: 8, style: .continuous))
+    }
+
+    private func nextReminderCard(_ reminder: ReminderItem) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: reminder.recurrence.isRecurring ? "bell.badge" : "bell")
+                    .font(.caption)
+                    .foregroundStyle(theme.jade)
+                Text(reminder.title)
+                    .font(.caption.weight(.medium))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(reminder.fireAt.formatted(date: .omitted, time: .shortened))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 6) {
+                Text(reminder.tier == .durableRecurring ? "长期提醒" : "短时本机")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                Spacer(minLength: 8)
+                Button("延后") {
+                    Task {
+                        _ = try? await store.reminders.snoozeReminder(id: reminder.id, by: 600)
+                        workspace.syncReminderNotifications()
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+
+                Button("完成") {
+                    Task {
+                        _ = try? await store.reminders.completeReminder(id: reminder.id)
+                        workspace.syncReminderNotifications()
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+
+                Button("打开") {
+                    openReminder(reminder)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+        .background(.fill.quaternary, in: .rect(cornerRadius: 8, style: .continuous))
+    }
+
+    private func selectPresenceMode(_ mode: PresenceMode) {
+        if mode != .continuousAmbient, store.isLiveNonEnded, store.liveSessionKind == .ambientListening {
+            Task {
+                await store.endLiveSession()
+                store.setPresenceMode(mode)
+                companion.noteExplicitPresenceModeChange(mode)
+            }
+            return
+        }
+        store.setPresenceMode(mode)
+        companion.noteExplicitPresenceModeChange(mode)
+        if mode == .continuousAmbient,
+           store.isModelLoaded,
+           !store.isLiveNonEnded,
+           !store.isGeneratingTurn,
+           store.capabilities.allows(.liveVoice) {
+            Task {
+                try? await store.startAmbientListeningSession()
+            }
+        }
+    }
+
+    private func toggleQuickMute() {
+        if store.isLiveNonEnded {
+            store.setMicMuted(store.micOn)
+        } else if store.presenceMode == .continuousAmbient {
+            store.setPresenceMode(.standby)
+            companion.noteExplicitPresenceModeChange(.standby)
+        }
+    }
+
+    private func openReminder(_ reminder: ReminderItem) {
+        let decision = store.handleReminderNotificationTap(reminderID: reminder.id)
+        switch decision {
+        case .openConversation(_, let targetConversationID):
+            if let targetConversationID {
+                try? store.selectConversation(targetConversationID)
+            } else {
+                try? store.selectAmbientStream()
+            }
+            openMainWindow()
+        case .requireUnlockFirst:
+            openMainWindow()
+        case .ignoredNotFound:
+            break
+        }
+    }
+
+    private func configureCompanion() {
+        companion.configure(
+            store: store,
+            prefs: prefs,
+            workspace: workspace,
+            openMainWindow: openMainWindow
+        )
+    }
+
+    private func openMainWindow() {
+        openWindow(id: "main")
+        NSApp.activate()
     }
 
     private func row(

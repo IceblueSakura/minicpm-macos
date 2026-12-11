@@ -11,7 +11,9 @@ struct DataAndSyncSettingsPage: View {
     @Bindable var prefs: AppPreferences
     let store: DuplexSessionStore
     let savedModels: SavedModelDirectoryStore
+    let workspace: MacWorkspaceController
     let onDeleteConversation: (UUID) throws -> Void
+    let onClearAmbientStream: () throws -> Void
     let onClearAllConversations: () throws -> Void
     let onResetAllSettings: () -> Void
 
@@ -32,12 +34,13 @@ struct DataAndSyncSettingsPage: View {
     }
 
     private enum Confirmation {
-        case model(String), conversation(ConversationSummary), unreferencedRecordings, clearAll, reset
+        case model(String), conversation(ConversationSummary), clearAmbientStream, unreferencedRecordings, clearAll, reset
 
         var title: String {
             switch self {
             case .model(let name): "移除模型「\(name)」？"
             case .conversation(let summary): "移除对话「\(summary.title)」？"
+            case .clearAmbientStream: "清空「今日伴随流」？"
             case .unreferencedRecordings: "清理未关联历史录音？"
             case .clearAll: "一键清空全部隐私数据？"
             case .reset: "恢复全部默认设置？"
@@ -48,8 +51,9 @@ struct DataAndSyncSettingsPage: View {
             switch self {
             case .model: "只删除应用内的模型副本，不会删除你电脑上的原文件。此操作不可撤销。"
             case .conversation: "立即删除这条对话的记录、录音和附件，并取消相关提醒。"
+            case .clearAmbientStream: "清空「今日伴随流」内的全部消息与附件，同时保留置顶入口本身。此操作不可撤销。"
             case .unreferencedRecordings: "将清理确认不再关联任何对话的旧录音文件。此操作不可撤销。"
-            case .clearAll: "将不可撤销地清空全部对话、录音、附件、自定义音色、个人偏好和访问记录。"
+            case .clearAll: "将不可撤销地清空全部对话、录音、附件、自定义音色、24 小时纯文本回顾、相关提醒和访问记录。"
             case .reset: "外观、主题、人设、运行参数及已记住的模型文件夹都将重置，不删除模型文件。"
             }
         }
@@ -57,12 +61,13 @@ struct DataAndSyncSettingsPage: View {
 
     private var isResetDataBlocked: Bool { store.isLiveNonEnded || store.isGeneratingTurn }
     private var scanRequest: ScanRequest {
-        .init(refresh: refresh, savedRevision: savedModels.associationRevision, conversations: store.conversations.map(\.id),
+        .init(refresh: refresh, savedRevision: savedModels.associationRevision, conversations: store.allConversations.map(\.id),
               pending: store.pendingDeletionConversation?.summary.id)
     }
 
     var body: some View {
         Form {
+            remindersSection
             storageOverview
             downloadedModels
             conversationWorkspaces
@@ -95,6 +100,116 @@ struct DataAndSyncSettingsPage: View {
         .alert("操作未完成", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
             Button("好", role: .cancel) {}
         } message: { Text(actionError ?? "") }
+    }
+
+    // MARK: - Hybrid Two-Tier Reminders & Apple Reminders Sync
+
+    private var remindersSection: some View {
+        let activeReminders = store.reminders.activeReminders
+        return Section {
+            Toggle("同步长期与周期提醒到 Apple 提醒事项", isOn: Binding(
+                get: { prefs.syncDurableToAppleReminders },
+                set: { next in
+                    prefs.syncDurableToAppleReminders = next
+                    store.reminders.syncDurableToAppleReminders = next
+                }
+            ))
+
+            if let syncError = store.reminders.lastSyncError {
+                Text("同步提示：\(syncError)")
+                    .font(.caption)
+                    .foregroundStyle(theme.amber)
+            }
+
+            if activeReminders.isEmpty {
+                Text("暂无待触发的时间提醒。你可以在持续倾听或对话中托付提醒。")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(activeReminders) { item in
+                    reminderRow(item)
+                }
+            }
+        } header: {
+            Text("时间提醒与 Apple 提醒事项")
+        } footer: {
+            Text("长期与周期提醒默认同步至 Apple 提醒事项，方便离开 Mac 时由 iPhone / Apple Watch 兜底提醒；短时一次性语境提醒始终留在本机，不污染系统提醒列表。")
+        }
+    }
+
+    private func reminderRow(_ item: ReminderItem) -> some View {
+        LabeledContent {
+            HStack(spacing: 6) {
+                Button("延后") {
+                    Task {
+                        do {
+                            _ = try await store.reminders.snoozeReminder(id: item.id, by: 600)
+                            workspace.syncReminderNotifications()
+                        } catch {
+                            actionError = error.localizedDescription
+                        }
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button("完成") {
+                    Task {
+                        do {
+                            _ = try await store.reminders.completeReminder(id: item.id)
+                            workspace.syncReminderNotifications()
+                        } catch {
+                            actionError = error.localizedDescription
+                        }
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button("取消", role: .destructive) {
+                    Task {
+                        await store.reminders.cancelReminder(id: item.id)
+                        workspace.reminderSync.cancelLocalNotification(reminderID: item.id)
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .foregroundStyle(theme.cinnabar)
+                .tint(theme.cinnabar)
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(item.title)
+                    .lineLimit(1)
+                if item.status == .missedWhileAway {
+                    Text("离开时错过")
+                        .font(.caption2)
+                        .foregroundStyle(theme.amber)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(theme.amberSoft, in: .capsule)
+                }
+            }
+            Text(reminderSubtitle(for: item))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func reminderSubtitle(for item: ReminderItem) -> String {
+        let timeString = item.fireAt.formatted(date: .abbreviated, time: .shortened)
+        let recurrenceLabel: String = switch item.recurrence {
+        case .once: "一次性"
+        case .daily: "每天"
+        case .weekly: "每周"
+        case .interval: "周期"
+        }
+        let syncLabel: String = switch item.syncState {
+        case .localOnly: item.tier == .shortContextual ? "短时本机" : "仅本机"
+        case .pendingSync: "待同步"
+        case .synced: "已同步 Apple 提醒"
+        case .syncFailed: "同步失败"
+        }
+        return "\(timeString) · \(recurrenceLabel) · \(syncLabel)"
     }
 
     /// Unshipped data features, stated once instead of as disabled-but-on controls.
@@ -176,9 +291,15 @@ struct DataAndSyncSettingsPage: View {
                 LabeledContent {
                     HStack(spacing: 8) {
                         size(item.byteCount)
-                        Button("移除", role: .destructive) { confirmation = .conversation(summary) }
-                            .foregroundStyle(canRemove ? AnyShapeStyle(theme.cinnabar) : AnyShapeStyle(.secondary))
-                            .tint(theme.cinnabar).disabled(!canRemove)
+                        if summary.isAmbientStream {
+                            Button("清空", role: .destructive) { confirmation = .clearAmbientStream }
+                                .foregroundStyle(canRemove ? AnyShapeStyle(theme.cinnabar) : AnyShapeStyle(.secondary))
+                                .tint(theme.cinnabar).disabled(!canRemove)
+                        } else {
+                            Button("移除", role: .destructive) { confirmation = .conversation(summary) }
+                                .foregroundStyle(canRemove ? AnyShapeStyle(theme.cinnabar) : AnyShapeStyle(.secondary))
+                                .tint(theme.cinnabar).disabled(!canRemove)
+                        }
                     }
                 } label: {
                     Text(summary.title).lineLimit(1)
@@ -221,7 +342,8 @@ struct DataAndSyncSettingsPage: View {
     }
 
     private func summary(for id: UUID) -> ConversationSummary? {
-        store.conversations.first { $0.id == id } ?? store.pendingDeletionConversation.flatMap { $0.summary.id == id ? $0.summary : nil }
+        store.allConversations.first { $0.id == id }
+            ?? store.pendingDeletionConversation.flatMap { $0.summary.id == id ? $0.summary : nil }
     }
 
     private func detail(for summary: ConversationSummary) -> String {
@@ -280,6 +402,9 @@ struct DataAndSyncSettingsPage: View {
             case .conversation(let summary):
                 guard canRemoveConversation(summary.id) else { throw StoreActionRejection.invalidState }
                 try onDeleteConversation(summary.id)
+            case .clearAmbientStream:
+                guard canRemoveConversation(store.ambientStreamID) else { throw StoreActionRejection.invalidState }
+                try onClearAmbientStream()
             case .unreferencedRecordings:
                 guard !isResetDataBlocked else { throw StoreActionRejection.invalidState }
                 try LocalStorageInventory.deleteUnreferencedLegacyRecordings(in: MacDesktopActions.appSupportDirectory(),

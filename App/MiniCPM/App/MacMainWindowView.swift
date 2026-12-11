@@ -158,10 +158,17 @@ struct MacMainWindowView: View {
         .onChange(of: store.isLiveNonEnded) { _, _ in
             companion.syncAutoPresence()
         }
+        .onChange(of: store.presenceMode) { _, _ in
+            companion.syncAutoPresence()
+        }
         .onChange(of: store.activeConversationID) { workspace.reconcileActiveTranscriptionState() }
         .task {
             workspace.reconcileActiveTranscriptionState()
             configureCompanion()
+            workspace.reminderSync.attach(store: store, onOpenMainWindow: {
+                openWindow(id: "main")
+                NSApp.activate()
+            })
             if launch.contains("-onboarding") || !prefs.hasCompletedOnboarding {
                 showsOnboarding = true
             }

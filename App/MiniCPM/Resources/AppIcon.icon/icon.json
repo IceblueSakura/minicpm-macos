@@ -3,8 +3,8 @@
     {
       "value" : {
         "linear-gradient" : [
-          "srgb:0.98039,0.98431,0.97255,1.00000",
-          "srgb:0.91765,0.92941,0.90588,1.00000"
+          "srgb:0.14510,0.14510,0.15686,1.00000",
+          "srgb:0.09804,0.09804,0.10588,1.00000"
         ]
       }
     },
@@ -12,8 +12,8 @@
       "appearance" : "dark",
       "value" : {
         "linear-gradient" : [
-          "srgb:0.10588,0.13725,0.12549,1.00000",
-          "srgb:0.05490,0.07451,0.06667,1.00000"
+          "srgb:0.11765,0.11765,0.12549,1.00000",
+          "srgb:0.07059,0.07059,0.07843,1.00000"
         ]
       }
     }
@@ -25,37 +25,19 @@
           "fill-specializations" : [
             {
               "value" : {
-                "solid" : "srgb:0.13333,0.18431,0.16471,1.00000"
+                "linear-gradient" : [
+                  "srgb:0.20392,0.78039,0.63529,1.00000",
+                  "srgb:0.05490,0.48235,0.40000,1.00000"
+                ]
               }
             },
             {
               "appearance" : "dark",
               "value" : {
-                "solid" : "srgb:0.90980,0.92941,0.90980,1.00000"
-              }
-            },
-            {
-              "appearance" : "tinted",
-              "value" : {
-                "solid" : "srgb:0.78039,0.82353,0.80392,1.00000"
-              }
-            }
-          ],
-          "glass" : true,
-          "image-name" : "upper-wave.svg",
-          "name" : "You Wave"
-        },
-        {
-          "fill-specializations" : [
-            {
-              "value" : {
-                "solid" : "srgb:0.05490,0.56078,0.45098,1.00000"
-              }
-            },
-            {
-              "appearance" : "dark",
-              "value" : {
-                "solid" : "srgb:0.24706,0.81569,0.66667,1.00000"
+                "linear-gradient" : [
+                  "srgb:0.20392,0.78039,0.63529,1.00000",
+                  "srgb:0.05490,0.48235,0.40000,1.00000"
+                ]
               }
             },
             {
@@ -66,27 +48,89 @@
             }
           ],
           "glass" : true,
-          "image-name" : "lower-wave.svg",
-          "name" : "Model Jade Wave"
+          "image-name" : "lamp-dome.svg",
+          "name" : "Celadon Lamp Dome"
         }
       ],
       "lighting" : "combined",
-      "name" : "Dual-Track Waveform",
+      "name" : "Lamp Shade",
       "shadow" : {
         "kind" : "neutral",
-        "opacity" : 0.35
+        "opacity" : 0.42
       },
       "specular" : true
     },
     {
       "layers" : [
         {
-          "image-name" : "axis.svg",
-          "name" : "Axis",
-          "opacity" : 0.35
+          "fill-specializations" : [
+            {
+              "value" : {
+                "solid" : "srgb:0.20392,0.78039,0.63529,1.00000"
+              }
+            },
+            {
+              "appearance" : "dark",
+              "value" : {
+                "solid" : "srgb:0.20392,0.78039,0.63529,1.00000"
+              }
+            },
+            {
+              "appearance" : "tinted",
+              "value" : {
+                "solid" : "srgb:0.52157,0.90196,0.78824,1.00000"
+              }
+            }
+          ],
+          "glass" : true,
+          "image-name" : "pulse-bars-celadon.svg",
+          "name" : "Model Pulse Bars"
+        },
+        {
+          "fill-specializations" : [
+            {
+              "value" : {
+                "solid" : "srgb:0.98039,0.96863,0.94118,0.94000"
+              }
+            },
+            {
+              "appearance" : "dark",
+              "value" : {
+                "solid" : "srgb:0.98039,0.96863,0.94118,0.94000"
+              }
+            },
+            {
+              "appearance" : "tinted",
+              "value" : {
+                "solid" : "srgb:0.86275,0.88235,0.86667,0.90000"
+              }
+            }
+          ],
+          "glass" : true,
+          "image-name" : "pulse-bars-cream.svg",
+          "name" : "You Pulse Bars"
         }
       ],
-      "name" : "Acoustic Axis"
+      "lighting" : "combined",
+      "name" : "Acoustic Time Bars",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.28
+      },
+      "specular" : true
+    },
+    {
+      "layers" : [
+        {
+          "image-name" : "lamp-glow.png",
+          "name" : "Warm Cream Lamplight Glow"
+        }
+      ],
+      "name" : "Lamplight Glow",
+      "shadow" : {
+        "kind" : "none",
+        "opacity" : 0.0
+      }
     }
   ],
   "supported-platforms" : {

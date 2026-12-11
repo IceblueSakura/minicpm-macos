@@ -90,6 +90,10 @@ final class AppPreferences {
         static let liveListenMode = "sideband.prefs.liveListenMode"
         static let interruptionMode = "sideband.prefs.interruptionMode"
         static let proactiveCooldownSeconds = "sideband.prefs.proactiveCooldownSeconds"
+        static let proactivityLevel = "sidelamp.prefs.proactivityLevel"
+        static let autoYieldOnMeetingContention = "sidelamp.prefs.autoYieldOnMeetingContention"
+        static let ambient24hTextRecall = "sidelamp.prefs.ambient24hTextRecall"
+        static let syncDurableToAppleReminders = "sidelamp.prefs.syncDurableToAppleReminders"
         static let systemAudioCoListenMode = "sideband.prefs.systemAudioCoListenMode"
         static let idleAutoUnloadMinutes = "sideband.prefs.idleAutoUnloadMinutes"
         static let batteryPowerSaveOnUnplugged = "sideband.prefs.batteryPowerSaveOnUnplugged"
@@ -152,6 +156,10 @@ final class AppPreferences {
     var liveListenMode: String { didSet { defaults?.set(liveListenMode, forKey: Keys.liveListenMode) } }
     var interruptionMode: String { didSet { defaults?.set(interruptionMode, forKey: Keys.interruptionMode) } }
     var proactiveCooldownSeconds: Int { didSet { defaults?.set(proactiveCooldownSeconds, forKey: Keys.proactiveCooldownSeconds) } }
+    var proactivityLevel: ProactivityLevel { didSet { defaults?.set(proactivityLevel.rawValue, forKey: Keys.proactivityLevel) } }
+    var autoYieldOnMeetingContention: Bool { didSet { defaults?.set(autoYieldOnMeetingContention, forKey: Keys.autoYieldOnMeetingContention) } }
+    var ambient24hTextRecall: Bool { didSet { defaults?.set(ambient24hTextRecall, forKey: Keys.ambient24hTextRecall) } }
+    var syncDurableToAppleReminders: Bool { didSet { defaults?.set(syncDurableToAppleReminders, forKey: Keys.syncDurableToAppleReminders) } }
     var systemAudioCoListenMode: String { didSet { defaults?.set(systemAudioCoListenMode, forKey: Keys.systemAudioCoListenMode) } }
     var idleAutoUnloadMinutes: Int { didSet { defaults?.set(idleAutoUnloadMinutes, forKey: Keys.idleAutoUnloadMinutes) } }
     var batteryPowerSaveOnUnplugged: Bool { didSet { defaults?.set(batteryPowerSaveOnUnplugged, forKey: Keys.batteryPowerSaveOnUnplugged) } }
@@ -187,6 +195,20 @@ final class AppPreferences {
                 defaults?.set(data, forKey: Keys.tuningParams)
             }
         }
+    }
+
+    var audioRetentionPolicy: AudioRetentionPolicy {
+        AudioRetentionPolicy(
+            userMic: retainUserMicAudio,
+            modelVoice: retainModelVoiceAudio,
+            systemAudio: retainSystemCoListenAudio
+        )
+    }
+
+    var idleAutoUnloadPolicy: IdleAutoUnloadPolicy {
+        idleAutoUnloadMinutes > 0
+            ? IdleAutoUnloadPolicy(enabled: true, minutes: idleAutoUnloadMinutes)
+            : .never
     }
 
     var activePersonaTitle: String {
@@ -281,6 +303,11 @@ final class AppPreferences {
         self.liveListenMode = defaults?.string(forKey: Keys.liveListenMode) ?? "freeTalk"
         self.interruptionMode = defaults?.string(forKey: Keys.interruptionMode) ?? "manual"
         self.proactiveCooldownSeconds = defaults?.object(forKey: Keys.proactiveCooldownSeconds) as? Int ?? 45
+        self.proactivityLevel = defaults?.string(forKey: Keys.proactivityLevel)
+            .flatMap(ProactivityLevel.init(rawValue:)) ?? .quietObserver
+        self.autoYieldOnMeetingContention = defaults?.object(forKey: Keys.autoYieldOnMeetingContention) as? Bool ?? true
+        self.ambient24hTextRecall = defaults?.object(forKey: Keys.ambient24hTextRecall) as? Bool ?? false
+        self.syncDurableToAppleReminders = defaults?.object(forKey: Keys.syncDurableToAppleReminders) as? Bool ?? true
         self.systemAudioCoListenMode = defaults?.string(forKey: Keys.systemAudioCoListenMode) ?? "app"
         self.idleAutoUnloadMinutes = defaults?.object(forKey: Keys.idleAutoUnloadMinutes) as? Int ?? 30
         self.batteryPowerSaveOnUnplugged = defaults?.object(forKey: Keys.batteryPowerSaveOnUnplugged) as? Bool ?? false
@@ -355,6 +382,10 @@ final class AppPreferences {
         liveListenMode = "freeTalk"
         interruptionMode = "manual"
         proactiveCooldownSeconds = 45
+        proactivityLevel = .quietObserver
+        autoYieldOnMeetingContention = true
+        ambient24hTextRecall = false
+        syncDurableToAppleReminders = true
         systemAudioCoListenMode = "app"
         idleAutoUnloadMinutes = 30
         batteryPowerSaveOnUnplugged = false
@@ -394,7 +425,7 @@ final class MiniCPMAppDelegate: NSObject, NSApplicationDelegate {
 struct MiniCPMApp: App {
     @NSApplicationDelegateAdaptor(MiniCPMAppDelegate.self) private var delegate
     private let launch = LaunchArguments()
-    private let logger = Logger(subsystem: "Sideband", category: "App")
+    private let logger = Logger(subsystem: "Sidelamp", category: "App")
     @State private var prefs: AppPreferences
     @State private var store: DuplexSessionStore
     @State private var savedModels: SavedModelDirectoryStore
@@ -404,6 +435,18 @@ struct MiniCPMApp: App {
     @State private var settingsRouter = SettingsNavigationRouter()
     @State private var showsMenuBarItem = true
     @State private var redactionWindowPinned = true
+
+    /// Application Support/Sidelamp directory excluded from whole-machine backups (`system-integration.md`).
+    private static func sidelampSupportDirectory() -> URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        var directory = appSupport.appendingPathComponent("Sidelamp", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? directory.setResourceValues(values)
+        return directory
+    }
 
     init() {
         let launch = LaunchArguments()
@@ -421,21 +464,51 @@ struct MiniCPMApp: App {
 
         let adapter = OmniDuplexAdapter()
         let conversationsDirectory = MacDesktopActions.conversationsDirectory()
-        let mediaHost = MacAudioHost(recordingsDirectory: MacDesktopActions.recordingsDirectory(),
-                                     conversationsDirectory: conversationsDirectory)
+        let sidelampDirectory = Self.sidelampSupportDirectory()
+        let remindersURL = sidelampDirectory.appendingPathComponent("reminders.json", isDirectory: false)
+        let ambientRecallURL = sidelampDirectory.appendingPathComponent("ambient-recall.json", isDirectory: false)
+        let reminderSync = EventKitReminderSync()
+
+        let audioHost = MacAudioHost(
+            recordingsDirectory: MacDesktopActions.recordingsDirectory(),
+            conversationsDirectory: conversationsDirectory,
+            trackRetentionPolicy: MacAudioHostAdapter.mapRetention(initialPrefs.audioRetentionPolicy)
+        )
+        audioHost.autoYieldAmbientOnContention = initialPrefs.autoYieldOnMeetingContention
+        let mediaHostAdapter = MacAudioHostAdapter(audioHost: audioHost)
+
         let createdStore = DuplexSessionStore(
             runtime: adapter,
-            mediaHost: mediaHost,
+            mediaHost: mediaHostAdapter,
             platformVerified: [.liveVoice, .visionStillFrame, .screenSharing, .duplexTextInject, .voiceCloning, .localDirectoryImport],
-            conversationsDirectory: conversationsDirectory
+            conversationsDirectory: conversationsDirectory,
+            remindersPersistenceURL: remindersURL,
+            systemReminderSync: reminderSync,
+            ambientRecallPersistenceURL: ambientRecallURL
         )
         createdStore.showsTechInfo = initialPrefs.savedShowsTechInfo()
         createdStore.idleTimeoutSeconds = initialPrefs.idleTimeoutSeconds
         createdStore.customSystemPrompt = initialPrefs.effectiveLiveSystemPrompt
         createdStore.offlineMode = initialPrefs.offlineMode
         createdStore.backupOn = initialPrefs.iCloudSyncEnabled
+        createdStore.proactivityLevel = initialPrefs.proactivityLevel
+        createdStore.audioRetention = initialPrefs.audioRetentionPolicy
+        createdStore.idleAutoUnloadPolicy = initialPrefs.idleAutoUnloadPolicy
+        createdStore.ambient24hTextRecall = initialPrefs.ambient24hTextRecall
+        createdStore.reminders.syncDurableToAppleReminders = initialPrefs.syncDurableToAppleReminders
         createdStore.restoreSavedTuning(preset: initialPrefs.preset, params: initialPrefs.tuningParams)
+
         initialMonitor.hardwareProbe.startObserving(store: createdStore)
+        initialMonitor.onTriggeredReminders = { [weak initialCompanion] _ in
+            initialCompanion?.surfaceForReminderTrigger()
+        }
+        initialMonitor.onAwayReturn = { [weak initialCompanion] summary in
+            if !summary.missedReminders.isEmpty {
+                initialCompanion?.surfaceForReminderTrigger()
+            }
+        }
+        initialMonitor.startObserving(store: createdStore, audioHost: audioHost, reminderSync: reminderSync)
+
         if createdStore.conversations.count == 1 && createdStore.timeline.isEmpty && createdStore.draftText.isEmpty {
             if initialPrefs.defaultTemporary {
                 createdStore.isTemporary = true
@@ -444,12 +517,32 @@ struct MiniCPMApp: App {
         adapter.onSystemPressureChanged = { [weak createdStore] level in
             Task { await createdStore?.applySystemPressure(level) }
         }
-        _workspace = State(initialValue: MacWorkspaceController(store: createdStore))
+        let createdWorkspace = MacWorkspaceController(
+            store: createdStore,
+            audioHost: audioHost,
+            reminderSync: reminderSync
+        )
+        _workspace = State(initialValue: createdWorkspace)
         _store = State(initialValue: createdStore)
     }
 
+    private var menuBarPresenceState: SidelampMenuBarIcon.PresenceState {
+        // L1 invariant: show cinnabar capture dot whenever hardware is actively capturing on any channel.
+        if store.hardwareCapture.isAnyCapturing {
+            return .continuous(isCapturing: true)
+        }
+        switch store.presenceMode {
+        case .standby:
+            return .standby
+        case .wake:
+            return .wake
+        case .continuousAmbient:
+            return .continuous(isCapturing: false)
+        }
+    }
+
     var body: some Scene {
-        Window("Sideband", id: "main") {
+        Window("Sidelamp", id: "main") {
             MacMainWindowView(
                 launch: launch,
                 prefs: prefs,
@@ -485,6 +578,32 @@ struct MiniCPMApp: App {
             .onChange(of: prefs.iCloudSyncEnabled, initial: true) { _, next in
                 store.backupOn = next
             }
+            .onChange(of: prefs.proactivityLevel, initial: true) { _, next in
+                store.proactivityLevel = next
+            }
+            .onChange(of: prefs.autoYieldOnMeetingContention, initial: true) { _, next in
+                workspace.syncAutoYieldOnContention(next)
+            }
+            .onChange(of: prefs.audioRetentionPolicy, initial: true) { _, next in
+                workspace.syncAudioRetention(next)
+            }
+            .onChange(of: prefs.idleAutoUnloadPolicy, initial: true) { _, next in
+                store.idleAutoUnloadPolicy = next
+            }
+            .onChange(of: prefs.ambient24hTextRecall, initial: true) { _, next in
+                store.ambient24hTextRecall = next
+            }
+            .onChange(of: prefs.syncDurableToAppleReminders, initial: true) { _, next in
+                store.reminders.syncDurableToAppleReminders = next
+            }
+            .onChange(of: store.reminders.items) { _, _ in
+                workspace.syncReminderNotifications()
+            }
+            .onChange(of: store.isTemporary) { _, isTemp in
+                if isTemp {
+                    workspace.audioHost.clearAmbientBuffer()
+                }
+            }
             .onChange(of: store.idleTimeoutSeconds) { _, next in
                 if prefs.idleTimeoutSeconds != next { prefs.idleTimeoutSeconds = next }
             }
@@ -498,9 +617,11 @@ struct MiniCPMApp: App {
                     prefs.tuningParams = next
                 }
             }
-            .onChange(of: store.lifecycle, initial: true) { _, next in
-                lifecycleMonitor.startObserving(store: store)
-                lifecycleMonitor.syncSleepAssertion(isActive: next == .active)
+            .onChange(of: store.lifecycle, initial: true) { _, _ in
+                lifecycleMonitor.syncSleepAssertion(for: store)
+            }
+            .onChange(of: store.presenceMode, initial: true) { _, _ in
+                lifecycleMonitor.syncSleepAssertion(for: store)
             }
         }
         .defaultSize(width: 1200, height: 780)
@@ -538,8 +659,11 @@ struct MiniCPMApp: App {
             .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance)
         }
 
-        MenuBarExtra("Sideband", systemImage: "waveform", isInserted: $showsMenuBarItem) {
+        MenuBarExtra(isInserted: $showsMenuBarItem) {
             MacMenuBarView(store: store, companion: companion, prefs: prefs, workspace: workspace)
+                .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance)
+        } label: {
+            SidelampMenuBarIcon(state: menuBarPresenceState)
                 .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance)
         }
         .menuBarExtraStyle(.window)

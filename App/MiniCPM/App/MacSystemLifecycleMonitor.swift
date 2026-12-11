@@ -1,56 +1,230 @@
 import AppKit
+import CoreFoundation
 import Foundation
+import IOKit.ps
 import MiniCPMDuplexCore
+import MiniCPMMacMedia
 
-/// Manages display-sleep prevention during active live sessions and screen-lock automatic pauses.
+/// Coordinates macOS system lifecycle boundaries for Sidelamp:
+/// - Display-sleep prevention during active live calls and plugged-in continuous ambient listening
+/// - Screen lock/sleep & unlock/wake transitions (`handleScreenLocked` / `handleScreenUnlocked` + `L2` / `I8`)
+/// - IOKit power-source (AC vs battery) and `ProcessInfo.thermalState` operating-condition updates
+/// - `MacAudioHost.onAudioContentionChanged` external call/meeting yield bridging
+/// - Periodic due-reminder evaluation and presence-aware idle model auto-unload
 @MainActor
 final class MacSystemLifecycleMonitor {
     let hardwareProbe = MacDeviceHardwareProbe()
     private weak var store: DuplexSessionStore?
+    private weak var audioHost: MacAudioHost?
+    private weak var reminderSync: EventKitReminderSync?
     private var sleepAssertion: NSObjectProtocol?
-    private var lastIsActive = false
+    private var lastShouldPreventSleep = false
+    private var idleSeconds = 0
+
     var preventDisplaySleep = true {
         didSet { applySleepAssertion() }
     }
-    private var workspaceObservers: [NSObjectProtocol] = []
-    private var distributedObserver: NSObjectProtocol?
+    var onTriggeredReminders: (@MainActor ([ReminderItem]) -> Void)?
+    var onAwayReturn: (@MainActor (AwayReturnSummary) -> Void)?
 
-    func startObserving(store: DuplexSessionStore) {
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var distributedObservers: [NSObjectProtocol] = []
+    private var thermalObserver: NSObjectProtocol?
+    private var powerSourceObserver: CFRunLoopSource?
+    private var periodicTask: Task<Void, Never>?
+
+    func startObserving(
+        store: DuplexSessionStore,
+        audioHost: MacAudioHost? = nil,
+        reminderSync: EventKitReminderSync? = nil
+    ) {
         self.store = store
-        syncSleepAssertion(isActive: store.lifecycle == .active)
+        if let audioHost {
+            self.audioHost = audioHost
+            audioHost.onAudioContentionChanged = { [weak self] state in
+                self?.handleAudioContentionStateChanged(state)
+            }
+            handleAudioContentionStateChanged(audioHost.currentContentionState)
+        }
+        if let reminderSync {
+            self.reminderSync = reminderSync
+        }
+
+        syncSleepAssertion(for: store)
+        pushOperatingConditions()
+
         guard workspaceObservers.isEmpty else { return }
 
         let wsCenter = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+        let lockWorkspaceNames: [Notification.Name] = [
+            NSWorkspace.screensDidSleepNotification,
+            NSWorkspace.sessionDidResignActiveNotification,
+            NSWorkspace.willSleepNotification
+        ]
+        for name in lockWorkspaceNames {
             workspaceObservers.append(wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
-                    await self?.store?.pauseForSystemReason(.screenLocked)
+                    await self?.handleSystemLocked()
                 }
             })
         }
 
-        distributedObserver = DistributedNotificationCenter.default().addObserver(
+        let unlockWorkspaceNames: [Notification.Name] = [
+            NSWorkspace.screensDidWakeNotification,
+            NSWorkspace.sessionDidBecomeActiveNotification,
+            NSWorkspace.didWakeNotification
+        ]
+        for name in unlockWorkspaceNames {
+            workspaceObservers.append(wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    self?.handleSystemUnlocked()
+                }
+            })
+        }
+
+        let distCenter = DistributedNotificationCenter.default()
+        distributedObservers.append(distCenter.addObserver(
             forName: Notification.Name("com.apple.screenIsLocked"),
             object: nil,
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                await self?.store?.pauseForSystemReason(.screenLocked)
+                await self?.handleSystemLocked()
+            }
+        })
+        distributedObservers.append(distCenter.addObserver(
+            forName: Notification.Name("com.apple.screenIsUnlocked"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.handleSystemUnlocked()
+            }
+        })
+
+        thermalObserver = NotificationCenter.default.addObserver(
+            forName: ProcessInfo.thermalStateDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.pushOperatingConditions()
+            }
+        }
+
+        installPowerSourceObserver()
+        startPeriodicMaintenanceLoop()
+    }
+
+    func syncSleepAssertion(isActive: Bool) {
+        lastShouldPreventSleep = isActive
+        applySleepAssertion()
+    }
+
+    func syncSleepAssertion(for store: DuplexSessionStore) {
+        let isPluggedAmbient = store.presenceMode == .continuousAmbient &&
+            store.hardwareProfile.powerSource == .acPower &&
+            !store.isScreenLocked &&
+            !store.isAppLocked &&
+            !store.requiresManualPresenceResume
+        let shouldPrevent = store.lifecycle == .active || isPluggedAmbient
+        syncSleepAssertion(isActive: shouldPrevent)
+    }
+
+    /// Resets the idle model auto-unload counter when the user interacts with the app.
+    func noteUserActivity() {
+        idleSeconds = 0
+    }
+
+    private func handleAudioContentionStateChanged(_ state: AudioContentionState) {
+        guard let store else { return }
+        switch state {
+        case .clear:
+            store.handleAudioContentionChanged(active: false, sourceName: nil)
+        case .contended(let info):
+            guard audioHost?.autoYieldAmbientOnContention ?? true else { return }
+            store.handleAudioContentionChanged(active: true, sourceName: Self.friendlyContentionSource(for: info))
+        }
+    }
+
+    private func handleSystemLocked() async {
+        guard let store else { return }
+        audioHost?.handleSecurityBoundaryEvent(.screenLocked)
+        // Guard against duplicate lock/sleep notifications overwriting the true initial `lockedAt` timestamp.
+        guard !store.isScreenLocked else {
+            syncSleepAssertion(for: store)
+            return
+        }
+        await store.handleScreenLocked()
+        syncSleepAssertion(for: store)
+    }
+
+    private func handleSystemUnlocked() {
+        guard let store, store.isScreenLocked else { return }
+        let summary = store.handleScreenUnlocked()
+        reminderSync?.reconcileLocalNotifications(items: store.reminders.items)
+        syncSleepAssertion(for: store)
+        onAwayReturn?(summary)
+    }
+
+    private func pushOperatingConditions() {
+        guard let store else { return }
+        let power = Self.currentPowerSource()
+        let pressure = Self.currentThermalPressure()
+        Task { @MainActor [weak self, weak store] in
+            guard let store else { return }
+            await store.applyOperatingConditions(powerSource: power, pressure: pressure)
+            self?.syncSleepAssertion(for: store)
+        }
+    }
+
+    private func installPowerSourceObserver() {
+        guard powerSourceObserver == nil else { return }
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        guard let source = IOPSNotificationCreateRunLoopSource({ context in
+            guard let context else { return }
+            MainActor.assumeIsolated {
+                Unmanaged<MacSystemLifecycleMonitor>.fromOpaque(context).takeUnretainedValue().pushOperatingConditions()
+            }
+        }, context)?.takeRetainedValue() else { return }
+        powerSourceObserver = source
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+    }
+
+    private func startPeriodicMaintenanceLoop() {
+        guard periodicTask == nil else { return }
+        periodicTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                guard let self, let store = self.store else { return }
+
+                // 1. Evaluate due reminders (Core politely defers during active speech/meetings).
+                let triggered = store.evaluateDueReminders()
+                if !triggered.isEmpty {
+                    self.reminderSync?.reconcileLocalNotifications(items: store.reminders.items)
+                    self.onTriggeredReminders?(triggered)
+                }
+
+                // 2. Presence-aware idle unified-memory auto-unload (never unloads plugged-in `.continuousAmbient`).
+                if store.isModelLoaded && !store.isLiveNonEnded && !store.isGeneratingTurn && !store.pushToTalk.isActive {
+                    self.idleSeconds += 10
+                    if store.shouldAutoUnloadIdleModel(idleSeconds: self.idleSeconds) {
+                        self.idleSeconds = 0
+                        try? await store.unloadModel()
+                    }
+                } else {
+                    self.idleSeconds = 0
+                }
             }
         }
     }
 
-    func syncSleepAssertion(isActive: Bool) {
-        lastIsActive = isActive
-        applySleepAssertion()
-    }
-
     private func applySleepAssertion() {
-        if lastIsActive && preventDisplaySleep {
+        if lastShouldPreventSleep && preventDisplaySleep {
             guard sleepAssertion == nil else { return }
             sleepAssertion = ProcessInfo.processInfo.beginActivity(
                 options: [.idleDisplaySleepDisabled, .userInitiatedAllowingIdleSystemSleep],
-                reason: "MiniCPM Full-Duplex Live Session"
+                reason: "Sidelamp Live & Continuous Ambient Session"
             )
         } else if let assertion = sleepAssertion {
             ProcessInfo.processInfo.endActivity(assertion)
@@ -58,16 +232,74 @@ final class MacSystemLifecycleMonitor {
         }
     }
 
+    private static func currentThermalPressure() -> PressureLevel {
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal: .nominal
+        case .fair: .fair
+        case .serious: .serious
+        case .critical: .critical
+        @unknown default: .nominal
+        }
+    }
+
+    private static func currentPowerSource() -> DevicePowerSource {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let type = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() else {
+            return .unknown
+        }
+        switch type as String {
+        case kIOPMACPowerKey:
+            return .acPower
+        case kIOPMBatteryPowerKey:
+            break
+        default:
+            return .unknown
+        }
+        let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] ?? []
+        for source in sources {
+            guard let details = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any],
+                  details[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
+                  details[kIOPSIsPresentKey] as? Bool != false,
+                  let current = details[kIOPSCurrentCapacityKey] as? Int,
+                  let maximum = details[kIOPSMaxCapacityKey] as? Int,
+                  maximum > 0, (0...maximum).contains(current) else { continue }
+            return .battery(percent: Int((100 * Double(current) / Double(maximum)).rounded()))
+        }
+        return .battery(percent: nil)
+    }
+
+    private static func friendlyContentionSource(for info: AudioContentionInfo) -> String {
+        if let bundleID = info.primaryBundleIdentifier,
+           let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first,
+           let name = running.localizedName,
+           !name.isEmpty {
+            return name
+        }
+        switch info.kind {
+        case .communicationCall: return "系统通话"
+        case .meetingApp: return "会议软件"
+        case .externalMicrophoneCapture: return "其他音频应用"
+        }
+    }
+
     isolated deinit {
+        periodicTask?.cancel()
         if let assertion = sleepAssertion {
             ProcessInfo.processInfo.endActivity(assertion)
+        }
+        if let powerSourceObserver {
+            CFRunLoopSourceInvalidate(powerSourceObserver)
+        }
+        if let thermalObserver {
+            NotificationCenter.default.removeObserver(thermalObserver)
         }
         let wsCenter = NSWorkspace.shared.notificationCenter
         for observer in workspaceObservers {
             wsCenter.removeObserver(observer)
         }
-        if let distributedObserver {
-            DistributedNotificationCenter.default().removeObserver(distributedObserver)
+        let distCenter = DistributedNotificationCenter.default()
+        for observer in distributedObservers {
+            distCenter.removeObserver(observer)
         }
     }
 }

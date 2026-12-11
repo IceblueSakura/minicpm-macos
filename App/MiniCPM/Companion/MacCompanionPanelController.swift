@@ -5,7 +5,14 @@ import MiniCPMDuplexUI
 import Observation
 import SwiftUI
 
-/// Non-activating floating NSPanel hosting the simplified Status & Capture HUD capsule.
+/// Non-activating floating NSPanel hosting the on-demand Status & Capture HUD capsule.
+///
+/// Surfacing rules (Sidelamp v0.5):
+/// - Stays hidden when idle in `.standby` or `.wake` unless explicitly summoned via `⇧⌘L`.
+/// - Gently surfaces when working outside the foreground main window during `.continuousAmbient`,
+///   active live sessions (`L1` blur/minimize/close guard), active reply/Push-to-Talk speech,
+///   or triggered reminder alerts.
+/// - Immediately hides when locked (`I8`), and preserves user drag-docking and manual dismissal.
 @MainActor
 @Observable
 final class MacCompanionPanelController {
@@ -14,14 +21,20 @@ final class MacCompanionPanelController {
     var autoShowInBackground = true {
         didSet { syncAutoPresence() }
     }
+
     private var pinnedByUser = false
     private var explicitlySummoned = false
+    private var dismissedByUserForCurrentActivity = false
     private var isAppActive = true
     private var isMainWindowVisible = true
+    private var lastForegroundMain = true
 
     @ObservationIgnored private var panel: CompanionFloatingPanel?
     @ObservationIgnored private var hostingView: CompanionHostingView?
     @ObservationIgnored private var panelFrameRefreshScheduled = false
+    @ObservationIgnored private var observationToken: UInt64 = 0
+    @ObservationIgnored private var reminderSurfaceTask: Task<Void, Never>?
+    @ObservationIgnored private var reminderSurfaceActive = false
     @ObservationIgnored private weak var store: DuplexSessionStore?
     @ObservationIgnored private weak var prefs: AppPreferences?
     @ObservationIgnored private var onOpenMainWindow: (@MainActor () -> Void)?
@@ -34,6 +47,7 @@ final class MacCompanionPanelController {
 
     init() {
         isAppActive = NSApp?.isActive ?? true
+        lastForegroundMain = isAppActive && isMainWindowVisible
         let center = NotificationCenter.default
         appObservers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
@@ -50,6 +64,8 @@ final class MacCompanionPanelController {
     }
 
     isolated deinit {
+        observationToken &+= 1
+        reminderSurfaceTask?.cancel()
         for observer in appObservers {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -72,6 +88,9 @@ final class MacCompanionPanelController {
         self.onOpenMainWindow = onOpenMainWindow
         if let onCaptureFrame { self.onCaptureFrame = onCaptureFrame }
         refreshPanelContent(rebuildRoot: storeChanged)
+        if storeChanged {
+            startStoreObservation()
+        }
         syncAutoPresence()
     }
 
@@ -115,20 +134,80 @@ final class MacCompanionPanelController {
         syncAutoPresence()
     }
 
+    /// Gently surfaces the HUD when a reminder fires or speaks while the user is away from the main window.
+    func surfaceForReminderTrigger() {
+        guard let store, !store.isScreenLocked, !store.isAppLocked else { return }
+        dismissedByUserForCurrentActivity = false
+        reminderSurfaceActive = true
+        reminderSurfaceTask?.cancel()
+        reminderSurfaceTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(12)) } catch { return }
+            guard let self else { return }
+            self.reminderSurfaceActive = false
+            self.syncAutoPresence()
+        }
+        syncAutoPresence()
+    }
+
+    /// Clears prior dismissal when the user explicitly enters continuous ambient presence.
+    func noteExplicitPresenceModeChange(_ mode: PresenceMode) {
+        if mode == .continuousAmbient {
+            dismissedByUserForCurrentActivity = false
+        }
+        syncAutoPresence()
+    }
+
     func syncAutoPresence() {
-        let isLive = store?.isLiveNonEnded ?? false
+        guard let store else { return }
         let foregroundMain = isAppActive && isMainWindowVisible
-        if autoShowInBackground && isLive && !foregroundMain {
-            if !isVisible {
+        let leftForegroundMain = lastForegroundMain && !foregroundMain
+        lastForegroundMain = foregroundMain
+
+        // I8: Never display the HUD while screen-locked or app-locked.
+        if store.isScreenLocked || store.isAppLocked {
+            if isVisible { hide(byUser: false) }
+            return
+        }
+
+        let isLive = store.isLiveNonEnded
+        let isContinuousAmbient = store.presenceMode == .continuousAmbient &&
+            !store.requiresManualPresenceResume &&
+            !store.isYieldedForAudioContention
+        let isActiveSpeechOrReply = store.isGeneratingTurn ||
+            store.turnState == .responding ||
+            store.turnState == .overlap ||
+            store.pushToTalk.isActive
+        let hasTriggeredReminder = reminderSurfaceActive ||
+            store.reminders.items.contains { $0.status == .triggered }
+
+        let hasLiveL1Guard = autoShowInBackground && isLive
+        let hasAmbientOrSpeechTrigger = autoShowInBackground && (isContinuousAmbient || isActiveSpeechOrReply)
+        let hasAutoTrigger = hasLiveL1Guard || hasAmbientOrSpeechTrigger || hasTriggeredReminder
+
+        if !hasAutoTrigger {
+            dismissedByUserForCurrentActivity = false
+        } else if leftForegroundMain && isLive {
+            // L1 guard: blurring, minimizing, or closing the main window during a live call always surfaces the capsule.
+            dismissedByUserForCurrentActivity = false
+        }
+
+        if hasAutoTrigger && !foregroundMain {
+            if !dismissedByUserForCurrentActivity && !isVisible {
                 show(expanded: false, summonedByUser: false)
             }
         } else if !pinnedByUser && isVisible {
-            hide()
+            hide(byUser: false)
         }
+
+        syncSpaceBehavior()
     }
 
     func toggle() {
-        if isVisible { hide() } else { show(summonedByUser: true) }
+        if isVisible {
+            hide(byUser: true)
+        } else {
+            show(summonedByUser: true)
+        }
     }
 
     func show(expanded: Bool? = nil, summonedByUser: Bool = true) {
@@ -136,30 +215,67 @@ final class MacCompanionPanelController {
         if summonedByUser {
             pinnedByUser = true
             explicitlySummoned = true
+            dismissedByUserForCurrentActivity = false
         } else {
             explicitlySummoned = false
         }
         let panel = ensurePanel()
         syncSpaceBehavior()
         refreshPanelFrame()
+        clampFrameToVisibleScreen(panel)
         panel.orderFrontRegardless()
         isVisible = true
     }
 
-    func hide() {
+    func hide(byUser: Bool = true) {
         pinnedByUser = false
         explicitlySummoned = false
+        if byUser {
+            dismissedByUserForCurrentActivity = true
+            reminderSurfaceActive = false
+            reminderSurfaceTask?.cancel()
+        }
         panel?.orderOut(nil)
         isVisible = false
     }
 
     func syncSpaceBehavior() {
         guard let panel else { return }
-        let capturing = store?.isActivelyCapturing ?? false
-        if capturing || explicitlySummoned {
+        let capturing = (store?.hardwareCapture.isAnyCapturing ?? false) || (store?.isActivelyCapturing ?? false)
+        if capturing || explicitlySummoned || reminderSurfaceActive {
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         } else {
             panel.collectionBehavior = [.moveToActiveSpace]
+        }
+    }
+
+    private func startStoreObservation() {
+        observationToken &+= 1
+        let token = observationToken
+        observeNextStoreChange(token: token)
+    }
+
+    private func observeNextStoreChange(token: UInt64) {
+        guard observationToken == token, let store else { return }
+        withObservationTracking {
+            _ = store.presenceMode
+            _ = store.isLiveNonEnded
+            _ = store.hardwareCapture
+            _ = store.isActivelyCapturing
+            _ = store.turnState
+            _ = store.isGeneratingTurn
+            _ = store.pushToTalk.isActive
+            _ = store.isScreenLocked
+            _ = store.isAppLocked
+            _ = store.requiresManualPresenceResume
+            _ = store.isYieldedForAudioContention
+            _ = store.reminders.items
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.observationToken == token else { return }
+                self.syncAutoPresence()
+                self.observeNextStoreChange(token: token)
+            }
         }
     }
 
@@ -187,6 +303,25 @@ final class MacCompanionPanelController {
                 display: true,
                 animate: false
             )
+            clampFrameToVisibleScreen(panel)
+        }
+    }
+
+    private func clampFrameToVisibleScreen(_ panel: NSPanel) {
+        guard let screen = panel.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
+        let visible = screen.visibleFrame
+        var frame = panel.frame
+        guard frame.width > 0, frame.height > 0 else { return }
+        let margin: CGFloat = 12
+        let minX = visible.minX + margin
+        let maxX = max(minX, visible.maxX - frame.width - margin)
+        let minY = visible.minY + margin
+        let maxY = max(minY, visible.maxY - frame.height - margin)
+        let clampedX = min(maxX, max(minX, frame.origin.x))
+        let clampedY = min(maxY, max(minY, frame.origin.y))
+        if clampedX != frame.origin.x || clampedY != frame.origin.y {
+            frame.origin = CGPoint(x: clampedX, y: clampedY)
+            panel.setFrame(frame, display: true, animate: false)
         }
     }
 
@@ -205,7 +340,7 @@ final class MacCompanionPanelController {
         created.hasShadow = true
         created.isMovableByWindowBackground = true
         created.hidesOnDeactivate = false
-        created.title = "Sideband 伴侣浮条"
+        created.title = "Sidelamp 伴侣浮条"
         created.titleVisibility = .hidden
         created.titlebarAppearsTransparent = true
         created.appearance = appearance.nsAppearance
@@ -271,7 +406,7 @@ private struct CompanionPanelRootView: View {
                 ),
                 isPushToListen: prefs?.liveListenMode == "pushToListen",
                 onOpenMainWindow: { controller.openMainWindow() },
-                onCloseHUD: { controller.hide() },
+                onCloseHUD: { controller.hide(byUser: true) },
                 onCaptureFrame: controller.hasCaptureFrameHandler ? { controller.invokeCaptureFrame() } : nil
             )
             .padding(12)
@@ -284,6 +419,9 @@ private struct CompanionPanelRootView: View {
                 controller.syncSpaceBehavior()
             }
             .onChange(of: store.isLiveNonEnded) { _, _ in
+                controller.syncAutoPresence()
+            }
+            .onChange(of: store.presenceMode) { _, _ in
                 controller.syncAutoPresence()
             }
         }

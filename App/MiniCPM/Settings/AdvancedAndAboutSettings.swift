@@ -16,12 +16,17 @@ struct AboutSettingsPage: View {
                     BrandMark()
                         .frame(width: 40, height: 40)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Sideband")
-                            .font(.title2.weight(.semibold))
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(RuntimeCopy.brandName)
+                                .font(.title2.weight(.semibold))
+                            Text(RuntimeCopy.brandSubtitle)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
                         Text("版本 \(versionString)")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
-                        Text("由 OpenBMB 模型驱动的 Mac 智能桌面伴侣。")
+                        Text("由 OpenBMB 模型驱动的纯端侧全天候 Mac 智能桌面伴侣。")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -30,7 +35,7 @@ struct AboutSettingsPage: View {
             }
 
             Section("AI 使用告知") {
-                Text("内容由 AI 模型生成，可能出错或遗漏；重要医疗、法律和财务决策请核实专业意见。")
+                Text("内容由本机 AI 模型生成，可能出错或遗漏；重要医疗、法律和财务决策请核实专业意见。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

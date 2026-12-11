@@ -6,7 +6,115 @@ import MiniCPMDuplexUI
 import MiniCPMMacMedia
 import Observation
 
-/// App-owned resources shared by the main window, Settings, and companion commands.
+/// Bridges `DuplexSessionStore`'s `MediaHost` 5-parameter `startAudioCapture` contract directly into
+/// `MacAudioHost`'s `.ambientRAMOnly` / `.focusedCall` and 3-track `AudioTrackRetentionPolicy` APIs.
+@MainActor
+final class MacAudioHostAdapter: MediaHost {
+    let audioHost: MacAudioHost
+
+    init(audioHost: MacAudioHost) {
+        self.audioHost = audioHost
+    }
+
+    var captureTruth: HardwareCaptureTruth { audioHost.captureTruth }
+    var currentOutputRoute: AudioOutputRoute { audioHost.currentOutputRoute }
+
+    var onCaptureTruthChanged: (@MainActor (HardwareCaptureTruth) -> Void)? {
+        get { audioHost.onCaptureTruthChanged }
+        set { audioHost.onCaptureTruthChanged = newValue }
+    }
+
+    var onRouteTransition: (@MainActor (AudioRouteTransition) -> Void)? {
+        get { audioHost.onRouteTransition }
+        set { audioHost.onRouteTransition = newValue }
+    }
+
+    var onWaveSample: (@MainActor (WaveLevelSample) -> Void)? {
+        get { audioHost.onWaveSample }
+        set { audioHost.onWaveSample = newValue }
+    }
+
+    var onCapturedAudioUnit: (@MainActor (Data) -> Void)? {
+        get { audioHost.onCapturedAudioUnit }
+        set { audioHost.onCapturedAudioUnit = newValue }
+    }
+
+    var onPlayedFramesAdvanced: (@MainActor (UInt64, UInt64, UInt64) -> Void)? {
+        get { audioHost.onPlayedFramesAdvanced }
+        set { audioHost.onPlayedFramesAdvanced = newValue }
+    }
+
+    func startAudioCapture(isTemporary: Bool) throws {
+        try audioHost.startAudioCapture(isTemporary: isTemporary)
+    }
+
+    func startAudioCapture(isTemporary: Bool, conversationID: UUID?, sessionID: UUID?) throws {
+        try audioHost.startAudioCapture(isTemporary: isTemporary, conversationID: conversationID, sessionID: sessionID)
+    }
+
+    func startAudioCapture(
+        isTemporary: Bool,
+        conversationID: UUID?,
+        sessionID: UUID?,
+        ramOnly: Bool,
+        audioRetention: AudioRetentionPolicy
+    ) throws {
+        let mode: AudioCaptureMode = ramOnly ? .ambientRAMOnly : .focusedCall
+        let mappedRetention = Self.mapRetention(audioRetention)
+        if !ramOnly {
+            audioHost.trackRetentionPolicy = mappedRetention
+        }
+        try audioHost.startAudioCapture(
+            isTemporary: isTemporary,
+            conversationID: (isTemporary || ramOnly) ? nil : conversationID,
+            sessionID: (isTemporary || ramOnly) ? nil : sessionID,
+            mode: mode,
+            retentionPolicy: ramOnly ? .disabled : mappedRetention
+        )
+    }
+
+    func pauseAudioCapture() {
+        audioHost.pauseAudioCapture()
+    }
+
+    func resumeAudioCapture() throws {
+        try audioHost.resumeAudioCapture()
+    }
+
+    func stopAudioCapture() {
+        audioHost.stopAudioCapture()
+    }
+
+    func setMicMuted(_ muted: Bool) {
+        audioHost.setMicMuted(muted)
+    }
+
+    func enqueueModelPlayback(_ pcm24k: Data, unitSeq: UInt64, epoch: UInt64) {
+        audioHost.enqueueModelPlayback(pcm24k, unitSeq: unitSeq, epoch: epoch)
+    }
+
+    func flushPlaybackImmediately() {
+        audioHost.flushPlaybackImmediately()
+    }
+
+    func finalizeRecording() -> DualTrackRecordingRef? {
+        audioHost.finalizeRecording()
+    }
+
+    func reclaimRecording(_ ref: DualTrackRecordingRef) {
+        audioHost.reclaimRecording(ref)
+    }
+
+    static func mapRetention(_ policy: AudioRetentionPolicy) -> AudioTrackRetentionPolicy {
+        AudioTrackRetentionPolicy(
+            userMic: policy.userMic,
+            modelVoice: policy.modelVoice,
+            systemAudio: policy.systemAudio
+        )
+    }
+}
+
+/// App-owned resources shared by the main window, Settings, MenuBar, and companion HUD.
 @MainActor
 @Observable
 final class MacWorkspaceController {
@@ -22,13 +130,21 @@ final class MacWorkspaceController {
     }
 
     private let store: DuplexSessionStore
+    let audioHost: MacAudioHost
+    let reminderSync: EventKitReminderSync
     private let player: DualTrackAudioPlayer?
     private let archiver: ConversationMediaArchiver?
     private let transcriber: OfflineSpeechTranscriber?
     @ObservationIgnored private var transcriptions: [TranscriptionKey: (token: UUID, task: Task<Void, Never>)] = [:]
 
-    init(store: DuplexSessionStore) {
+    init(
+        store: DuplexSessionStore,
+        audioHost: MacAudioHost,
+        reminderSync: EventKitReminderSync
+    ) {
         self.store = store
+        self.audioHost = audioHost
+        self.reminderSync = reminderSync
         if let conversations = store.conversation.persistence.directory {
             let recordings = MacDesktopActions.recordingsDirectory()
             player = DualTrackAudioPlayer(recordingsDirectory: recordings, conversationsDirectory: conversations)
@@ -44,11 +160,44 @@ final class MacWorkspaceController {
             self?.stopReplay()
         }
         store.conversation.onDidDeleteConversation = { [weak self] id in
-            self?.cancelTranscriptions(for: id)
+            guard let self else { return }
+            self.cancelTranscriptions(for: id)
+            self.reminderSync.reconcileLocalNotifications(items: self.store.reminders.items)
         }
+        syncAudioRetention(store.audioRetention)
     }
 
     var progress: RecordingPlaybackProgress? { player?.currentProgress }
+
+    /// Synchronizes 3-track focused-call audio retention settings to both `DuplexSessionStore` and `MacAudioHost`.
+    func syncAudioRetention(_ policy: AudioRetentionPolicy) {
+        if store.audioRetention != policy {
+            store.audioRetention = policy
+        }
+        audioHost.trackRetentionPolicy = MacAudioHostAdapter.mapRetention(policy)
+    }
+
+    /// Synchronizes meeting/call audio contention auto-yield policy to `MacAudioHost`.
+    func syncAutoYieldOnContention(_ enabled: Bool) {
+        audioHost.autoYieldAmbientOnContention = enabled
+        if !enabled && store.isYieldedForAudioContention {
+            store.handleAudioContentionChanged(active: false, sourceName: nil)
+        }
+    }
+
+    /// 1-click return to `.continuousAmbient` after an operational step-down or contention yield,
+    /// resuming `MacAudioHost`'s hardware capture graph if it had yielded for audio contention.
+    func confirmReturnToContinuousAmbient() throws {
+        try store.confirmReturnToContinuousAmbient()
+        if audioHost.isYieldedForContention {
+            _ = try audioHost.resumeAfterContention()
+        }
+    }
+
+    /// Reconciles local `UNUserNotificationCenter` pending/cancelled reminder requests with `store.reminders`.
+    func syncReminderNotifications() {
+        reminderSync.reconcileLocalNotifications(items: store.reminders.items)
+    }
 
     var mediaBridge: WorkspaceMediaBridge {
         WorkspaceMediaBridge(loadThumbnail: { id, asset in try self.loadMedia(asset, for: id, thumbnail: true) },
@@ -137,7 +286,7 @@ final class MacWorkspaceController {
     }
 
     private func workspaceURL(_ id: UUID) -> URL? {
-        guard store.conversations.contains(where: { $0.id == id }),
+        guard store.allConversations.contains(where: { $0.id == id }),
               let url = store.conversation.persistence.workspaceDirectory(for: id),
               (try? FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType) == .typeDirectory else { return nil }
         return url
@@ -155,10 +304,14 @@ final class MacWorkspaceController {
         return LiveTarget(conversationID: id, sessionID: session, isTemporary: store.liveSessionIsTemporary)
     }
 
-    /// Captures a screen frame from the HUD: feeds the active live session directly when running,
-    /// or attaches it into the current main-window conversation draft without cross-session preemption.
+    /// Captures a screen frame from the HUD:
+    /// - Active live session: feeds the running call directly (avoiding cross-session `L4` preemption).
+    /// - Non-live ordinary mode: routes cleanly into the pinned Today / Ambient Stream (`store.ambientStream`)
+    ///   instead of creating a throwaway topic chat.
+    /// - Temporary mode (`I5`): keeps media strictly in memory inside the temporary chat.
     @discardableResult
     func captureFromHUD() async throws -> Bool {
+        guard !store.isAppLocked, !store.isScreenLocked else { throw StoreActionRejection.appLocked }
         if store.isLiveNonEnded {
             guard let target = liveTarget else { throw StoreActionRejection.invalidState }
             let jpeg = try await MacDesktopActions.captureHDScreenFrame()
@@ -166,9 +319,6 @@ final class MacWorkspaceController {
             return false
         }
         guard !store.isGeneratingTurn else { throw StoreActionRejection.invalidState }
-        if store.conversations.isEmpty {
-            try store.createNewConversation()
-        }
         let jpeg = try await MacDesktopActions.captureHDScreenFrame()
         let source = WorkspaceAttachmentSource.image(jpeg, filename: "桌面截图.jpg")
         let attachment: TurnAttachment
@@ -178,7 +328,10 @@ final class MacWorkspaceController {
             attachment = TurnAttachment(filename: prepared.asset.originalFilename, kind: .image,
                                         byteCount: prepared.asset.byteCount, asset: prepared.asset)
         } else {
-            let asset = try archiveDraft(conversationID: store.activeConversationID, source: source)
+            if !store.isViewingAmbientStream {
+                try store.selectAmbientStream()
+            }
+            let asset = try archiveDraft(conversationID: store.ambientStreamID, source: source)
             attachment = TurnAttachment(filename: asset.originalFilename, kind: .image,
                                         byteCount: asset.byteCount, asset: asset)
         }
@@ -197,7 +350,9 @@ final class MacWorkspaceController {
             asset = prepared.asset
             store.temporaryMedia[asset.id] = prepared.data
         } else {
-            guard hasWorkspace(target.conversationID) else { throw WorkspaceError.mediaUnavailable }
+            guard target.conversationID == store.ambientStreamID || hasWorkspace(target.conversationID) else {
+                throw WorkspaceError.mediaUnavailable
+            }
             asset = try archive(conversationID: target.conversationID, source: source)
         }
         do {
@@ -235,7 +390,7 @@ final class MacWorkspaceController {
     private func finishTranscription(_ key: TranscriptionKey, token: UUID, result: Result<[UserTranscriptSegment], any Error>) {
         guard transcriptions[key]?.token == token else { return }
         transcriptions.removeValue(forKey: key)
-        guard store.conversations.contains(where: { $0.id == key.conversationID }) else { return }
+        guard store.allConversations.contains(where: { $0.id == key.conversationID }) else { return }
         switch result {
         case .success(let segments):
             store.applyUserTranscription(conversationID: key.conversationID, sessionID: key.sessionID, segments: segments)
@@ -272,12 +427,21 @@ final class MacWorkspaceController {
             cancelTranscriptions(for: id, resetForUndo: true)
             try store.deleteConversation(id)
         }
+        syncReminderNotifications()
+    }
+
+    func clearAmbientStream() throws {
+        if store.isViewingAmbientStream { stopReplay() }
+        cancelTranscriptions(for: store.ambientStreamID)
+        try store.clearAmbientStream()
     }
 
     func clearAllConversations(makeTemporary: Bool) throws {
         try store.clearAllConversations(makeTemporary: makeTemporary)
         for job in transcriptions.values { job.task.cancel() }
         transcriptions.removeAll()
+        audioHost.clearAmbientBuffer()
+        syncReminderNotifications()
     }
 
     private enum WorkspaceError: LocalizedError {

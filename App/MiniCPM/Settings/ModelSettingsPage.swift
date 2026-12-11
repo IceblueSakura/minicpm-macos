@@ -107,9 +107,34 @@ struct ModelSettingsPage: View {
         }
     }
 
+    private static let idleAutoUnloadOptions: [(label: String, minutes: Int)] = [
+        ("15 分钟", 15),
+        ("30 分钟（默认）", 30),
+        ("60 分钟", 60),
+        ("从不自动释放", 0)
+    ]
+
     private var launchSection: some View {
-        Section("启动") {
+        Section {
             Toggle("启动时自动载入上次模型", isOn: $prefs.autoLoadLastModelOnLaunch)
+
+            Picker("空闲自动释放统一内存", selection: Binding(
+                get: { prefs.idleAutoUnloadMinutes },
+                set: { next in
+                    prefs.idleAutoUnloadMinutes = next
+                    store.idleAutoUnloadPolicy = next > 0
+                        ? IdleAutoUnloadPolicy(enabled: true, minutes: next)
+                        : .never
+                }
+            )) {
+                ForEach(Self.idleAutoUnloadOptions, id: \.minutes) { option in
+                    Text(option.label).tag(option.minutes)
+                }
+            }
+        } header: {
+            Text("启动与内存回收")
+        } footer: {
+            Text("空闲超时后自动释放统一内存；插电处于「持续倾听」常驻态时不会强制卸载模型，离电或切回待命后按此规则生效。")
         }
     }
 

@@ -30,7 +30,7 @@ struct GeneralSettingsPage: View {
                 if let launchAtLoginError {
                     Text(launchAtLoginError)
                 } else {
-                    Text("关闭主窗口后留在菜单栏，随时按 ⇧⌘L 或点击菜单栏图标继续。")
+                    Text("关闭主窗口后 Sidelamp 仍留在菜单栏保持在场与提醒，随时按 ⇧⌘L 或点击菜单栏图标继续。")
                 }
             }
 
@@ -43,7 +43,7 @@ struct GeneralSettingsPage: View {
                 Text("默认保持安静。技术信息显示模型名与运行数据；容量圆环显示在输入框里。负载随时可在工具栏右侧的仪表图标查看。")
             }
 
-            Section("快捷键") {
+            Section {
                 ForEach(Self.shortcuts, id: \.key) { item in
                     LabeledContent(item.label) {
                         Text(item.key)
@@ -51,6 +51,10 @@ struct GeneralSettingsPage: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+            } header: {
+                Text("快捷键")
+            } footer: {
+                Text("为避免与常用工具冲突，全局仅默认绑定 ⇧⌘L。")
             }
         }
         .formStyle(.grouped)
@@ -72,8 +76,11 @@ struct GeneralSettingsPage: View {
 }
 
 struct AppearanceSettingsPage: View {
+    @Environment(\.minicpmTheme) private var theme
     @Bindable var prefs: AppPreferences
     @State private var installedFamilies = FontRegistry.installedFontFamilies()
+
+    private var isXuanSelected: Bool { prefs.surfaceID == "xuan" }
 
     var body: some View {
         Form {
@@ -100,11 +107,31 @@ struct AppearanceSettingsPage: View {
             }
 
             Section {
+                LabeledContent {
+                    if isXuanSelected {
+                        Text("已启用")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(theme.jade)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(theme.jadeSoft, in: .capsule)
+                    } else {
+                        Button("切换为暖纸（宣纸）") {
+                            prefs.surfaceID = "xuan"
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                } label: {
+                    Text("首推暖色阅读：暖纸（宣纸）")
+                    Text("默认使用「原生」与 macOS 侧栏零色温断层；长时间阅读与夜晚陪伴推荐切换暖米纸面 / 暖深棕炭底。")
+                }
+
                 ThemeSwatchGrid(surfaceID: $prefs.surfaceID, accentID: $prefs.accentID)
             } header: {
                 Text("表面与模型强调色")
             } footer: {
-                Text("强调色只用于 Sideband 自己的主要按钮和波形，系统控件仍跟随 macOS 强调色。")
+                Text("强调色只用于 Sidelamp 自己的主要按钮和波形，系统控件仍跟随 macOS 强调色。")
             }
         }
         .formStyle(.grouped)
