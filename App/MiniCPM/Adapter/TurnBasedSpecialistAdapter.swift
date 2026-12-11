@@ -644,7 +644,7 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
                 if let turn = activeTurn, requestID == nil || turn.requestID == requestID {
                     activeTurn = nil
                     resumeCancelWaiters()
-                    emitFallbackStep(for: turn, reason: reason)
+                    emitFallbackStep(for: turn, reason: reason, footprintBytes: lastFootprintBytes)
                 }
             case "cancel_turn":
                 activeTurn = nil
@@ -659,11 +659,12 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
 
         case .reaped(_, let clean, let reason):
             let effectiveReason = reason ?? "turnbased_helper_exited"
-            if let turn = activeTurn {
-                activeTurn = nil
-                emitFallbackStep(for: turn, reason: effectiveReason)
-            }
+            let inFlightTurn = activeTurn
+            activeTurn = nil
             clearLoadedState()
+            if let turn = inFlightTurn {
+                emitFallbackStep(for: turn, reason: effectiveReason, footprintBytes: nil)
+            }
             failPendingContinuations(effectiveReason)
             resumeCancelWaiters()
             if !clean {
@@ -672,18 +673,19 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
             onEvent?(.processReaped)
 
         case .unresponsive(let reason):
-            if let turn = activeTurn {
-                activeTurn = nil
-                emitFallbackStep(for: turn, reason: reason)
-            }
+            let inFlightTurn = activeTurn
+            activeTurn = nil
             clearLoadedState()
+            if let turn = inFlightTurn {
+                emitFallbackStep(for: turn, reason: reason, footprintBytes: nil)
+            }
             failPendingContinuations(reason)
             resumeCancelWaiters()
             onEvent?(.faulted(quarantined: true, reason: reason))
         }
     }
 
-    private func emitFallbackStep(for turn: ActiveTurnContext, reason: String) {
+    private func emitFallbackStep(for turn: ActiveTurnContext, reason: String, footprintBytes: UInt64?) {
         let compactName = Self.compactName(for: turn.specialist)
         let step = SpecialistDispatchStep(
             id: turn.stepID,
@@ -701,6 +703,8 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
             completedAt: .now
         )
         onEvent?(.specialistDispatchUpdated(messageID: turn.messageID, step: step))
+        // Un-wedge DuplexSessionStore.isGeneratingTurn / activeTurnID without padding unmeasured TurnMetrics with 0.
+        onEvent?(.turnCompleted(messageID: turn.messageID, metrics: TurnMetrics(), footprintBytes: footprintBytes))
     }
 
     private func clearLoadedState() {

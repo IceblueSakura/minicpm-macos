@@ -323,10 +323,11 @@ public final class DualEngineRuntimeRouter: ModelImportRuntime {
 
         case .bundleReady(let name, let bytes):
             turnBasedFootprintBytes = bytes
-            let reportedName = (isDispatchingCoResidentSpecialist && isOmniLoaded)
-                ? (omniModelName ?? activeProfile.displayName)
-                : name
-            onEvent?(.bundleReady(modelName: reportedName, helperFootprintBytes: aggregatedFootprintBytes))
+            // Suppress forwarding during co-resident specialist dispatch so live Omni's
+            // bundleState and telemetry.latestKv are never wiped mid-call.
+            if !(isDispatchingCoResidentSpecialist && isOmniLoaded) {
+                onEvent?(.bundleReady(modelName: name, helperFootprintBytes: aggregatedFootprintBytes))
+            }
 
         case .bundleUnloaded(let bytes):
             turnBasedFootprintBytes = bytes
@@ -335,7 +336,7 @@ public final class DualEngineRuntimeRouter: ModelImportRuntime {
             }
 
         case .turnCompleted(let messageID, let metrics, let bytes):
-            if let bytes { turnBasedFootprintBytes = bytes }
+            turnBasedFootprintBytes = bytes
             onEvent?(.turnCompleted(messageID: messageID, metrics: metrics, footprintBytes: aggregatedFootprintBytes))
 
         case .faulted(let quarantined, let reason):

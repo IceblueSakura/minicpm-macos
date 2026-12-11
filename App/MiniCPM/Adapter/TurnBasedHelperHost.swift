@@ -192,6 +192,11 @@ public final class TurnBasedHelperHost {
         }
     }
 
+    private final class RetainedFileHandle: @unchecked Sendable {
+        let handle: FileHandle
+        init(_ handle: FileHandle) { self.handle = handle }
+    }
+
     private final class Child {
         let id = UUID()
         let process = Process()
@@ -290,9 +295,10 @@ public final class TurnBasedHelperHost {
         pidLock.withLock { $0 = pid }
         armWatchdog(c, reason: "startup_timeout")
 
-        let readHandle = c.output.fileHandleForReading
-        let readFD = readHandle.fileDescriptor
+        let retainedRead = RetainedFileHandle(c.output.fileHandleForReading)
+        let readFD = retainedRead.handle.fileDescriptor
         c.readerTask = Task.detached { [weak self] in
+            defer { _ = retainedRead }
             var buffer = Data()
             var chunk = [UInt8](repeating: 0, count: 65536)
             while !Task.isCancelled {
@@ -432,11 +438,13 @@ public final class TurnBasedHelperHost {
         var payload = try JSONSerialization.data(withJSONObject: body)
         payload.append(0x0A) // '\n'
 
-        let fd = c.input.fileHandleForWriting.fileDescriptor
+        let retainedWrite = RetainedFileHandle(c.input.fileHandleForWriting)
+        let fd = retainedWrite.handle.fileDescriptor
         let id = c.id
         let bytes = payload
         c.writes += 1
         c.writer.async { [weak self] in
+            defer { _ = retainedWrite }
             let ok = bytes.withUnsafeBytes { buffer -> Bool in
                 guard let base = buffer.baseAddress else { return true }
                 var offset = 0
@@ -529,7 +537,10 @@ public final class TurnBasedHelperHost {
         cancelWatchdog(c)
         c.readerTask?.cancel()
         c.readerTask = nil
-        try? c.input.fileHandleForWriting.close()
+        let retainedWrite = RetainedFileHandle(c.input.fileHandleForWriting)
+        c.writer.async {
+            try? retainedWrite.handle.close()
+        }
         try? c.output.fileHandleForReading.close()
         child = nil
         pidLock.withLock { $0 = nil }
