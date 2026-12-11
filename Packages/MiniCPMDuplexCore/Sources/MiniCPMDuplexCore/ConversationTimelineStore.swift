@@ -217,7 +217,9 @@ public final class ConversationTimelineStore {
         makeTemporary: Bool = false, reclaimRecording: (DualTrackRecordingRef) -> Void
     ) throws {
         guard liveConversationID == nil else { throw StoreActionRejection.liveSessionBlocksGlobalSwitch }
-        let deletedTopicIDs = Array(Set(conversations.map(\.id) + (pendingDeletionConversation.map { [$0.summary.id] } ?? [])))
+        let deletedIDs = Array(Set(
+            [ambientStream.id] + conversations.map(\.id) + (pendingDeletionConversation.map { [$0.summary.id] } ?? [])
+        ))
         var refs = conversations.flatMap { document(for: $0.id)?.recordings ?? [] }
         refs += (activeConversationID == ambientStream.id && !isTemporary) ? recordings : ambientStreamDocument.recordings
         refs += pendingDeletionConversation?.document.recordings ?? []
@@ -236,7 +238,7 @@ public final class ConversationTimelineStore {
         ambientStreamDocument = freshAmbient
         ambientStream = freshAmbient.summary
         activateFreshConversation(isTemporary: makeTemporary)
-        for id in deletedTopicIDs {
+        for id in deletedIDs {
             onDidDeleteConversationInternal?(id)
         }
     }

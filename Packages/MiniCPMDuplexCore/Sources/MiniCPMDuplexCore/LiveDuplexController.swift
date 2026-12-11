@@ -34,6 +34,7 @@ public final class LiveDuplexController {
     public internal(set) var isYieldedForAudioContention: Bool = false
     public internal(set) var audioContentionSource: String?
     public internal(set) var isScreenLocked: Bool = false
+    public internal(set) var isAppLocked: Bool = false
     public internal(set) var lockedAt: Date?
     public internal(set) var steppedDownFromMode: PresenceMode?
     public internal(set) var stepDownReason: PresenceStepDownReason?
@@ -90,7 +91,7 @@ public final class LiveDuplexController {
         if isLiveNonEnded {
             return lifecycle == .active && turnState.allowsCapture && hardwareCapture.isAnyCapturing
         }
-        if isScreenLocked || isYieldedForAudioContention || requiresManualPresenceResume {
+        if isScreenLocked || isAppLocked || isYieldedForAudioContention || requiresManualPresenceResume {
             return false
         }
         if pushToTalk.isActive {

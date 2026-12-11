@@ -8,6 +8,7 @@ private final class SpySystemReminderSync: SystemReminderSyncing {
     private(set) var completedExternalIDs: [String] = []
     private(set) var removedExternalIDs: [String] = []
     var failNextUpsertWith: (any Error)?
+    var onUpsert: (@MainActor (ReminderItem) async throws -> String)?
 
     func upsertSystemReminder(_ item: ReminderItem) async throws -> String {
         if let err = failNextUpsertWith {
@@ -15,6 +16,9 @@ private final class SpySystemReminderSync: SystemReminderSyncing {
             throw err
         }
         upserted.append(item)
+        if let onUpsert {
+            return try await onUpsert(item)
+        }
         return item.externalSystemID ?? "ek-\(item.id.uuidString.prefix(8))"
     }
 
@@ -232,5 +236,90 @@ struct HybridReminderEngineTests {
         #expect(activeIDs.contains(durableB.id))
         #expect(activeIDs.contains(ambientRem.id))
         #expect(sync.removedExternalIDs == [try #require(durableA.externalSystemID)])
+    }
+
+    @Test("Async race: cancelling or deleting topic while upsertSystemReminder is in flight removes orphan Apple Reminder")
+    func testCancelDuringInFlightUpsertCleansUpOrphanSystemReminder() async throws {
+        let sync = SpySystemReminderSync()
+        let (upserts, upsertStarted) = AsyncStream<CheckedContinuation<String, any Error>>.makeStream()
+        defer { upsertStarted.finish() }
+        sync.onUpsert = { _ in
+            try await withCheckedThrowingContinuation { continuation in
+                upsertStarted.yield(continuation)
+            }
+        }
+
+        let store = DuplexSessionStore(
+            runtime: SimulationRuntime(),
+            mediaHost: FakeMediaHost(),
+            systemReminderSync: sync
+        )
+        let topicID = store.activeConversationID
+        store.renameConversation(topicID, title: "竞态专题")
+
+        let scheduleTask = Task {
+            try await store.scheduleReminder(
+                title: "竞态长期提醒",
+                tier: .durableRecurring,
+                fireAt: Date.now.addingTimeInterval(3600),
+                conversationID: topicID
+            )
+        }
+
+        var iter = upserts.makeAsyncIterator()
+        let resumeUpsert = try #require(await iter.next())
+
+        // Delete the linked topic while EventKit upsert is still suspended (externalSystemID is still nil).
+        try store.deleteConversationImmediately(topicID)
+        let cancelledItem = try #require(store.reminders.items.first)
+        #expect(cancelledItem.status == .cancelled)
+
+        // Now EventKit returns the newly created external ID -> ReminderStore must immediately delete the orphan!
+        resumeUpsert.resume(returning: "ek-orphan-999")
+        let returned = try await scheduleTask.value
+        #expect(returned.status == .cancelled)
+        #expect(store.reminders.items.first?.status == .cancelled)
+        #expect(sync.removedExternalIDs == ["ek-orphan-999"])
+    }
+
+    @Test("I9: clearAllConversations cancels both topic and Ambient Stream reminders and wipes 24h recall")
+    func testClearAllConversationsClearsAmbientRemindersAnd24hRecall() async throws {
+        let dir = temporaryDirectory("sidelamp-clear-all-i9")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let sync = SpySystemReminderSync()
+        let recallURL = dir.appendingPathComponent("ambient-recall-24h.json")
+        let store = DuplexSessionStore(
+            runtime: SimulationRuntime(),
+            mediaHost: FakeMediaHost(),
+            conversationsDirectory: dir.appendingPathComponent("Conversations"),
+            remindersPersistenceURL: dir.appendingPathComponent("reminders.json"),
+            systemReminderSync: sync,
+            ambientRecallPersistenceURL: recallURL
+        )
+
+        let topicRem = try await store.scheduleReminder(
+            title: "专题提醒",
+            tier: .durableRecurring,
+            fireAt: Date.now.addingTimeInterval(1800),
+            conversationID: store.activeConversationID
+        )
+        let ambientRem = try await store.scheduleReminder(
+            title: "伴随流提醒",
+            tier: .durableRecurring,
+            fireAt: Date.now.addingTimeInterval(3600),
+            conversationID: store.ambientStreamID
+        )
+        store.ambient24hTextRecall = true
+        _ = store.recordAmbientRecallText("今日背景要点")
+        #expect(store.ambientRecall.entries.count == 1)
+        #expect(FileManager.default.fileExists(atPath: recallURL.path))
+
+        try store.clearAllConversations()
+        await store.reminders.flushPendingSystemSyncTasks()
+
+        #expect(store.reminders.activeReminders.isEmpty)
+        #expect(Set(sync.removedExternalIDs) == Set([try #require(topicRem.externalSystemID), try #require(ambientRem.externalSystemID)]))
+        #expect(store.ambientRecall.entries.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: recallURL.path))
     }
 }

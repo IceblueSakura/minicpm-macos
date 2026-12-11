@@ -254,9 +254,11 @@ struct PresenceAndSteppingTests {
         #expect(store.lifecycle == .paused)
         #expect(!store.isActivelyCapturing)
 
-        // Manual confirmation resumes cleanly.
+        // Manual confirmation resumes cleanly and preserves priorStepDownReason -> .continuousAmbient.
+        store.live.presenceMode = .standby
         try await store.confirmResumePresenceAfterHardBrake()
         #expect(store.lifecycle == .active)
+        #expect(store.presenceMode == .continuousAmbient)
         #expect(!store.requiresManualPresenceResume)
         #expect(store.isActivelyCapturing)
 
@@ -307,5 +309,51 @@ struct PresenceAndSteppingTests {
         try await store.confirmResumePresenceAfterHardBrake()
         #expect(store.lifecycle == .active)
         await store.endLiveSession()
+    }
+
+    @Test("I8: App Lock cancels in-flight turn generation, blocks sends/dispatches, and stays distinct from OS screen lock")
+    func testAppLockCancelsTurnBlocksSendsAndPreservesScreenLock() async throws {
+        let (store, runtime, _) = try await makeLoadedStore(powerSource: .acPower)
+        runtime.supportsCoResidentSpecialists = true
+
+        // Start a streaming turn, then lock the app -> turn must be cancelled immediately.
+        store.draftText = "帮我写一段说明"
+        try await store.sendDraftMessage()
+        #expect(store.isGeneratingTurn)
+        let activeMsgID = try #require(runtime.sentTurnRequests.last?.messageID)
+        runtime.emit(.turnTextDelta(messageID: activeMsgID, delta: "正在写…", isThinking: false))
+
+        await store.setAppLocked(true)
+        #expect(store.isAppLocked)
+        #expect(!store.isScreenLocked) // Distinct from OS screen lock!
+        #expect(!store.isGeneratingTurn)
+        #expect(store.messages.last?.wasCancelled == true)
+
+        // While app-locked, sending drafts and dispatching specialists are rejected with .appLocked.
+        store.draftText = "锁屏时不应发出"
+        await #expect(throws: StoreActionRejection.appLocked) {
+            try await store.sendDraftMessage()
+        }
+        await #expect(throws: StoreActionRejection.appLocked) {
+            try await store.dispatchSpecialistTurn(
+                specialist: ModelCatalog.text15B,
+                taskDescription: "分析文本",
+                prompt: "锁屏时不应派发"
+            )
+        }
+
+        // If OS screen is also locked, unlocking App Lock must NOT clear OS screen lock.
+        let t0 = Date(timeIntervalSince1970: 1_760_000_000)
+        await store.handleScreenLocked(at: t0)
+        #expect(store.isScreenLocked)
+        await store.setAppLocked(false)
+        #expect(!store.isAppLocked)
+        #expect(store.isScreenLocked)
+        await #expect(throws: StoreActionRejection.appLocked) {
+            try await store.sendDraftMessage()
+        }
+
+        _ = store.handleScreenUnlocked(at: t0.addingTimeInterval(120))
+        #expect(!store.isScreenLocked)
     }
 }

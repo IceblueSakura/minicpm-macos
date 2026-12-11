@@ -98,6 +98,19 @@ struct SpecialistDispatchAndCoResidencyTests {
             deviceMemoryBytes: 32 * UnifiedMemoryEstimator.bytesPerGiB
         )
         try await coStore.loadModel(.init(directoryURL: URL(fileURLWithPath: "/tmp/m"), modelFilename: "o.gguf", params: coStore.params))
+        try await coStore.switchModel(to: ModelCatalog.text15B)
+        #expect(coRuntime.unloadCount == 0)
+        #expect(coStore.selectedModel == ModelCatalog.text15B)
+        #expect(coStore.residentModelIDs.contains(ModelCatalog.omni45.id))
+        #expect(coStore.residentModelIDs.contains(ModelCatalog.text15B.id))
+
+        // Specialist -> Specialist switch must STILL preserve co-resident Omni without unloading it!
+        try await coStore.switchModel(to: ModelCatalog.vision35B)
+        #expect(coRuntime.unloadCount == 0)
+        #expect(coStore.selectedModel == ModelCatalog.vision35B)
+        #expect(coStore.residentModelIDs.contains(ModelCatalog.omni45.id))
+        #expect(coStore.residentModelIDs.contains(ModelCatalog.vision35B.id))
+
         try await coStore.switchModel(to: ModelCatalog.ocr10)
         #expect(coRuntime.unloadCount == 0)
         #expect(coStore.selectedModel == ModelCatalog.ocr10)

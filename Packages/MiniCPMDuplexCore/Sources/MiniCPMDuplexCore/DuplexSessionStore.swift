@@ -278,6 +278,7 @@ public final class DuplexSessionStore {
         try conversation.clearAllConversations(makeTemporary: makeTemporary) { [mediaHost] rec in
             mediaHost.reclaimRecording(rec)
         }
+        ambientRecall.clearAll()
         deletionTask?.cancel()
         deletionTask = nil
         modelSlot.capabilityGapPrompt = nil
@@ -810,11 +811,13 @@ public final class DuplexSessionStore {
         if case .battery(let percent?) = hardwareProfile.powerSource, percent < 5 {
             throw StoreActionRejection.manualResumeRequired
         }
+        let priorPreLockMode = live.preLockPresenceMode
+        let priorStepDownReason = live.stepDownReason
         if live.lifecycle == .paused {
             try await userResumeFromPause()
         }
-        let target = live.preLockPresenceMode
-            ?? (live.stepDownReason == .headphoneUnplugged ? .continuousAmbient : live.presenceMode)
+        let target = priorPreLockMode
+            ?? (priorStepDownReason == .headphoneUnplugged ? .continuousAmbient : live.presenceMode)
         live.preLockPresenceMode = nil
         live.requiresManualPresenceResume = false
         live.stepDownReason = nil
@@ -826,15 +829,28 @@ public final class DuplexSessionStore {
         live.pendingAwayReturnSummary = nil
     }
 
-    /// `I8` App Lock toggle: locking immediately stops active capture & gates reminder notification deep-links;
-    /// unlocking NEVER auto-resumes capture (`L2`).
+    /// `I8` App Lock toggle: locking immediately stops active capture, cancels in-flight turn generation,
+    /// and gates reminder notification deep-links (kept distinct from OS screen lock);
+    /// unlocking NEVER auto-resumes capture (`L2`) and does not clear an active OS screen lock.
     public func setAppLocked(_ locked: Bool, at now: Date = .now) async {
         reminders.isAppLocked = locked
+        live.isAppLocked = locked
         if locked {
-            await handleScreenLocked(at: now)
-        } else {
-            live.isScreenLocked = false
+            if live.pushToTalk.isActive { endPushToTalk() }
+            if live.presenceMode == .continuousAmbient {
+                if live.preLockPresenceMode == nil { live.preLockPresenceMode = .continuousAmbient }
+                live.stepDownReason = .screenLocked
+                live.requiresManualPresenceResume = true
+                live.pendingAmbientReturnPrompt = nil
+            }
+            if beginSystemPause(.screenLocked) {
+                await suspendAfterPausing()
+            } else if !live.isLiveNonEnded {
+                mediaHost.stopAudioCapture()
+            }
+            await cancelTurnGeneration()
         }
+        _ = now
     }
 
     /// Evaluates whether the idle model auto-unload timer should fire.
@@ -1022,9 +1038,12 @@ public final class DuplexSessionStore {
         modelSlot.loadingProfileID = profile.id
         let previousModel = modelSlot.selectedModel
         let conversationID = conversation.activeConversationID
+        let hasResidentOmni = modelSlot.availableModels.contains {
+            $0.family == .omniDuplex && modelSlot.residentModelIDs.contains($0.id)
+        }
         let preserveCoResident = runtime.supportsCoResidentSpecialists &&
             modelSlot.isModelLoaded &&
-            (previousModel.family == .omniDuplex || profile.family == .omniDuplex)
+            (hasResidentOmni || previousModel.family == .omniDuplex || profile.family == .omniDuplex)
         lastRuntimeError = nil
         defer {
             modelSlot.loadingProfileID = nil
@@ -1057,6 +1076,9 @@ public final class DuplexSessionStore {
         }
         modelSlot.selectedModel = profile
         if preserveCoResident {
+            if previousModel.family != .omniDuplex && previousModel.id != profile.id {
+                modelSlot.residentModelIDs.remove(previousModel.id)
+            }
             modelSlot.residentModelIDs.insert(profile.id)
         }
         if previousModel.id != profile.id {
@@ -1085,6 +1107,9 @@ public final class DuplexSessionStore {
         deepThinking: Bool? = nil,
         iconName: String? = nil
     ) async throws -> SpecialistDispatchStep {
+        guard !reminders.isAppLocked, !live.isScreenLocked else {
+            throw StoreActionRejection.appLocked
+        }
         if !runtime.supportsCoResidentSpecialists {
             try checkModelOperation()
         } else {
@@ -1233,6 +1258,9 @@ public final class DuplexSessionStore {
     public func dismissCapabilityGapPrompt() { modelSlot.capabilityGapPrompt = nil }
 
     public func sendDraftMessage(deepThinking: Bool? = nil) async throws {
+        guard !reminders.isAppLocked, !live.isScreenLocked else {
+            throw StoreActionRejection.appLocked
+        }
         try checkModelOperation()
         guard !conversation.isGeneratingTurn, !conversation.isViewingOtherConversationDuringLive else {
             throw StoreActionRejection.invalidState
@@ -1984,6 +2012,9 @@ public final class DuplexSessionStore {
             conversation.recordTurnCompletion(id: id)
 
         case .specialistDispatchUpdated(let id, let step):
+            if step.readiness == .completed || step.readiness == .fallback || step.readiness == .cancelled {
+                activeDispatchTasks.removeValue(forKey: step.id)
+            }
             conversation.upsertSpecialistDispatch(step, forMessageID: id)
 
         case .actionTraceAppended(let id, let item):

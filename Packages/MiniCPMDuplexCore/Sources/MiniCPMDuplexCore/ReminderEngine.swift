@@ -313,9 +313,15 @@ public final class ReminderStore {
                         item = items[idx]
                         lastSyncError = nil
                         persistDurableReminders()
+                    } else {
+                        // Reminder was cancelled/deleted while upsert was in flight: clean up the orphan immediately.
+                        try? await systemSync.removeSystemReminder(externalID: externalID)
+                        if let idx = items.firstIndex(where: { $0.id == item.id }) {
+                            item = items[idx]
+                        }
                     }
                 } catch {
-                    if let idx = items.firstIndex(where: { $0.id == item.id }) {
+                    if let idx = items.firstIndex(where: { $0.id == item.id }), items[idx].status != .cancelled {
                         items[idx].syncState = .syncFailed
                         item = items[idx]
                         persistDurableReminders()
@@ -374,15 +380,20 @@ public final class ReminderStore {
             if syncDurableToAppleReminders, let systemSync {
                 do {
                     let externalID = try await systemSync.upsertSystemReminder(updated)
-                    if let currentIdx = items.firstIndex(where: { $0.id == id }) {
+                    if let currentIdx = items.firstIndex(where: { $0.id == id }), items[currentIdx].status != .cancelled {
                         items[currentIdx].externalSystemID = externalID
                         items[currentIdx].syncState = .synced
                         updated = items[currentIdx]
                         persistDurableReminders()
+                        lastSyncError = nil
+                    } else {
+                        try? await systemSync.removeSystemReminder(externalID: externalID)
+                        if let currentIdx = items.firstIndex(where: { $0.id == id }) {
+                            updated = items[currentIdx]
+                        }
                     }
-                    lastSyncError = nil
                 } catch {
-                    if let currentIdx = items.firstIndex(where: { $0.id == id }) {
+                    if let currentIdx = items.firstIndex(where: { $0.id == id }), items[currentIdx].status != .cancelled {
                         items[currentIdx].syncState = .syncFailed
                         updated = items[currentIdx]
                         persistDurableReminders()
@@ -418,15 +429,20 @@ public final class ReminderStore {
                 if syncDurableToAppleReminders, let systemSync {
                     do {
                         let syncedID = try await systemSync.upsertSystemReminder(updated)
-                        if let currentIdx = items.firstIndex(where: { $0.id == id }) {
+                        if let currentIdx = items.firstIndex(where: { $0.id == id }), items[currentIdx].status != .cancelled {
                             items[currentIdx].externalSystemID = syncedID
                             items[currentIdx].syncState = .synced
                             updated = items[currentIdx]
                             persistDurableReminders()
+                            lastSyncError = nil
+                        } else {
+                            try? await systemSync.removeSystemReminder(externalID: syncedID)
+                            if let currentIdx = items.firstIndex(where: { $0.id == id }) {
+                                updated = items[currentIdx]
+                            }
                         }
-                        lastSyncError = nil
                     } catch {
-                        if let currentIdx = items.firstIndex(where: { $0.id == id }) {
+                        if let currentIdx = items.firstIndex(where: { $0.id == id }), items[currentIdx].status != .cancelled {
                             items[currentIdx].syncState = .syncFailed
                             updated = items[currentIdx]
                             persistDurableReminders()
