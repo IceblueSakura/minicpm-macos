@@ -1,8 +1,82 @@
 import Foundation
 
-/// Translates engine stage keys and low-level fault strings into calm plain Chinese by default,
-/// keeping raw technical tokens available only when requested (`showsTechInfo == true`).
+/// Translates engine stage keys, presence states, and low-level fault strings into calm plain Chinese
+/// for **Sidelamp** (`Sidelamp · by OpenBMB`), keeping raw technical tokens gated behind `showsTechInfo`.
 public enum RuntimeCopy {
+    public static let brandName = "Sidelamp"
+    public static let brandSubtitle = "by OpenBMB"
+    public static let brandFullTitle = "Sidelamp · by OpenBMB"
+
+    public static func presenceModeTitle(_ mode: PresenceMode) -> String {
+        switch mode {
+        case .standby: "静默待命"
+        case .wake: "轻量唤醒"
+        case .continuousAmbient: "持续倾听"
+        }
+    }
+
+    public static func presenceModeSubtitle(_ mode: PresenceMode) -> String {
+        switch mode {
+        case .standby: "关闭麦克风，时间提醒保持在线"
+        case .wake: "低功耗待命，呼唤或按住即可交流"
+        case .continuousAmbient: "麦克风纯内存持续倾听，随口可聊与托付提醒"
+        }
+    }
+
+    public static func proactivityLevelTitle(_ level: ProactivityLevel) -> String {
+        switch level {
+        case .quietObserver: "克制观察者"
+        case .proactive: "积极搭话"
+        }
+    }
+
+    public static func reminderTierTitle(_ tier: ReminderTier) -> String {
+        switch tier {
+        case .shortContextual: "短时语境提醒（仅本机）"
+        case .durableRecurring: "长期 / 周期提醒（同步 Apple 提醒事项）"
+        }
+    }
+
+    public static func stepDownMessage(_ reason: PresenceStepDownReason) -> String {
+        switch reason {
+        case .headphoneUnplugged:
+            "耳机断开了，已暂停。回答不会突然外放，确认后再继续。"
+        case .screenLocked:
+            "屏幕锁定期间已停止采集。回来了，要继续听吗？"
+        case .userPaused:
+            "已手动暂停，点击继续恢复。"
+        case .thermalCritical:
+            "设备温度过高，已暂停全部采集以保护设备，降温后请手动恢复。"
+        case .batteryCritical:
+            "电量低于 5%，已暂停采集以保护设备，接通电源后请手动恢复。"
+        case .audioContention(let source):
+            if let source, !source.isEmpty {
+                "检测到 \(source) 正在使用音频，Sidelamp 已自动退让静音，提醒保持在线。"
+            } else {
+                "检测到通话或会议正在使用音频，Sidelamp 已自动退让静音，提醒保持在线。"
+            }
+        case .onBattery:
+            "已切换为电池供电，已自动从持续倾听平滑降档以兼顾续航，提醒保持在线。"
+        case .thermalFair:
+            "设备略微发热，已从持续倾听平滑降档至轻量唤醒，提醒保持在线。"
+        case .thermalSerious:
+            "设备明显发热，已从持续倾听平滑降档至静默待命，提醒保持在线。"
+        }
+    }
+
+    public static func ambientReturnHeadline(from reason: PresenceStepDownReason) -> String {
+        switch reason {
+        case .onBattery:
+            "已重新接通电源，要一键回到持续倾听吗？"
+        case .thermalFair, .thermalSerious:
+            "设备温度已恢复正常，要一键回到持续倾听吗？"
+        case .audioContention:
+            "通话或会议已结束，要回到持续倾听吗？"
+        default:
+            "当前工况已就绪，要回到持续倾听吗？"
+        }
+    }
+
     public static func loadingStage(_ raw: String, technical: Bool = false) -> String {
         let plain = switch raw {
         case "validating": "正在检查模型文件"

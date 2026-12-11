@@ -41,15 +41,24 @@ public final class TemporaryMediaVault {
     public func clear() { assets.removeAll() }
 }
 
+/// Top-level persistent container kind (`information-architecture.md`).
+/// `.ambientStream` is the single always-present pinned Today / Ambient Stream container.
+public enum ConversationKind: String, Codable, Sendable, Equatable {
+    case topic
+    case ambientStream
+}
+
 public enum ConversationTraceEvent: Identifiable, Codable, Sendable, Equatable {
     case turnCompleted(messageID: UUID, timestamp: Date = .now, id: UUID = UUID())
     case modelSwitched(ModelSwitchEvent)
     case liveSessionStarted(sessionID: UUID, timestamp: Date = .now, id: UUID = UUID())
     case liveSessionEnded(sessionID: UUID, timestamp: Date = .now, id: UUID = UUID())
+    case specialistDispatched(messageID: UUID, step: SpecialistDispatchStep, timestamp: Date = .now, id: UUID = UUID())
 
     public var id: UUID {
         switch self {
-        case .turnCompleted(_, _, let id), .liveSessionStarted(_, _, let id), .liveSessionEnded(_, _, let id): id
+        case .turnCompleted(_, _, let id), .liveSessionStarted(_, _, let id), .liveSessionEnded(_, _, let id),
+             .specialistDispatched(_, _, _, let id): id
         case .modelSwitched(let event): event.id
         }
     }

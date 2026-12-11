@@ -52,6 +52,8 @@ public enum RuntimeEvent: Sendable, Equatable {
     case playbackAcked(unitSeq: UInt64, epoch: UInt64, playedFrames: UInt64)
     case turnTextDelta(messageID: UUID, delta: String, isThinking: Bool)
     case turnCompleted(messageID: UUID, metrics: TurnMetrics, footprintBytes: UInt64?)
+    case specialistDispatchUpdated(messageID: UUID, step: SpecialistDispatchStep)
+    case actionTraceAppended(messageID: UUID, item: ActionTraceItem)
     case interrupted(newEpoch: UInt64)
     case suspended(kv: LiveKvTelemetry?, epoch: UInt64? = nil)
     case resumed(kv: LiveKvTelemetry?, helperFootprintBytes: UInt64?, epoch: UInt64? = nil)
@@ -120,9 +122,16 @@ public protocol AssistantRuntime: AnyObject {
     /// Profile-aware runtimes must release incompatible resident weights before loading the new profile.
     /// Emit `bundleReady` only when the new profile is usable for live inference.
     func selectModelProfile(_ profile: ModelProfile) async throws
+    /// Whether this runtime supports keeping an Omni duplex bundle resident while dispatching
+    /// turn-based LES specialists (e.g. 32 GiB+ dual-engine router). Defaults to `false`.
+    var supportsCoResidentSpecialists: Bool { get }
+    /// Non-destructively dispatches a turn-based subtask to a specialist profile without unloading
+    /// a co-resident Omni bundle when `supportsCoResidentSpecialists` is `true`.
+    func dispatchSpecialistTurn(_ request: TurnMessageRequest, specialist: ModelProfile) async throws
 }
 
 public extension AssistantRuntime {
+    var supportsCoResidentSpecialists: Bool { false }
     func pushMediaUnit(pcm16k: Data?, imageJPEG: Data?, maxSliceNums: Int, userText: String?, forceListen: Bool) async throws {
         guard let pcm16k else { throw StoreActionRejection.capabilityUnavailable(.duplexTextInject) }
         try await pushAudioUnit(pcm16k, imageJPEG: imageJPEG, forceListen: forceListen)
@@ -142,6 +151,9 @@ public extension AssistantRuntime {
     }
     func cancelTurnGeneration() async {}
     func selectModelProfile(_ profile: ModelProfile) async throws {}
+    func dispatchSpecialistTurn(_ request: TurnMessageRequest, specialist: ModelProfile) async throws {
+        try await sendTurnMessage(request)
+    }
 }
 
 // MARK: - Authoritative Hardware MediaHost Contract (L1 / L3 / I5 / I9)
@@ -171,19 +183,26 @@ public enum AudioRouteTransition: Sendable, Equatable {
     }
 }
 
-/// Authoritative hardware capture truth driving Invariant L1.
+/// Authoritative hardware capture truth driving Invariant L1 across all four channels.
 public struct HardwareCaptureTruth: Sendable, Equatable {
     public var micCapturing: Bool
     public var screenSending: Bool
     public var cameraSending: Bool
+    public var systemAudioCapturing: Bool
 
-    public init(micCapturing: Bool = false, screenSending: Bool = false, cameraSending: Bool = false) {
+    public init(
+        micCapturing: Bool = false,
+        screenSending: Bool = false,
+        cameraSending: Bool = false,
+        systemAudioCapturing: Bool = false
+    ) {
         self.micCapturing = micCapturing
         self.screenSending = screenSending
         self.cameraSending = cameraSending
+        self.systemAudioCapturing = systemAudioCapturing
     }
 
-    public var isAnyCapturing: Bool { micCapturing || screenSending || cameraSending }
+    public var isAnyCapturing: Bool { micCapturing || screenSending || cameraSending || systemAudioCapturing }
 }
 
 @MainActor
@@ -199,6 +218,14 @@ public protocol MediaHost: AnyObject {
 
     func startAudioCapture(isTemporary: Bool) throws
     func startAudioCapture(isTemporary: Bool, conversationID: UUID?, sessionID: UUID?) throws
+    /// Extended capture entry point supporting RAM-only ambient listening and 3-track retention switches.
+    func startAudioCapture(
+        isTemporary: Bool,
+        conversationID: UUID?,
+        sessionID: UUID?,
+        ramOnly: Bool,
+        audioRetention: AudioRetentionPolicy
+    ) throws
     func pauseAudioCapture()
     func resumeAudioCapture() throws
     func stopAudioCapture()
@@ -213,6 +240,21 @@ public protocol MediaHost: AnyObject {
 public extension MediaHost {
     func startAudioCapture(isTemporary: Bool, conversationID: UUID?, sessionID: UUID?) throws {
         try startAudioCapture(isTemporary: isTemporary)
+    }
+
+    func startAudioCapture(
+        isTemporary: Bool,
+        conversationID: UUID?,
+        sessionID: UUID?,
+        ramOnly: Bool,
+        audioRetention: AudioRetentionPolicy
+    ) throws {
+        let bypassDisk = isTemporary || ramOnly || !audioRetention.retainsAnyTrack
+        try startAudioCapture(
+            isTemporary: bypassDisk,
+            conversationID: bypassDisk ? nil : conversationID,
+            sessionID: bypassDisk ? nil : sessionID
+        )
     }
 
     func pauseAudioCapture() { stopAudioCapture() }

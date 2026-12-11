@@ -22,8 +22,17 @@ public final class ConversationTimelineStore {
     @ObservationIgnored public let temporaryMedia = TemporaryMediaVault()
     @ObservationIgnored public var onWillChangeActiveConversation: (@MainActor () -> Void)?
     @ObservationIgnored public var onDidDeleteConversation: (@MainActor (UUID) -> Void)?
+    @ObservationIgnored var onDidDeleteConversationInternal: (@MainActor (UUID) -> Void)?
 
+    /// Always-present pinned Today / Ambient Stream container (`information-architecture.md`, `I9`).
+    public private(set) var ambientStream: ConversationSummary
+    public var ambientStreamID: UUID { ambientStream.id }
+    public var isViewingAmbientStream: Bool { !isTemporary && activeConversationID == ambientStream.id }
+
+    /// Ordinary topic conversations (excluding the pinned Ambient Stream).
     public private(set) var conversations: [ConversationSummary] = []
+    /// Unified sidebar list with the pinned Ambient Stream guaranteed at index 0.
+    public var allConversations: [ConversationSummary] { [ambientStream] + conversations }
     public private(set) var activeConversationID: UUID
     public internal(set) var liveConversationID: UUID?
     var liveSessionIsTemporary = false
@@ -37,7 +46,8 @@ public final class ConversationTimelineStore {
     public var lastRecording: DualTrackRecordingRef? { recordings.last }
     /// Includes drafts of deletion still eligible for undo and data awaiting persistence.
     public var retainedRecordings: [DualTrackRecordingRef] {
-        recordings + inMemoryDocuments.values.flatMap(\.recordings) +
+        let ambientRecordings = (!isTemporary && activeConversationID == ambientStream.id) ? [] : ambientStreamDocument.recordings
+        return recordings + ambientRecordings + inMemoryDocuments.values.flatMap(\.recordings) +
             (pendingDeletionConversation?.document.recordings ?? []) + conversations.compactMap(\.lastRecording)
     }
     public private(set) var pendingDeletionConversation: PendingConversationDeletion?
@@ -46,9 +56,11 @@ public final class ConversationTimelineStore {
     var activeTurnID: UUID?
     var isCancellingTurn = false
     @ObservationIgnored private var activeTitle: String = "新对话"
+    @ObservationIgnored private var activeKind: ConversationKind = .topic
     @ObservationIgnored private var activeCreatedAt: Date = .now
     @ObservationIgnored private var activeUpdatedAt: Date = .now
     @ObservationIgnored private var activeLastSummary: LiveSessionSummary?
+    @ObservationIgnored private var ambientStreamDocument: ConversationDocument
     private enum TemporaryReturnTarget {
         case conversation(UUID)
         case freshOrdinary
@@ -62,12 +74,47 @@ public final class ConversationTimelineStore {
         let persistence = ConversationPersistenceStore(directory: persistenceDirectory)
         self.persistence = persistence
         let index = persistence.loadIndex()
-        conversations = index
-        persistedIDs = Set(index.map(\.id))
-        let document = index.lazy.compactMap { persistence.loadDocument(id: $0.id) }.first ?? ConversationDocument()
-        activeConversationID = document.id
-        apply(document: document)
-        if !persistedIDs.contains(document.id) { conversations.insert(document.summary, at: 0) }
+        let persistedAmbientSummary = index.first(where: \.isAmbientStream)
+        let topicIndex = index.filter { !$0.isAmbientStream }
+
+        let loadedAmbientDoc: ConversationDocument
+        if let summary = persistedAmbientSummary {
+            if let doc = persistence.loadDocument(id: summary.id) {
+                var normalized = doc
+                normalized.kind = .ambientStream
+                loadedAmbientDoc = normalized
+            } else {
+                loadedAmbientDoc = ConversationDocument(
+                    id: summary.id, title: summary.title, createdAt: summary.createdAt,
+                    updatedAt: summary.updatedAt, lastRecording: summary.lastRecording, kind: .ambientStream
+                )
+            }
+        } else {
+            loadedAmbientDoc = ConversationDocument.makeAmbientStream()
+        }
+        ambientStreamDocument = loadedAmbientDoc
+        ambientStream = loadedAmbientDoc.summary
+
+        conversations = topicIndex
+        persistedIDs = Set(topicIndex.map(\.id))
+        if persistedAmbientSummary != nil {
+            persistedIDs.insert(loadedAmbientDoc.id)
+            inMemoryDocuments[loadedAmbientDoc.id] = loadedAmbientDoc
+        }
+
+        let initialDocument: ConversationDocument
+        if let firstTopic = topicIndex.lazy.compactMap({ persistence.loadDocument(id: $0.id) }).first {
+            initialDocument = firstTopic
+        } else if persistedAmbientSummary != nil {
+            initialDocument = loadedAmbientDoc
+        } else {
+            initialDocument = ConversationDocument()
+        }
+        activeConversationID = initialDocument.id
+        apply(document: initialDocument)
+        if !initialDocument.isAmbientStream && !persistedIDs.contains(initialDocument.id) {
+            conversations.insert(initialDocument.summary, at: 0)
+        }
     }
 
     public var messages: [TurnMessage] {
@@ -94,6 +141,12 @@ public final class ConversationTimelineStore {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return conversations }
         return conversations.filter { $0.title.localizedCaseInsensitiveContains(q) }
+    }
+
+    public var filteredAllConversations: [ConversationSummary] {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return allConversations }
+        return allConversations.filter { $0.title.localizedCaseInsensitiveContains(q) }
     }
 
     public func groupedFilteredConversations(now: Date = .now) -> [(group: ConversationDateGroup, items: [ConversationSummary])] {
@@ -125,7 +178,8 @@ public final class ConversationTimelineStore {
         if isTemporary {
             if !self.isTemporary {
                 let current = currentDocumentSnapshot()
-                let survives = !current.isEmptyContent || persistedIDs.contains(current.id) || liveConversationID == current.id
+                let survives = current.isAmbientStream || !current.isEmptyContent ||
+                    persistedIDs.contains(current.id) || liveConversationID == current.id
                 temporaryReturnTarget = survives ? .conversation(current.id) : .freshOrdinary
             }
         } else {
@@ -163,7 +217,9 @@ public final class ConversationTimelineStore {
         makeTemporary: Bool = false, reclaimRecording: (DualTrackRecordingRef) -> Void
     ) throws {
         guard liveConversationID == nil else { throw StoreActionRejection.liveSessionBlocksGlobalSwitch }
+        let deletedTopicIDs = Array(Set(conversations.map(\.id) + (pendingDeletionConversation.map { [$0.summary.id] } ?? [])))
         var refs = conversations.flatMap { document(for: $0.id)?.recordings ?? [] }
+        refs += (activeConversationID == ambientStream.id && !isTemporary) ? recordings : ambientStreamDocument.recordings
         refs += pendingDeletionConversation?.document.recordings ?? []
         try persistence.deleteAllDocuments()
         var reclaimed: Set<UUID> = []
@@ -175,11 +231,120 @@ public final class ConversationTimelineStore {
         persistedIDs.removeAll()
         inMemoryDocuments.removeAll()
         conversations.removeAll()
+        // Pinned Ambient Stream always exists, reset cleanly to an empty in-memory container.
+        let freshAmbient = ConversationDocument.makeAmbientStream(id: ambientStream.id)
+        ambientStreamDocument = freshAmbient
+        ambientStream = freshAmbient.summary
         activateFreshConversation(isTemporary: makeTemporary)
+        for id in deletedTopicIDs {
+            onDidDeleteConversationInternal?(id)
+        }
+    }
+
+    /// Selects the pinned Today / Ambient Stream container (exiting temporary mode if active, `I5`).
+    public func selectAmbientStream() {
+        selectConversation(ambientStream.id)
+    }
+
+    /// Explicitly clears all content inside the pinned Today / Ambient Stream while keeping the container alive (`I9`).
+    public func clearAmbientStream(reclaimRecording: (DualTrackRecordingRef) -> Void) throws {
+        guard liveConversationID != ambientStream.id else { throw StoreActionRejection.liveSessionBlocksGlobalSwitch }
+        if !isTemporary && activeConversationID == ambientStream.id && isGeneratingTurn {
+            throw StoreActionRejection.invalidState
+        }
+        let current = document(for: ambientStream.id) ?? ambientStreamDocument
+        var reclaimed: Set<UUID> = []
+        for ref in current.recordings where reclaimed.insert(ref.id).inserted { reclaimRecording(ref) }
+        if persistedIDs.contains(ambientStream.id) {
+            try persistence.deleteWorkspace(id: ambientStream.id)
+            persistedIDs.remove(ambientStream.id)
+        }
+        inMemoryDocuments.removeValue(forKey: ambientStream.id)
+        let cleared = ConversationDocument.makeAmbientStream(id: ambientStream.id, createdAt: current.createdAt)
+        ambientStreamDocument = cleared
+        ambientStream = cleared.summary
+        if !isTemporary && activeConversationID == ambientStream.id {
+            apply(document: cleared)
+        }
+        savePersistedIndex()
+    }
+
+    /// Explicitly prunes entries inside the pinned Today / Ambient Stream older than `cutoffDate` (`I9`).
+    @discardableResult
+    public func pruneAmbientStream(
+        olderThan cutoffDate: Date,
+        reclaimRecording: (DualTrackRecordingRef) -> Void
+    ) throws -> Int {
+        guard liveConversationID != ambientStream.id else { throw StoreActionRejection.liveSessionBlocksGlobalSwitch }
+        if !isTemporary && activeConversationID == ambientStream.id && isGeneratingTurn {
+            throw StoreActionRejection.invalidState
+        }
+        var doc = document(for: ambientStream.id) ?? ambientStreamDocument
+        let originalCount = doc.timeline.count
+        var prunedSessionIDs: Set<UUID> = []
+        var keptTimeline: [TimelineEntry] = []
+        for entry in doc.timeline {
+            let entryDate: Date
+            switch entry {
+            case .turnMessage(let msg): entryDate = msg.createdAt
+            case .modelSwitch(let ev): entryDate = ev.timestamp
+            case .liveSessionCard(let rec): entryDate = rec.createdAt ?? doc.updatedAt
+            case .liveEntry(let live): entryDate = live.createdAt ?? doc.updatedAt
+            }
+            if entryDate < cutoffDate {
+                if case .liveSessionCard(let rec) = entry { prunedSessionIDs.insert(rec.liveSessionID) }
+                else if case .liveEntry(let live) = entry, let sid = live.sessionID { prunedSessionIDs.insert(sid) }
+            } else {
+                keptTimeline.append(entry)
+            }
+        }
+        var keptRecordings: [DualTrackRecordingRef] = []
+        var reclaimed: Set<UUID> = []
+        for rec in doc.recordings {
+            let recDate = rec.createdAt ?? doc.updatedAt
+            if recDate < cutoffDate || prunedSessionIDs.contains(rec.liveSessionID) {
+                if reclaimed.insert(rec.id).inserted { reclaimRecording(rec) }
+            } else {
+                keptRecordings.append(rec)
+            }
+        }
+        doc.timeline = keptTimeline
+        doc.recordings = keptRecordings
+        let removedCount = originalCount - keptTimeline.count
+        if doc.isEmptyContent {
+            if persistedIDs.contains(doc.id) {
+                try persistence.deleteWorkspace(id: doc.id)
+                persistedIDs.remove(doc.id)
+            }
+            inMemoryDocuments.removeValue(forKey: doc.id)
+            ambientStreamDocument = doc
+            ambientStream = doc.summary
+            if !isTemporary && activeConversationID == doc.id { apply(document: doc) }
+            savePersistedIndex()
+        } else if removedCount > 0 || !reclaimed.isEmpty {
+            saveOrdinary(doc, touch: false)
+        }
+        return removedCount
+    }
+
+    /// Appends a non-temporary turn message directly into the pinned Today / Ambient Stream (`I5` isolated).
+    public func appendToAmbientStream(_ message: TurnMessage, isFromTemporaryContext: Bool = false) {
+        guard !isFromTemporaryContext else { return }
+        var doc = document(for: ambientStream.id) ?? ambientStreamDocument
+        doc.timeline.append(.turnMessage(message))
+        saveOrdinary(doc, touch: true)
+    }
+
+    /// Appends a non-temporary live entry directly into the pinned Today / Ambient Stream (`I5` isolated).
+    public func appendToAmbientStream(_ entry: LiveTranscriptEntry, isFromTemporaryContext: Bool = false) {
+        guard !isFromTemporaryContext else { return }
+        var doc = document(for: ambientStream.id) ?? ambientStreamDocument
+        doc.timeline.append(.liveEntry(entry))
+        saveOrdinary(doc, touch: true)
     }
 
     public func selectConversation(_ id: UUID) {
-        guard id != activeConversationID, let document = document(for: id) else { return }
+        guard id != activeConversationID || isTemporary, let document = document(for: id) else { return }
         temporaryReturnTarget = nil
         commitCurrentBeforeSwitch()
         activate(document)
@@ -191,6 +356,7 @@ public final class ConversationTimelineStore {
     }
 
     public func renameConversation(_ id: UUID, title: String) {
+        guard id != ambientStream.id else { return }
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, var doc = document(for: id), doc.title != title else { return }
         doc.title = title
@@ -230,6 +396,7 @@ public final class ConversationTimelineStore {
         conversations.removeAll { $0.id == id }
         replaceActiveIfDeleted(id)
         savePersistedIndex()
+        onDidDeleteConversationInternal?(id)
         onDidDeleteConversation?(id)
     }
 
@@ -237,7 +404,7 @@ public final class ConversationTimelineStore {
 
     func appendTurnMessage(_ message: TurnMessage) {
         timeline.append(.turnMessage(message))
-        if message.role == .user, activeTitle == "新对话" {
+        if message.role == .user, activeKind != .ambientStream, activeTitle == "新对话" {
             let title = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !title.isEmpty { activeTitle = String(title.prefix(28)) }
         }
@@ -249,6 +416,43 @@ public final class ConversationTimelineStore {
         body(&message)
         timeline[index] = .turnMessage(message)
         if !message.isStreaming { persistActiveIfOrdinary() }
+    }
+
+    @discardableResult
+    func upsertSpecialistDispatch(_ step: SpecialistDispatchStep, forMessageID messageID: UUID) -> Bool {
+        guard let index = timeline.lastIndex(where: {
+            if case .turnMessage(let message) = $0 { return message.id == messageID }
+            return false
+        }) else { return false }
+        mutateTurnMessage(at: index) { msg in
+            if let existing = msg.dispatchSteps.firstIndex(where: { $0.id == step.id }) {
+                msg.dispatchSteps[existing] = step
+            } else {
+                msg.dispatchSteps.append(step)
+            }
+        }
+        if !isTemporary && (step.readiness == .completed || step.readiness == .fallback) {
+            appendTrace(.specialistDispatched(messageID: messageID, step: step), for: activeConversationID)
+        }
+        return true
+    }
+
+    @discardableResult
+    func appendActionTraceItem(_ item: ActionTraceItem, forMessageID messageID: UUID) -> Bool {
+        guard let index = timeline.lastIndex(where: {
+            if case .turnMessage(let message) = $0 { return message.id == messageID }
+            return false
+        }) else { return false }
+        mutateTurnMessage(at: index) { msg in
+            var trace = msg.actionTrace ?? TurnActionTrace()
+            if let existing = trace.actionItems.firstIndex(where: { $0.id == item.id }) {
+                trace.actionItems[existing] = item
+            } else {
+                trace.actionItems.append(item)
+            }
+            msg.actionTrace = trace
+        }
+        return true
     }
 
     func removeTurnPair(endingAt index: Int) {
@@ -278,7 +482,7 @@ public final class ConversationTimelineStore {
 
     func recordLiveStart(sessionID: UUID) {
         guard !liveSessionIsTemporary, let id = liveConversationID, var doc = document(for: id) else { return }
-        if doc.title == "新对话" { doc.title = "实时对话" }
+        if !doc.isAmbientStream, doc.title == "新对话" { doc.title = "实时对话" }
         saveOrdinary(doc, touch: true)
         appendTrace(.liveSessionStarted(sessionID: sessionID), for: id)
     }
@@ -355,7 +559,7 @@ public final class ConversationTimelineStore {
                 return false
             }
             doc.timeline.insert(contentsOf: merged.dropFirst(indices.count), at: anchor.map { $0 + 1 } ?? doc.timeline.endIndex)
-            if doc.title == "新对话" || doc.title == "实时对话" {
+            if !doc.isAmbientStream && (doc.title == "新对话" || doc.title == "实时对话") {
                 for item in merged {
                     guard case .liveEntry(let entry) = item, case .userSpeech(let text) = entry.kind else { continue }
                     let title = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -393,6 +597,7 @@ public final class ConversationTimelineStore {
     // MARK: - Persistence and activation
 
     private func checkDeletion(_ id: UUID) throws {
+        guard id != ambientStream.id else { throw StoreActionRejection.cannotDeleteAmbientStream }
         guard liveConversationID != id else { throw StoreActionRejection.liveSessionBlocksGlobalSwitch }
         if activeConversationID == id, isGeneratingTurn { throw StoreActionRejection.invalidState }
     }
@@ -427,6 +632,14 @@ public final class ConversationTimelineStore {
     private func commitCurrentBeforeSwitch() {
         guard !isTemporary else { return }
         let doc = currentDocumentSnapshot()
+        if doc.isAmbientStream {
+            ambientStreamDocument = doc
+            ambientStream = doc.summary
+            if !doc.isEmptyContent || persistedIDs.contains(doc.id) || liveConversationID == doc.id {
+                saveOrdinary(doc)
+            }
+            return
+        }
         if !doc.isEmptyContent || persistedIDs.contains(doc.id) || liveConversationID == doc.id {
             saveOrdinary(doc)
         } else {
@@ -435,15 +648,20 @@ public final class ConversationTimelineStore {
     }
 
     private func document(for id: UUID) -> ConversationDocument? {
+        if id == ambientStream.id {
+            if !isTemporary && activeConversationID == id { return currentDocumentSnapshot() }
+            return inMemoryDocuments[id] ?? persistence.loadDocument(id: id) ?? ambientStreamDocument
+        }
         guard let summary = conversations.first(where: { $0.id == id }) else { return nil }
         if activeConversationID == id { return isTemporary ? nil : currentDocumentSnapshot() }
         return inMemoryDocuments[id] ?? persistence.loadDocument(id: id) ??
             ConversationDocument(id: id, title: summary.title, createdAt: summary.createdAt,
-                                 updatedAt: summary.updatedAt, lastRecording: summary.lastRecording)
+                                 updatedAt: summary.updatedAt, lastRecording: summary.lastRecording, kind: summary.kind)
     }
 
     private func apply(document: ConversationDocument) {
         activeTitle = document.title
+        activeKind = document.kind
         activeCreatedAt = document.createdAt
         activeUpdatedAt = document.updatedAt
         timeline = document.timeline
@@ -456,7 +674,7 @@ public final class ConversationTimelineStore {
     private func currentDocumentSnapshot() -> ConversationDocument {
         ConversationDocument(id: activeConversationID, title: activeTitle, createdAt: activeCreatedAt, updatedAt: activeUpdatedAt,
                              timeline: timeline, draftText: draftText, draftAttachments: draftAttachments,
-                             recordings: recordings, lastSummary: activeLastSummary)
+                             recordings: recordings, lastSummary: activeLastSummary, kind: activeKind)
     }
 
     private func persistActiveIfOrdinary() {
@@ -468,10 +686,16 @@ public final class ConversationTimelineStore {
         var doc = document
         if touch { doc.updatedAt = .now }
         inMemoryDocuments[doc.id] = doc
-        if doc.id == activeConversationID { apply(document: doc) }
-        if let idx = conversations.firstIndex(where: { $0.id == doc.id }) { conversations[idx] = doc.summary }
-        else { conversations.insert(doc.summary, at: 0) }
-        conversations.sort { $0.updatedAt > $1.updatedAt }
+        if doc.isAmbientStream {
+            ambientStreamDocument = doc
+            ambientStream = doc.summary
+            if !isTemporary && doc.id == activeConversationID { apply(document: doc) }
+        } else {
+            if !isTemporary && doc.id == activeConversationID { apply(document: doc) }
+            if let idx = conversations.firstIndex(where: { $0.id == doc.id }) { conversations[idx] = doc.summary }
+            else { conversations.insert(doc.summary, at: 0) }
+            conversations.sort { $0.updatedAt > $1.updatedAt }
+        }
         do {
             try persistence.saveDocument(doc)
             persistedIDs.insert(doc.id)
@@ -480,10 +704,15 @@ public final class ConversationTimelineStore {
     }
 
     private func savePersistedIndex() {
-        var summaries = conversations.filter { persistedIDs.contains($0.id) }
+        var summaries: [ConversationSummary] = []
+        if persistedIDs.contains(ambientStream.id) {
+            summaries.append(ambientStream)
+        }
+        summaries.append(contentsOf: conversations.filter { persistedIDs.contains($0.id) })
         if let pending = pendingDeletionConversation, persistedIDs.contains(pending.summary.id) {
             summaries.append(pending.summary)
         }
+        summaries = ConversationPersistenceStore.sortIndex(summaries)
         do { try persistence.saveIndex(summaries) }
         catch { persistenceError = error.localizedDescription }
     }

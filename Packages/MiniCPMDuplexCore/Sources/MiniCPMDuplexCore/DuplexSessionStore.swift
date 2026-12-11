@@ -7,6 +7,9 @@ public enum StoreActionRejection: LocalizedError, Sendable, Equatable {
     case manualResumeRequired          // L2
     case capabilityUnavailable(RuntimeCapability)
     case insufficientMemory(MemoryFitLevel)
+    case cannotDeleteAmbientStream     // I9: pinned Today / Ambient Stream cannot be deleted as a topic chat
+    case temporaryConversationForbidsReminders // I5: temporary chat cannot create reminders
+    case appLocked                     // I8: action blocked while app privacy lock is active
     case invalidState
 
     public var errorDescription: String? {
@@ -28,6 +31,12 @@ public enum StoreActionRejection: LocalizedError, Sendable, Equatable {
             }
         case .insufficientMemory(let level):
             level == .contextTooLong ? "对话记忆范围过长，请调小后再试。" : "当前设备可用内存不足，无法加载该模型。"
+        case .cannotDeleteAmbientStream:
+            "「今日伴随流」不可删除，你可以选择清空或清理旧记录。"
+        case .temporaryConversationForbidsReminders:
+            "临时对话不能创建提醒，以保证不留痕。"
+        case .appLocked:
+            "应用已锁定，请先解锁后再继续。"
         case .invalidState:
             "当前状态暂时无法执行这项操作，请稍后重试。"
         }
@@ -48,6 +57,8 @@ public final class DuplexSessionStore {
     public let live: LiveDuplexController
     public let conversation: ConversationTimelineStore
     public let telemetry: TelemetryStore
+    public let reminders: ReminderStore
+    public let ambientRecall: Ambient24hRecallStore
 
     public var showsTechInfo: Bool = false
     public var hardwareProfile = DeviceHardwareProfile()
@@ -57,6 +68,7 @@ public final class DuplexSessionStore {
     @ObservationIgnored private var liveCaptureStarted = false
     @ObservationIgnored private let undoDeletionDelay: Duration
     @ObservationIgnored private(set) var deletionTask: Task<Void, Never>?
+    @ObservationIgnored private var activeDispatchTasks: [UUID: (modelDisplayName: String, taskDescription: String)] = [:]
 
     public init(
         runtime: any AssistantRuntime,
@@ -66,7 +78,10 @@ public final class DuplexSessionStore {
         selectedModel: ModelProfile? = nil,
         deviceMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
         conversationsDirectory: URL? = nil,
-        undoDeletionDelay: Duration = DuplexSessionStore.defaultUndoDeletionDelay
+        undoDeletionDelay: Duration = DuplexSessionStore.defaultUndoDeletionDelay,
+        remindersPersistenceURL: URL? = nil,
+        systemReminderSync: (any SystemReminderSyncing)? = nil,
+        ambientRecallPersistenceURL: URL? = nil
     ) {
         self.runtime = runtime
         self.mediaHost = mediaHost
@@ -88,6 +103,8 @@ public final class DuplexSessionStore {
         )
         self.conversation = ConversationTimelineStore(persistenceDirectory: conversationsDirectory)
         self.telemetry = TelemetryStore()
+        self.reminders = ReminderStore(persistenceURL: remindersPersistenceURL, systemSync: systemReminderSync)
+        self.ambientRecall = Ambient24hRecallStore(isEnabled: false, persistenceURL: ambientRecallPersistenceURL)
         wireCallbacks()
     }
 
@@ -131,7 +148,11 @@ public final class DuplexSessionStore {
     public var recordings: [DualTrackRecordingRef] { conversation.recordings }
     public var temporaryMedia: TemporaryMediaVault { conversation.temporaryMedia }
 
+    public var ambientStream: ConversationSummary { conversation.ambientStream }
+    public var ambientStreamID: UUID { conversation.ambientStreamID }
+    public var isViewingAmbientStream: Bool { conversation.isViewingAmbientStream }
     public var conversations: [ConversationSummary] { conversation.conversations }
+    public var allConversations: [ConversationSummary] { conversation.allConversations }
     public var activeConversationID: UUID { conversation.activeConversationID }
     public var liveConversationID: UUID? { conversation.liveConversationID }
     public var liveSessionIsTemporary: Bool { conversation.liveSessionIsTemporary }
@@ -140,6 +161,7 @@ public final class DuplexSessionStore {
         set { conversation.searchQuery = newValue }
     }
     public var filteredConversations: [ConversationSummary] { conversation.filteredConversations }
+    public var filteredAllConversations: [ConversationSummary] { conversation.filteredAllConversations }
     public func groupedFilteredConversations(now: Date = .now) -> [(group: ConversationDateGroup, items: [ConversationSummary])] {
         conversation.groupedFilteredConversations(now: now)
     }
@@ -156,6 +178,37 @@ public final class DuplexSessionStore {
     public var pauseReason: LivePauseReason? { live.pauseReason }
     public var currentPressure: PressureLevel { live.currentPressure }
     public var visionState: VisionRuntimeState? { live.visionState }
+    public var presenceMode: PresenceMode { live.presenceMode }
+    public var proactivityLevel: ProactivityLevel {
+        get { live.proactivityLevel }
+        set { live.proactivityLevel = newValue }
+    }
+    public var liveSessionKind: LiveSessionKind { live.liveSessionKind }
+    public var audioRetention: AudioRetentionPolicy {
+        get { live.audioRetention }
+        set { live.audioRetention = newValue }
+    }
+    public var idleAutoUnloadPolicy: IdleAutoUnloadPolicy {
+        get { live.idleAutoUnloadPolicy }
+        set { live.idleAutoUnloadPolicy = newValue }
+    }
+    public var ambient24hTextRecall: Bool {
+        get { ambientRecall.isEnabled }
+        set { ambientRecall.isEnabled = newValue }
+    }
+    public var pushToTalk: PushToTalkState { live.pushToTalk }
+    public var isYieldedForAudioContention: Bool { live.isYieldedForAudioContention }
+    public var audioContentionSource: String? { live.audioContentionSource }
+    public var isScreenLocked: Bool { live.isScreenLocked }
+    public var stepDownReason: PresenceStepDownReason? { live.stepDownReason }
+    public var requiresManualPresenceResume: Bool { live.requiresManualPresenceResume }
+    public var pendingAmbientReturnPrompt: AmbientReturnPrompt? { live.pendingAmbientReturnPrompt }
+    public var pendingAwayReturnSummary: AwayReturnSummary? { live.pendingAwayReturnSummary }
+    public var isAppLocked: Bool { reminders.isAppLocked }
+    public var effectiveAudioWritesToDisk: Bool {
+        let temp = live.isLiveNonEnded ? conversation.liveSessionIsTemporary : conversation.isTemporary
+        return live.effectiveAudioWritesToDisk(isTemporary: temp)
+    }
     public var hardwareCapture: HardwareCaptureTruth { live.hardwareCapture }
     public var outputRoute: AudioOutputRoute { live.outputRoute }
     public var elapsedSeconds: Int { live.elapsedSeconds }
@@ -238,6 +291,25 @@ public final class DuplexSessionStore {
         guard !conversation.isGeneratingTurn else { throw StoreActionRejection.invalidState }
         conversation.selectConversation(id)
         modelSlot.capabilityGapPrompt = nil
+    }
+
+    public func selectAmbientStream() throws {
+        guard !conversation.isGeneratingTurn else { throw StoreActionRejection.invalidState }
+        conversation.selectAmbientStream()
+        modelSlot.capabilityGapPrompt = nil
+    }
+
+    public func clearAmbientStream() throws {
+        try conversation.clearAmbientStream { [mediaHost] rec in
+            mediaHost.reclaimRecording(rec)
+        }
+    }
+
+    @discardableResult
+    public func pruneAmbientStream(olderThan cutoffDate: Date) throws -> Int {
+        try conversation.pruneAmbientStream(olderThan: cutoffDate) { [mediaHost] rec in
+            mediaHost.reclaimRecording(rec)
+        }
     }
 
     public func returnToLiveConversation() throws {
@@ -350,16 +422,25 @@ public final class DuplexSessionStore {
         try await runtime.setVoice(profile)
     }
 
-    public func startLiveSession(systemPrompt: String = "") async throws {
+    public func startLiveSession(systemPrompt: String = "", kind: LiveSessionKind = .focusedCall) async throws {
         guard modelSlot.capabilities.allows(.liveVoice) else { throw StoreActionRejection.capabilityUnavailable(.liveVoice) }
         guard case .loaded = modelSlot.bundleState, !live.isLiveNonEnded, !live.liveClosing, !live.isSuspending,
               !live.isResuming, !live.playbackControlInProgress, !modelSlot.modelOperationInProgress,
-              !conversation.isGeneratingTurn, live.currentPressure != .critical else {
+              !conversation.isGeneratingTurn, live.currentPressure != .critical,
+              !live.isScreenLocked, !reminders.isAppLocked else {
             throw StoreActionRejection.invalidState
         }
 
         onWillStartLiveSession?()
         lastRuntimeError = nil
+        live.liveSessionKind = kind
+        if kind == .ambientListening {
+            live.presenceMode = .continuousAmbient
+            live.steppedDownFromMode = nil
+            live.stepDownReason = nil
+            live.pendingAmbientReturnPrompt = nil
+            live.requiresManualPresenceResume = false
+        }
         live.lifecycle = .connecting
         live.setTurnState(.preparing)
         live.pauseReason = nil
@@ -390,6 +471,15 @@ public final class DuplexSessionStore {
             if live.liveSessionID == request.sessionID { closeLivePipeline() }
             throw error
         }
+    }
+
+    /// Starts continuous RAM-only ambient listening anchored to the pinned Today / Ambient Stream
+    /// (cleanly leaving any temporary chat so `I5` isolation is never breached).
+    public func startAmbientListeningSession(systemPrompt: String = "") async throws {
+        if !conversation.isViewingAmbientStream {
+            try selectAmbientStream()
+        }
+        try await startLiveSession(systemPrompt: systemPrompt, kind: .ambientListening)
     }
 
     public func interruptResponse() async throws {
@@ -427,15 +517,401 @@ public final class DuplexSessionStore {
     }
 
     public func pauseForSystemReason(_ reason: LivePauseReason) async {
+        if reason == .userPaused || reason == .headphoneUnplugged || reason == .screenLocked ||
+            reason == .thermalCritical || reason == .lowBattery {
+            let hardReason: PresenceStepDownReason = switch reason {
+            case .headphoneUnplugged: .headphoneUnplugged
+            case .screenLocked: .screenLocked
+            case .thermalCritical: .thermalCritical
+            case .lowBattery: .batteryCritical(percent: nil)
+            case .userPaused, .idleTimeout, .appInterrupted: .userPaused
+            }
+            if live.presenceMode == .continuousAmbient {
+                live.stepDownReason = hardReason
+                live.requiresManualPresenceResume = true
+                live.pendingAmbientReturnPrompt = nil
+            }
+        }
         guard beginSystemPause(reason) else { return }
         await suspendAfterPausing()
     }
 
     public func applySystemPressure(_ level: PressureLevel) async {
-        live.currentPressure = level
-        let mustSuspend = level == .critical && beginSystemPause(.thermalCritical)
-        do { try await runtime.setPressure(level) } catch { lastRuntimeError = error.localizedDescription }
-        if mustSuspend { await suspendAfterPausing() }
+        await applyOperatingConditions(powerSource: hardwareProfile.powerSource, pressure: level)
+    }
+
+    public func applyPowerSource(_ powerSource: DevicePowerSource, at now: Date = .now) async {
+        await applyOperatingConditions(powerSource: powerSource, pressure: live.currentPressure, at: now)
+    }
+
+    /// Evaluates battery & thermal conditions together (taking the more severe condition; thermal wins ties)
+    /// to drive critical safety hard brakes (`L2`) vs smooth operational step-down from `.continuousAmbient`.
+    public func applyOperatingConditions(
+        powerSource: DevicePowerSource,
+        pressure: PressureLevel,
+        at now: Date = .now
+    ) async {
+        hardwareProfile.powerSource = powerSource
+        live.currentPressure = pressure
+
+        let batteryPercent: Int? = if case .battery(let percent) = powerSource { percent } else { nil }
+        let isOnBattery: Bool = if case .battery = powerSource { true } else { false }
+        let isBatteryCritical = batteryPercent.map { $0 < 5 } ?? false
+
+        if pressure == .critical || isBatteryCritical {
+            let hardReason: PresenceStepDownReason = pressure == .critical
+                ? .thermalCritical
+                : .batteryCritical(percent: batteryPercent)
+            let pauseReason: LivePauseReason = pressure == .critical ? .thermalCritical : .lowBattery
+            if live.pushToTalk.isActive { endPushToTalk() }
+            if live.presenceMode == .continuousAmbient || live.presenceMode == .wake {
+                live.presenceMode = .standby
+                live.steppedDownFromMode = nil
+                live.stepDownReason = hardReason
+                live.requiresManualPresenceResume = true
+                live.pendingAmbientReturnPrompt = nil
+            }
+            let mustSuspend = beginSystemPause(pauseReason)
+            if !live.isLiveNonEnded { mediaHost.stopAudioCapture() }
+            do { try await runtime.setPressure(pressure) } catch { lastRuntimeError = error.localizedDescription }
+            if mustSuspend { await suspendAfterPausing() }
+            return
+        }
+
+        // Smooth operational step-down when on battery or thermal `.fair` / `.serious`.
+        // Reminders remain alive at all times.
+        let operationalStepDown: (target: PresenceMode, reason: PresenceStepDownReason)?
+        if pressure == .serious {
+            operationalStepDown = (.standby, .thermalSerious)
+        } else if let percent = batteryPercent, percent < 10 {
+            operationalStepDown = (.standby, .onBattery(percent: percent))
+        } else if pressure == .fair {
+            operationalStepDown = (.wake, .thermalFair)
+        } else if isOnBattery {
+            operationalStepDown = (.wake, .onBattery(percent: batteryPercent))
+        } else {
+            operationalStepDown = nil
+        }
+
+        if let stepDown = operationalStepDown {
+            if live.presenceMode == .continuousAmbient {
+                live.steppedDownFromMode = .continuousAmbient
+                live.presenceMode = stepDown.target
+                live.stepDownReason = stepDown.reason
+                live.pendingAmbientReturnPrompt = nil
+                if live.lifecycle == .active && live.liveSessionKind == .ambientListening {
+                    setMicMuted(true)
+                } else if !live.isLiveNonEnded && !live.pushToTalk.isActive {
+                    mediaHost.stopAudioCapture()
+                }
+            } else if live.steppedDownFromMode == .continuousAmbient {
+                live.stepDownReason = stepDown.reason
+                live.pendingAmbientReturnPrompt = nil
+                if stepDown.target == .standby {
+                    live.presenceMode = .standby
+                    if !live.isLiveNonEnded && !live.pushToTalk.isActive { mediaHost.stopAudioCapture() }
+                }
+            }
+        } else if live.steppedDownFromMode == .continuousAmbient,
+                  live.presenceMode != .continuousAmbient,
+                  !live.isYieldedForAudioContention,
+                  !live.isScreenLocked,
+                  !live.requiresManualPresenceResume {
+            let reason = live.stepDownReason ?? .onBattery(percent: nil)
+            live.pendingAmbientReturnPrompt = AmbientReturnPrompt(
+                targetMode: .continuousAmbient,
+                stepDownReason: reason,
+                headline: RuntimeCopy.ambientReturnHeadline(from: reason),
+                createdAt: now
+            )
+        }
+
+        do { try await runtime.setPressure(pressure) } catch { lastRuntimeError = error.localizedDescription }
+    }
+
+    // MARK: - 3-Tier Presence, Push-to-Talk & Tiered Interruption Actions
+
+    /// Switches between `.standby`, `.wake`, and `.continuousAmbient`.
+    public func setPresenceMode(_ mode: PresenceMode) {
+        if mode == .continuousAmbient {
+            guard !live.isScreenLocked, !reminders.isAppLocked, live.currentPressure != .critical else { return }
+            if case .battery(let percent?) = hardwareProfile.powerSource, percent < 5 { return }
+            live.presenceMode = .continuousAmbient
+            live.steppedDownFromMode = nil
+            live.stepDownReason = nil
+            live.pendingAmbientReturnPrompt = nil
+            live.requiresManualPresenceResume = false
+            live.idleSilentSeconds = 0
+            live.idleCountdownSeconds = nil
+            return
+        }
+        live.presenceMode = mode
+        live.steppedDownFromMode = nil
+        live.pendingAmbientReturnPrompt = nil
+        live.requiresManualPresenceResume = false
+        if mode == .standby, !live.isLiveNonEnded, !live.pushToTalk.isActive {
+            mediaHost.stopAudioCapture()
+        }
+    }
+
+    /// Universal Push-to-Talk press available in `.standby`, `.wake`, and `.continuousAmbient`.
+    public func beginPushToTalk(at now: Date = .now) throws {
+        guard !reminders.isAppLocked, !live.isScreenLocked else { throw StoreActionRejection.appLocked }
+        guard live.currentPressure != .critical else { throw StoreActionRejection.invalidState }
+        guard !live.pushToTalk.isActive else { return }
+        live.pushToTalk = PushToTalkState(isActive: true, previousPresenceMode: live.presenceMode, startedAt: now)
+        if live.lifecycle == .active && !live.liveClosing {
+            live.micMutedBeforePushToTalk = !live.micOn
+            if !live.micOn { setMicMuted(false) }
+        } else if !live.isLiveNonEnded {
+            try mediaHost.startAudioCapture(
+                isTemporary: conversation.isTemporary,
+                conversationID: nil,
+                sessionID: nil,
+                ramOnly: true,
+                audioRetention: .none
+            )
+            mediaHost.setMicMuted(false)
+        }
+    }
+
+    /// Universal Push-to-Talk release: stops temporary mic capture (extinguishing `L1`) and restores prior mode.
+    public func endPushToTalk() {
+        guard live.pushToTalk.isActive else { return }
+        let previous = live.pushToTalk.previousPresenceMode
+        live.pushToTalk = PushToTalkState(isActive: false, previousPresenceMode: previous, startedAt: nil)
+        if live.lifecycle == .active && !live.liveClosing {
+            if live.micMutedBeforePushToTalk == true { setMicMuted(true) }
+            live.micMutedBeforePushToTalk = nil
+        } else if !live.isLiveNonEnded {
+            if live.presenceMode != .continuousAmbient || live.isYieldedForAudioContention || live.requiresManualPresenceResume {
+                mediaHost.stopAudioCapture()
+            }
+        }
+        if !live.requiresManualPresenceResume && live.steppedDownFromMode == nil {
+            live.presenceMode = previous
+        }
+    }
+
+    /// Operational transition: external meeting/call audio contention automatically yields & mutes capture
+    /// without destroying reminders; ending contention lands safely in `postContentionTargetMode` with a 1-click prompt.
+    public func handleAudioContentionChanged(active: Bool, sourceName: String? = nil, at now: Date = .now) {
+        if active {
+            live.isYieldedForAudioContention = true
+            live.audioContentionSource = sourceName
+            if live.pushToTalk.isActive { endPushToTalk() }
+            if live.lifecycle == .active && !live.liveClosing {
+                if live.micMutedBeforeContention == nil { live.micMutedBeforeContention = !live.micOn }
+                setMicMuted(true)
+            } else if !live.isLiveNonEnded {
+                mediaHost.stopAudioCapture()
+            }
+            if live.presenceMode == .continuousAmbient {
+                if live.steppedDownFromMode == nil { live.steppedDownFromMode = .continuousAmbient }
+                live.stepDownReason = .audioContention(source: sourceName)
+                live.pendingAmbientReturnPrompt = nil
+            }
+            return
+        }
+
+        guard live.isYieldedForAudioContention else { return }
+        let previousSource = live.audioContentionSource
+        live.isYieldedForAudioContention = false
+        live.audioContentionSource = nil
+        live.micMutedBeforeContention = nil
+
+        if live.steppedDownFromMode == .continuousAmbient {
+            let isOnBattery: Bool = if case .battery = hardwareProfile.powerSource { true } else { false }
+            if case .audioContention = live.stepDownReason {
+                live.presenceMode = live.postContentionTargetMode
+            }
+            if !isOnBattery && live.currentPressure == .nominal && !live.isScreenLocked && !live.requiresManualPresenceResume {
+                let reason = live.stepDownReason ?? .audioContention(source: previousSource)
+                live.pendingAmbientReturnPrompt = AmbientReturnPrompt(
+                    targetMode: .continuousAmbient,
+                    stepDownReason: reason,
+                    headline: RuntimeCopy.ambientReturnHeadline(from: reason),
+                    createdAt: now
+                )
+            }
+        }
+    }
+
+    /// 1-click return to `.continuousAmbient` once plugged back in and cool (or after contention ends).
+    public func confirmReturnToContinuousAmbient() throws {
+        guard !live.isScreenLocked, !reminders.isAppLocked, !live.requiresManualPresenceResume,
+              live.currentPressure != .critical else {
+            throw StoreActionRejection.manualResumeRequired
+        }
+        guard live.pendingAmbientReturnPrompt != nil || live.steppedDownFromMode == .continuousAmbient else {
+            throw StoreActionRejection.invalidState
+        }
+        live.presenceMode = .continuousAmbient
+        live.steppedDownFromMode = nil
+        live.stepDownReason = nil
+        live.pendingAmbientReturnPrompt = nil
+        if live.lifecycle == .active && live.liveSessionKind == .ambientListening && !live.isYieldedForAudioContention {
+            setMicMuted(false)
+        }
+    }
+
+    public func dismissAmbientReturnPrompt() {
+        live.pendingAmbientReturnPrompt = nil
+        live.steppedDownFromMode = nil
+    }
+
+    /// Safety hard brake (`L2` / `I8`): screen lock stops capture immediately and records away timestamp.
+    public func handleScreenLocked(at now: Date = .now) async {
+        live.isScreenLocked = true
+        live.lockedAt = now
+        if live.pushToTalk.isActive { endPushToTalk() }
+        if live.presenceMode == .continuousAmbient {
+            live.preLockPresenceMode = .continuousAmbient
+            live.stepDownReason = .screenLocked
+            live.requiresManualPresenceResume = true
+            live.pendingAmbientReturnPrompt = nil
+        }
+        if beginSystemPause(.screenLocked) {
+            await suspendAfterPausing()
+        } else if !live.isLiveNonEnded {
+            mediaHost.stopAudioCapture()
+        }
+    }
+
+    /// Screen unlock / return to desk: computes elapsed away time & missed reminders (`AwayReturnSummary`),
+    /// NEVER auto-resuming mic capture (`L2`).
+    @discardableResult
+    public func handleScreenUnlocked(at now: Date = .now) -> AwayReturnSummary {
+        live.isScreenLocked = false
+        let awayStart = live.lockedAt ?? now
+        live.lockedAt = nil
+        let catchUp = reminders.recordAwayReturn(awayStartedAt: awayStart, returnedAt: now)
+        let needsConfirm = live.requiresManualPresenceResume || live.lifecycle == .paused
+        let headline = catchUp.missedReminders.isEmpty
+            ? "回来了，要继续听吗？"
+            : "回来了，\(catchUp.omniContextSummary) 要继续听吗？"
+        let summary = AwayReturnSummary(
+            awayStartedAt: awayStart,
+            returnedAt: now,
+            elapsedSeconds: catchUp.elapsedSeconds,
+            missedReminders: catchUp.missedReminders,
+            headline: headline,
+            requiresManualResume: needsConfirm
+        )
+        live.pendingAwayReturnSummary = summary
+        return summary
+    }
+
+    /// Explicit manual confirmation after a safety hard brake (`L2`: `L3` unplug, lock return, critical protection).
+    public func confirmResumePresenceAfterHardBrake() async throws {
+        guard !live.isScreenLocked, !reminders.isAppLocked, live.currentPressure != .critical else {
+            throw StoreActionRejection.manualResumeRequired
+        }
+        if case .battery(let percent?) = hardwareProfile.powerSource, percent < 5 {
+            throw StoreActionRejection.manualResumeRequired
+        }
+        if live.lifecycle == .paused {
+            try await userResumeFromPause()
+        }
+        let target = live.preLockPresenceMode
+            ?? (live.stepDownReason == .headphoneUnplugged ? .continuousAmbient : live.presenceMode)
+        live.preLockPresenceMode = nil
+        live.requiresManualPresenceResume = false
+        live.stepDownReason = nil
+        live.pendingAwayReturnSummary = nil
+        live.presenceMode = target
+    }
+
+    public func dismissAwayReturnSummary() {
+        live.pendingAwayReturnSummary = nil
+    }
+
+    /// `I8` App Lock toggle: locking immediately stops active capture & gates reminder notification deep-links;
+    /// unlocking NEVER auto-resumes capture (`L2`).
+    public func setAppLocked(_ locked: Bool, at now: Date = .now) async {
+        reminders.isAppLocked = locked
+        if locked {
+            await handleScreenLocked(at: now)
+        } else {
+            live.isScreenLocked = false
+        }
+    }
+
+    /// Evaluates whether the idle model auto-unload timer should fire.
+    /// Returns `false` while plugged in and in `.continuousAmbient`.
+    public func shouldAutoUnloadIdleModel(idleSeconds: Int, powerSource: DevicePowerSource? = nil) -> Bool {
+        live.shouldAutoUnloadIdleModel(
+            idleSeconds: idleSeconds,
+            powerSource: powerSource ?? hardwareProfile.powerSource,
+            isGeneratingTurn: conversation.isGeneratingTurn
+        )
+    }
+
+    // MARK: - Ambient 24h Text Recall Facade (Strict I5 Isolation)
+
+    @discardableResult
+    public func recordAmbientRecallText(
+        _ text: String,
+        speaker: AmbientRecallEntry.Speaker = .contextSummary,
+        now: Date = .now
+    ) -> AmbientRecallEntry? {
+        let isTemp = conversation.isTemporary || (live.isLiveNonEnded && conversation.liveSessionIsTemporary)
+        return ambientRecall.record(text: text, speaker: speaker, isTemporaryConversation: isTemp, now: now)
+    }
+
+    public func ambientRecallEntries(now: Date = .now) -> [AmbientRecallEntry] {
+        let isTemp = conversation.isTemporary || (live.isLiveNonEnded && conversation.liveSessionIsTemporary)
+        return ambientRecall.activeEntries(isTemporaryConversation: isTemp, now: now)
+    }
+
+    // MARK: - Hybrid Two-Tier Reminder Facade (I5 / I8 / I9)
+
+    @discardableResult
+    public func scheduleReminder(
+        title: String,
+        contextSnippet: String? = nil,
+        tier: ReminderTier,
+        fireAt: Date,
+        recurrence: ReminderRecurrence = .once,
+        conversationID: UUID? = nil,
+        now: Date = .now
+    ) async throws -> ReminderItem {
+        let targetConversationID = conversationID ?? conversation.activeConversationID
+        return try await reminders.scheduleReminder(
+            title: title,
+            contextSnippet: contextSnippet,
+            tier: tier,
+            fireAt: fireAt,
+            recurrence: recurrence,
+            conversationID: targetConversationID,
+            conversationIsAmbientStream: targetConversationID == conversation.ambientStreamID,
+            isTemporaryConversation: conversation.isTemporary,
+            now: now
+        )
+    }
+
+    @discardableResult
+    public func evaluateDueReminders(now: Date = .now, politeDeferralSeconds: TimeInterval = 15) -> [ReminderItem] {
+        let shouldDefer = live.isYieldedForAudioContention ||
+            (live.lifecycle == .active && (live.turnState == .userSpeaking || live.turnState == .overlap))
+        return reminders.evaluateDueReminders(
+            now: now,
+            deferPolitely: shouldDefer,
+            politeDeferralSeconds: politeDeferralSeconds
+        )
+    }
+
+    public func handleReminderNotificationTap(reminderID: UUID) -> ReminderNotificationNavigationDecision {
+        reminders.handleSystemNotificationTap(reminderID: reminderID)
+    }
+
+    @discardableResult
+    public func consumePendingReminderNotificationAfterUnlock() throws -> PendingReminderNavigation? {
+        guard let pending = reminders.consumePendingNotificationAfterUnlock() else { return nil }
+        if let targetID = pending.conversationID {
+            try selectConversation(targetID)
+        }
+        return pending
     }
 
     private func stopLiveHardwareAndBuffers() {
@@ -496,7 +972,8 @@ public final class DuplexSessionStore {
             throw StoreActionRejection.manualResumeRequired
         }
         do {
-            if liveCaptureStarted && !conversation.liveSessionIsTemporary { try mediaHost.resumeAudioCapture() }
+            let writesDisk = live.effectiveAudioWritesToDisk(isTemporary: conversation.liveSessionIsTemporary)
+            if liveCaptureStarted && writesDisk { try mediaHost.resumeAudioCapture() }
             else { try startLiveAudioCapture() }
         } catch {
             mediaHost.pauseAudioCapture()
@@ -506,6 +983,10 @@ public final class DuplexSessionStore {
         mediaHost.setMicMuted(!live.micOn)
         live.pauseReason = nil
         live.pauseStartedElapsed = nil
+        if live.stepDownReason?.isSafetyHardBrake == true {
+            live.stepDownReason = nil
+        }
+        live.requiresManualPresenceResume = false
         live.keepLiveSessionAlive()
         live.lifecycle = .active
         live.setTurnState(.listening)
@@ -541,26 +1022,33 @@ public final class DuplexSessionStore {
         modelSlot.loadingProfileID = profile.id
         let previousModel = modelSlot.selectedModel
         let conversationID = conversation.activeConversationID
+        let preserveCoResident = runtime.supportsCoResidentSpecialists &&
+            modelSlot.isModelLoaded &&
+            (previousModel.family == .omniDuplex || profile.family == .omniDuplex)
         lastRuntimeError = nil
         defer {
             modelSlot.loadingProfileID = nil
             modelSlot.modelOperationInProgress = false
         }
         await cancelTurnGeneration()
-        if modelSlot.isModelLoaded {
-            try await runtime.unloadBundle()
+        if !preserveCoResident {
+            if modelSlot.isModelLoaded {
+                try await runtime.unloadBundle()
+            }
+            modelSlot.residentModelIDs.removeAll()
+            modelSlot.bundleState = .unloaded
+            live.visionState = nil
+            modelSlot.voiceState = nil
+            telemetry.footprint.helperBytes = nil
         }
-        modelSlot.residentModelIDs.removeAll()
-        modelSlot.bundleState = .unloaded
-        live.visionState = nil
-        modelSlot.voiceState = nil
-        telemetry.footprint.helperBytes = nil
         do {
             try await runtime.selectModelProfile(profile)
         } catch {
             if case .quarantined = modelSlot.bundleState { throw error }
-            modelSlot.residentModelIDs.removeAll()
-            modelSlot.bundleState = .failed(reason: error.localizedDescription)
+            if !preserveCoResident {
+                modelSlot.residentModelIDs.removeAll()
+                modelSlot.bundleState = .failed(reason: error.localizedDescription)
+            }
             throw error
         }
         switch modelSlot.bundleState {
@@ -568,6 +1056,9 @@ public final class DuplexSessionStore {
         default: break
         }
         modelSlot.selectedModel = profile
+        if preserveCoResident {
+            modelSlot.residentModelIDs.insert(profile.id)
+        }
         if previousModel.id != profile.id {
             conversation.recordModelSwitch(.init(fromModelID: previousModel.id, fromModelName: previousModel.displayName,
                                                  toModelID: profile.id, toModelName: profile.displayName),
@@ -575,10 +1066,142 @@ public final class DuplexSessionStore {
         }
         modelSlot.capabilities.model = profile.capabilities
         modelSlot.capabilities.engine = runtime.capabilities
-        if !profile.capabilities.contains(.liveVoice) {
+        if !profile.capabilities.contains(.liveVoice) && !preserveCoResident {
             telemetry.clearForNonLiveSwitch()
         }
         modelSlot.capabilityGapPrompt = nil
+    }
+
+    /// Non-destructively dispatches a turn-based subtask to a specialist model (`I12`).
+    /// On 32 GiB+ co-resident runtimes (`runtime.supportsCoResidentSpecialists == true`), keeps a loaded
+    /// Omni bundle resident without calling `unloadBundle()`, and attaches a default-visible `SpecialistDispatchStep`
+    /// to the assistant reply (decoupled from `showsTechInfo`).
+    @discardableResult
+    public func dispatchSpecialistTurn(
+        specialist: ModelProfile,
+        taskDescription: String,
+        prompt: String? = nil,
+        attachments: [TurnAttachment]? = nil,
+        deepThinking: Bool? = nil,
+        iconName: String? = nil
+    ) async throws -> SpecialistDispatchStep {
+        if !runtime.supportsCoResidentSpecialists {
+            try checkModelOperation()
+        } else {
+            guard !live.liveClosing, !modelSlot.modelOperationInProgress else { throw StoreActionRejection.invalidState }
+            switch modelSlot.bundleState {
+            case .quarantined(_, true): throw StoreActionRejection.waitingForHelperReap
+            case .loading, .unloading: throw StoreActionRejection.invalidState
+            default: break
+            }
+        }
+        guard !conversation.isGeneratingTurn, !conversation.isViewingOtherConversationDuringLive else {
+            throw StoreActionRejection.invalidState
+        }
+        guard specialist.capabilities.contains(.turnBasedText),
+              modelSlot.capabilities.engine.contains(.turnBasedText),
+              modelSlot.capabilities.platformVerified.contains(.turnBasedText) else {
+            throw StoreActionRejection.capabilityUnavailable(.turnBasedText)
+        }
+
+        let usedDraft = prompt == nil && attachments == nil
+        let originalDraftText = conversation.draftText
+        let resolvedPrompt = (prompt ?? conversation.draftText).trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedAttachments = attachments ?? conversation.draftAttachments
+        guard !resolvedPrompt.isEmpty || !resolvedAttachments.isEmpty else {
+            throw StoreActionRejection.invalidState
+        }
+        if !resolvedAttachments.isEmpty {
+            guard specialist.capabilities.contains(.turnBasedVisionDocs),
+                  modelSlot.capabilities.engine.contains(.turnBasedVisionDocs),
+                  modelSlot.capabilities.platformVerified.contains(.turnBasedVisionDocs) else {
+                throw StoreActionRejection.capabilityUnavailable(.turnBasedVisionDocs)
+            }
+        }
+        try modelSlot.requireMemoryFit(for: specialist)
+
+        var step = SpecialistDispatchStep.forProfile(specialist, taskDescription: taskDescription, readiness: .running)
+        if let iconName { step.iconName = iconName }
+
+        let assistant = TurnMessage(
+            role: .assistant,
+            modelID: specialist.id,
+            modelShortName: specialist.shortName,
+            text: "",
+            isStreaming: true,
+            dispatchSteps: [step]
+        )
+        let request = TurnMessageRequest(
+            messageID: assistant.id,
+            modelID: specialist.id,
+            prompt: resolvedPrompt,
+            attachments: resolvedAttachments,
+            nCtx: modelSlot.params.nCtx,
+            history: conversation.messages,
+            deepThinking: deepThinking
+        )
+        conversation.appendTurnMessage(TurnMessage(
+            role: .user,
+            modelID: modelSlot.selectedModel.id,
+            modelShortName: modelSlot.selectedModel.shortName,
+            text: resolvedPrompt,
+            attachments: resolvedAttachments
+        ))
+        conversation.appendTurnMessage(assistant)
+        conversation.activeTurnID = assistant.id
+        activeDispatchTasks[step.id] = (step.modelDisplayName, taskDescription)
+        telemetry.lastTelemetrySource = .turn
+        lastRuntimeError = nil
+        if usedDraft {
+            conversation.draftText = ""
+            conversation.draftAttachments.removeAll()
+        }
+        modelSlot.capabilityGapPrompt = nil
+        do {
+            try await runtime.dispatchSpecialistTurn(request, specialist: specialist)
+        } catch {
+            activeDispatchTasks.removeValue(forKey: step.id)
+            if conversation.activeTurnID == assistant.id, let index = conversation.activeTurnIndex(for: assistant.id) {
+                conversation.activeTurnID = nil
+                if case .turnMessage(let msg) = conversation.timeline[index],
+                   msg.text.isEmpty, msg.thinkingText == nil,
+                   usedDraft, conversation.draftText.isEmpty, conversation.draftAttachments.isEmpty {
+                    conversation.removeTurnPair(endingAt: index)
+                    conversation.draftText = originalDraftText
+                    conversation.draftAttachments = resolvedAttachments
+                } else {
+                    conversation.mutateTurnMessage(at: index) { msg in
+                        msg.isStreaming = false
+                        for idx in msg.dispatchSteps.indices where msg.dispatchSteps[idx].id == step.id {
+                            msg.dispatchSteps[idx].readiness = .fallback
+                            msg.dispatchSteps[idx].actionSummary = SpecialistDispatchStep.makeSummary(
+                                modelDisplayName: step.modelDisplayName,
+                                taskDescription: taskDescription,
+                                readiness: .fallback
+                            )
+                            msg.dispatchSteps[idx].completedAt = .now
+                        }
+                    }
+                }
+            }
+            throw error
+        }
+        return step
+    }
+
+    /// Updates or appends a specialist dispatch step on a message (`I12`, always visible independent of `showsTechInfo`).
+    public func recordSpecialistDispatch(_ step: SpecialistDispatchStep, forMessageID messageID: UUID) {
+        conversation.upsertSpecialistDispatch(step, forMessageID: messageID)
+    }
+
+    /// Appends a companion action trace item on a message (`I11` / `I12`).
+    public func recordActionTraceItem(_ item: ActionTraceItem, forMessageID messageID: UUID) {
+        conversation.appendActionTraceItem(item, forMessageID: messageID)
+    }
+
+    /// Returns the default-visible lightweight dispatch trace for a message, intentionally decoupled from `showsTechInfo`.
+    public func visibleDispatchTrace(for message: TurnMessage) -> TurnActionTrace? {
+        message.effectiveActionTrace
     }
 
     public func requestStartLiveOrPrompt() async throws {
@@ -664,9 +1287,23 @@ public final class DuplexSessionStore {
         guard let id = conversation.activeTurnID, let index = conversation.activeTurnIndex(for: id) else { return }
         conversation.isCancellingTurn = true
         conversation.activeTurnID = nil
-        conversation.mutateTurnMessage(at: index) {
-            $0.isStreaming = false
-            $0.wasCancelled = true
+        conversation.mutateTurnMessage(at: index) { msg in
+            msg.isStreaming = false
+            msg.wasCancelled = true
+            for stepIdx in msg.dispatchSteps.indices
+                where msg.dispatchSteps[stepIdx].readiness == .preparing || msg.dispatchSteps[stepIdx].readiness == .running {
+                let stepID = msg.dispatchSteps[stepIdx].id
+                let meta = activeDispatchTasks.removeValue(forKey: stepID)
+                msg.dispatchSteps[stepIdx].readiness = .cancelled
+                if let meta {
+                    msg.dispatchSteps[stepIdx].actionSummary = SpecialistDispatchStep.makeSummary(
+                        modelDisplayName: meta.modelDisplayName,
+                        taskDescription: meta.taskDescription,
+                        readiness: .cancelled
+                    )
+                }
+                msg.dispatchSteps[stepIdx].completedAt = .now
+            }
         }
         await runtime.cancelTurnGeneration()
         conversation.isCancellingTurn = false
@@ -714,6 +1351,12 @@ public final class DuplexSessionStore {
             live.elapsedSeconds += 1
         }
         guard live.lifecycle == .active, !live.liveClosing else {
+            live.idleCountdownSeconds = nil
+            return
+        }
+        // Continuous ambient mode never triggers the 10-minute silence auto-pause.
+        guard !live.shouldSuppressIdleSilencePause else {
+            live.idleSilentSeconds = 0
             live.idleCountdownSeconds = nil
             return
         }
@@ -863,8 +1506,15 @@ public final class DuplexSessionStore {
 
     private func startLiveAudioCapture() throws {
         let temporary = conversation.liveSessionIsTemporary
-        try mediaHost.startAudioCapture(isTemporary: temporary, conversationID: temporary ? nil : conversation.liveConversationID,
-                                        sessionID: activeLiveSessionUUID)
+        let ramOnly = live.liveSessionKind == .ambientListening
+        let retention = ramOnly ? AudioRetentionPolicy.none : live.audioRetention
+        try mediaHost.startAudioCapture(
+            isTemporary: temporary,
+            conversationID: (temporary || ramOnly) ? nil : conversation.liveConversationID,
+            sessionID: (temporary || ramOnly) ? nil : activeLiveSessionUUID,
+            ramOnly: ramOnly,
+            audioRetention: retention
+        )
         liveCaptureStarted = true
     }
 
@@ -879,11 +1529,13 @@ public final class DuplexSessionStore {
         syncElapsedTimer()
         stopLiveHardwareAndBuffers()
         if let sessionID = activeLiveSessionUUID {
-            let recording = liveCaptureStarted && !conversation.liveSessionIsTemporary ? mediaHost.finalizeRecording() : nil
+            let shouldFinalize = liveCaptureStarted && live.effectiveAudioWritesToDisk(isTemporary: conversation.liveSessionIsTemporary)
+            let recording = shouldFinalize ? mediaHost.finalizeRecording() : nil
             conversation.recordLiveCompletion(sessionID: sessionID, recording: recording, summary: summary)
         }
         activeLiveSessionUUID = nil
         liveCaptureStarted = false
+        live.liveSessionKind = .focusedCall
         live.forceListen = false
         live.pauseReason = nil
         live.liveSessionID = nil
@@ -1010,6 +1662,11 @@ public final class DuplexSessionStore {
     // MARK: - Callback Wiring
 
     private func wireCallbacks() {
+        conversation.onDidDeleteConversationInternal = { [weak self] deletedID in
+            // I9: deleting a linked topic chat cancels pending reminders for that topic.
+            self?.reminders.cancelPendingRemindersSchedulingSystemCleanup(forConversationID: deletedID)
+        }
+
         mediaHost.onCaptureTruthChanged = { [weak self] truth in
             guard let self else { return }
             if self.live.hardwareCapture != truth { self.live.hardwareCapture = truth }
@@ -1024,6 +1681,12 @@ public final class DuplexSessionStore {
             }
             if self.live.outputRoute != dest { self.live.outputRoute = dest }
             if case .privateToPublic = transition {
+                if self.live.presenceMode == .continuousAmbient {
+                    self.live.stepDownReason = .headphoneUnplugged
+                    self.live.requiresManualPresenceResume = true
+                    self.live.pendingAmbientReturnPrompt = nil
+                    if !self.live.isLiveNonEnded { self.mediaHost.stopAudioCapture() }
+                }
                 if self.beginSystemPause(.headphoneUnplugged) {
                     Task { await self.suspendAfterPausing() }
                 }
@@ -1060,7 +1723,7 @@ public final class DuplexSessionStore {
             handleSessionLifecycleEvent(event)
         case .inputCredit, .decision, .unitMetrics, .audioPCM24k, .playbackAcked:
             handleLiveUnitEvent(event)
-        case .turnTextDelta, .turnCompleted:
+        case .turnTextDelta, .turnCompleted, .specialistDispatchUpdated, .actionTraceAppended:
             handleTurnEvent(event)
         }
     }
@@ -1072,7 +1735,12 @@ public final class DuplexSessionStore {
 
         case .bundleReady(let name, let bytes):
             modelSlot.bundleState = .loaded(modelName: name, helperFootprintBytes: bytes)
-            modelSlot.residentModelIDs = [modelSlot.loadingProfileID ?? modelSlot.selectedModel.id]
+            let loadedID = modelSlot.loadingProfileID ?? modelSlot.selectedModel.id
+            if runtime.supportsCoResidentSpecialists {
+                modelSlot.residentModelIDs.insert(loadedID)
+            } else {
+                modelSlot.residentModelIDs = [loadedID]
+            }
             modelSlot.capabilities.engine = runtime.capabilities
             telemetry.latestKv = nil
             telemetry.updateFootprint(bytes, isLiveNonEnded: live.isLiveNonEnded)
@@ -1273,14 +1941,53 @@ public final class DuplexSessionStore {
 
         case .turnCompleted(let id, let metrics, let bytes):
             guard let index = conversation.activeTurnIndex(for: id) else { return }
+            var completedSteps: [SpecialistDispatchStep] = []
             conversation.mutateTurnMessage(at: index) { msg in
                 msg.metrics = metrics
                 msg.isStreaming = false
+                let measuredDuration: Double? = {
+                    let parts = [metrics.prefillMs, metrics.visionEncodeMs, metrics.decodeMs].compactMap { $0 }
+                    return parts.isEmpty ? nil : parts.reduce(0, +)
+                }()
+                for stepIdx in msg.dispatchSteps.indices
+                    where msg.dispatchSteps[stepIdx].readiness == .preparing || msg.dispatchSteps[stepIdx].readiness == .running {
+                    let stepID = msg.dispatchSteps[stepIdx].id
+                    let meta = activeDispatchTasks.removeValue(forKey: stepID)
+                    msg.dispatchSteps[stepIdx].readiness = .completed
+                    if let meta {
+                        msg.dispatchSteps[stepIdx].actionSummary = SpecialistDispatchStep.makeSummary(
+                            modelDisplayName: meta.modelDisplayName,
+                            taskDescription: meta.taskDescription,
+                            readiness: .completed
+                        )
+                    }
+                    if msg.dispatchSteps[stepIdx].durationMs == nil {
+                        msg.dispatchSteps[stepIdx].durationMs = measuredDuration
+                    }
+                    msg.dispatchSteps[stepIdx].completedAt = .now
+                    completedSteps.append(msg.dispatchSteps[stepIdx])
+                }
             }
+            let servedProfile: ModelProfile = {
+                if case .turnMessage(let msg) = conversation.timeline[index],
+                   let matched = modelSlot.availableModels.first(where: { $0.id == msg.modelID }) {
+                    return matched
+                }
+                return modelSlot.selectedModel
+            }()
             conversation.activeTurnID = nil
-            telemetry.recordTurnCompletion(metrics: metrics, selectedModel: modelSlot.selectedModel,
+            telemetry.recordTurnCompletion(metrics: metrics, selectedModel: servedProfile,
                                            helperBytes: bytes, pressure: live.currentPressure)
+            for step in completedSteps {
+                conversation.upsertSpecialistDispatch(step, forMessageID: id)
+            }
             conversation.recordTurnCompletion(id: id)
+
+        case .specialistDispatchUpdated(let id, let step):
+            conversation.upsertSpecialistDispatch(step, forMessageID: id)
+
+        case .actionTraceAppended(let id, let item):
+            conversation.appendActionTraceItem(item, forMessageID: id)
 
         default:
             break

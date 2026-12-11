@@ -32,7 +32,11 @@ final class FakeAssistantRuntime: AssistantRuntime {
     private(set) var visionPolicies: [VisionPolicyConfig] = []
     private(set) var sentTurnRequests: [TurnMessageRequest] = []
     private(set) var selectedProfiles: [ModelProfile] = []
-    private(set) var cancelTurnCount = 0
+    private(set) var unloadCount = 0
+    private(set) var dispatchedSpecialists: [(request: TurnMessageRequest, specialist: ModelProfile)] = []
+    var supportsCoResidentSpecialists: Bool = false
+    var failNextSpecialistWith: (any Error)?
+    var onSpecialistDispatch: (@MainActor (TurnMessageRequest, ModelProfile) async throws -> Void)?
 
     // Test synchronization at command receipt, before a simulated reply.
     var onAudioPush: (@MainActor (Data) async -> Void)?
@@ -61,7 +65,10 @@ final class FakeAssistantRuntime: AssistantRuntime {
         onEvent?(.bundleReady(modelName: request.modelFilename, helperFootprintBytes: nil))
     }
 
+    private(set) var cancelTurnCount = 0
+
     func unloadBundle() async throws {
+        unloadCount += 1
         voiceProfile = nil
         onEvent?(.bundleUnloaded(helperFootprintBytes: nil))
     }
@@ -135,6 +142,16 @@ final class FakeAssistantRuntime: AssistantRuntime {
         onEvent?(.bundleReady(modelName: profile.displayName, helperFootprintBytes: nil))
     }
 
+    func dispatchSpecialistTurn(_ request: TurnMessageRequest, specialist: ModelProfile) async throws {
+        if let err = failNextSpecialistWith {
+            failNextSpecialistWith = nil
+            throw err
+        }
+        dispatchedSpecialists.append((request, specialist))
+        sentTurnRequests.append(request)
+        try await onSpecialistDispatch?(request, specialist)
+    }
+
     func updateLiveParams(listenProbScale: Double) async throws { latestListenProbScale = listenProbScale }
 
     func suspend() async throws {
@@ -175,6 +192,8 @@ final class FakeMediaHost: MediaHost {
 
     private(set) var playbackFlushCount = 0
     private(set) var recorderOpenedCount = 0
+    private(set) var lastCaptureRamOnly: Bool?
+    private(set) var lastAudioRetention: AudioRetentionPolicy?
     private(set) var reclaimedRecordings: [DualTrackRecordingRef] = []
     private(set) var latestEnqueuedPlayback: (data: Data, unitSeq: UInt64, epoch: UInt64)?
     var onPlaybackFlush: (@MainActor () -> Void)?
@@ -205,6 +224,23 @@ final class FakeMediaHost: MediaHost {
         recordingConversationID = isTemporary ? nil : conversationID
         if !isTemporary { recorderOpenedCount += 1 }
         beginCaptureTask()
+    }
+
+    func startAudioCapture(
+        isTemporary: Bool,
+        conversationID: UUID?,
+        sessionID: UUID?,
+        ramOnly: Bool,
+        audioRetention: AudioRetentionPolicy
+    ) throws {
+        lastCaptureRamOnly = ramOnly
+        lastAudioRetention = audioRetention
+        let bypassDisk = isTemporary || ramOnly || !audioRetention.retainsAnyTrack
+        try startAudioCapture(
+            isTemporary: bypassDisk,
+            conversationID: bypassDisk ? nil : conversationID,
+            sessionID: bypassDisk ? nil : sessionID
+        )
     }
 
     func pauseAudioCapture() {

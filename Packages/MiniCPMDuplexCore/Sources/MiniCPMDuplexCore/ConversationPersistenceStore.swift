@@ -11,11 +11,15 @@ public struct ConversationSummary: Identifiable, Codable, Sendable, Equatable {
     public var callCount: Int
     public var imageCount: Int
     public var documentCount: Int
+    public var kind: ConversationKind
+
+    public var isAmbientStream: Bool { kind == .ambientStream }
 
     public init(
         id: UUID = UUID(), title: String = "新对话", createdAt: Date = .now, updatedAt: Date = .now,
         messageCount: Int = 0, lastRecording: DualTrackRecordingRef? = nil,
-        callCount: Int = 0, imageCount: Int = 0, documentCount: Int = 0
+        callCount: Int = 0, imageCount: Int = 0, documentCount: Int = 0,
+        kind: ConversationKind = .topic
     ) {
         self.id = id
         self.title = title
@@ -26,6 +30,7 @@ public struct ConversationSummary: Identifiable, Codable, Sendable, Equatable {
         self.callCount = callCount
         self.imageCount = imageCount
         self.documentCount = documentCount
+        self.kind = kind
     }
 
     public init(from decoder: any Decoder) throws {
@@ -39,11 +44,14 @@ public struct ConversationSummary: Identifiable, Codable, Sendable, Equatable {
                   lastRecording: lastRecording,
                   callCount: try c.decodeIfPresent(Int.self, forKey: .callCount) ?? (lastRecording == nil ? 0 : 1),
                   imageCount: try c.decodeIfPresent(Int.self, forKey: .imageCount) ?? 0,
-                  documentCount: try c.decodeIfPresent(Int.self, forKey: .documentCount) ?? 0)
+                  documentCount: try c.decodeIfPresent(Int.self, forKey: .documentCount) ?? 0,
+                  kind: try c.decodeIfPresent(ConversationKind.self, forKey: .kind) ?? .topic)
     }
 }
 
 public struct ConversationDocument: Identifiable, Codable, Sendable, Equatable {
+    public static let defaultAmbientStreamTitle = "今日伴随流"
+
     public let id: UUID
     public var title: String
     public let createdAt: Date
@@ -54,12 +62,25 @@ public struct ConversationDocument: Identifiable, Codable, Sendable, Equatable {
     public var recordings: [DualTrackRecordingRef]
     public var lastRecording: DualTrackRecordingRef? { recordings.last }
     public var lastSummary: LiveSessionSummary?
+    public var kind: ConversationKind
+
+    public var isAmbientStream: Bool { kind == .ambientStream }
+
+    public static func makeAmbientStream(id: UUID = UUID(), createdAt: Date = .now) -> ConversationDocument {
+        ConversationDocument(
+            id: id,
+            title: defaultAmbientStreamTitle,
+            createdAt: createdAt,
+            updatedAt: createdAt,
+            kind: .ambientStream
+        )
+    }
 
     public init(
         id: UUID = UUID(), title: String = "新对话", createdAt: Date = .now, updatedAt: Date = .now,
         timeline: [TimelineEntry] = [], draftText: String = "", draftAttachments: [TurnAttachment] = [],
         recordings: [DualTrackRecordingRef] = [], lastRecording: DualTrackRecordingRef? = nil,
-        lastSummary: LiveSessionSummary? = nil
+        lastSummary: LiveSessionSummary? = nil, kind: ConversationKind = .topic
     ) {
         self.id = id
         self.title = title
@@ -73,10 +94,11 @@ public struct ConversationDocument: Identifiable, Codable, Sendable, Equatable {
             self.recordings.append(lastRecording)
         }
         self.lastSummary = lastSummary
+        self.kind = kind
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, createdAt, updatedAt, timeline, draftText, draftAttachments, recordings, lastRecording, lastSummary
+        case id, title, createdAt, updatedAt, timeline, draftText, draftAttachments, recordings, lastRecording, lastSummary, kind
     }
 
     public init(from decoder: any Decoder) throws {
@@ -90,7 +112,8 @@ public struct ConversationDocument: Identifiable, Codable, Sendable, Equatable {
                   draftAttachments: try c.decode([TurnAttachment].self, forKey: .draftAttachments),
                   recordings: try c.decodeIfPresent([DualTrackRecordingRef].self, forKey: .recordings) ?? [],
                   lastRecording: try c.decodeIfPresent(DualTrackRecordingRef.self, forKey: .lastRecording),
-                  lastSummary: try c.decodeIfPresent(LiveSessionSummary.self, forKey: .lastSummary))
+                  lastSummary: try c.decodeIfPresent(LiveSessionSummary.self, forKey: .lastSummary),
+                  kind: try c.decodeIfPresent(ConversationKind.self, forKey: .kind) ?? .topic)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -104,6 +127,7 @@ public struct ConversationDocument: Identifiable, Codable, Sendable, Equatable {
         try c.encode(draftAttachments, forKey: .draftAttachments)
         try c.encode(recordings, forKey: .recordings)
         try c.encodeIfPresent(lastSummary, forKey: .lastSummary)
+        if kind != .topic { try c.encode(kind, forKey: .kind) }
     }
 
     public var isEmptyContent: Bool {
@@ -132,7 +156,8 @@ public struct ConversationDocument: Identifiable, Codable, Sendable, Equatable {
         }
         return ConversationSummary(id: id, title: title, createdAt: createdAt, updatedAt: updatedAt,
                                    messageCount: timeline.count, lastRecording: lastRecording,
-                                   callCount: callIDs.count, imageCount: imageCount, documentCount: documentCount)
+                                   callCount: callIDs.count, imageCount: imageCount, documentCount: documentCount,
+                                   kind: kind)
     }
 }
 
@@ -217,13 +242,21 @@ public final class ConversationPersistenceStore {
         guard let directory = checkedDirectory(directory) else { return [] }
         if let index = decode([ConversationSummary].self, at: directory.appendingPathComponent("index.json")),
            Set(index.map(\.id)).count == index.count {
-            return index.sorted { $0.updatedAt > $1.updatedAt }
+            return Self.sortIndex(index)
         }
         let ids = Set(children(of: directory).compactMap { url -> UUID? in
             let stem = url.pathExtension == "json" ? url.deletingPathExtension() : url
             return UUID(uuidString: stem.lastPathComponent)
         })
-        return ids.compactMap { loadDocument(id: $0)?.summary }.sorted { $0.updatedAt > $1.updatedAt }
+        return Self.sortIndex(ids.compactMap { loadDocument(id: $0)?.summary })
+    }
+
+    /// Always pins `.ambientStream` at the top ahead of `.topic` conversations ordered by `updatedAt`.
+    static func sortIndex(_ summaries: [ConversationSummary]) -> [ConversationSummary] {
+        summaries.sorted { lhs, rhs in
+            if lhs.isAmbientStream != rhs.isAmbientStream { return lhs.isAmbientStream }
+            return lhs.updatedAt > rhs.updatedAt
+        }
     }
 
     public func loadDocument(id: UUID) -> ConversationDocument? {

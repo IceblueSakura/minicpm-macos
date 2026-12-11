@@ -24,6 +24,25 @@ public final class LiveDuplexController {
     public internal(set) var visionState: VisionRuntimeState?
     var currentVisionFrame: VisionFrameStatus?
 
+    // 3-Tier All-Day Presence, Proactivity, Ambient Retention & Tiered Interruption Stepping
+    public internal(set) var presenceMode: PresenceMode = .standby
+    public var proactivityLevel: ProactivityLevel = .quietObserver
+    public internal(set) var liveSessionKind: LiveSessionKind = .focusedCall
+    public var audioRetention: AudioRetentionPolicy = .allEnabled
+    public var idleAutoUnloadPolicy: IdleAutoUnloadPolicy = .defaultPolicy
+    public internal(set) var pushToTalk = PushToTalkState()
+    public internal(set) var isYieldedForAudioContention: Bool = false
+    public internal(set) var audioContentionSource: String?
+    public internal(set) var isScreenLocked: Bool = false
+    public internal(set) var lockedAt: Date?
+    public internal(set) var steppedDownFromMode: PresenceMode?
+    public internal(set) var stepDownReason: PresenceStepDownReason?
+    public internal(set) var requiresManualPresenceResume: Bool = false
+    public internal(set) var pendingAmbientReturnPrompt: AmbientReturnPrompt?
+    public internal(set) var pendingAwayReturnSummary: AwayReturnSummary?
+    /// Preferred mode after external call/meeting audio contention ends (`live-session.md` Section 2).
+    public var postContentionTargetMode: PresenceMode = .wake
+
     public internal(set) var hardwareCapture = HardwareCaptureTruth()
     public internal(set) var outputRoute: AudioOutputRoute = .privateHeadphones
     public internal(set) var elapsedSeconds: Int = 0
@@ -53,6 +72,9 @@ public final class LiveDuplexController {
     @ObservationIgnored var userSpeechHoldTicks = 0
     @ObservationIgnored var idleSilentSeconds = 0
     @ObservationIgnored var pauseStartedElapsed: Int?
+    @ObservationIgnored var micMutedBeforePushToTalk: Bool?
+    @ObservationIgnored var micMutedBeforeContention: Bool?
+    @ObservationIgnored var preLockPresenceMode: PresenceMode?
 
     public init(hardwareCapture: HardwareCaptureTruth, outputRoute: AudioOutputRoute) {
         self.hardwareCapture = hardwareCapture
@@ -63,8 +85,54 @@ public final class LiveDuplexController {
         elapsedTimerTask?.cancel()
     }
 
+    /// Authoritative `L1` capture truth across focused live calls, continuous ambient presence, and Push-to-Talk.
     public var isActivelyCapturing: Bool {
-        lifecycle == .active && turnState.allowsCapture && hardwareCapture.isAnyCapturing
+        if isLiveNonEnded {
+            return lifecycle == .active && turnState.allowsCapture && hardwareCapture.isAnyCapturing
+        }
+        if isScreenLocked || isYieldedForAudioContention || requiresManualPresenceResume {
+            return false
+        }
+        if pushToTalk.isActive {
+            return hardwareCapture.micCapturing
+        }
+        if presenceMode == .continuousAmbient {
+            return hardwareCapture.isAnyCapturing
+        }
+        return false
+    }
+
+    /// Continuous ambient mode disables the 10-minute silence auto-pause threshold.
+    public var shouldSuppressIdleSilencePause: Bool {
+        presenceMode == .continuousAmbient || liveSessionKind == .ambientListening
+    }
+
+    /// Whether raw audio for the current live session writes to disk.
+    /// Ambient background listening is always RAM-only; `I5` temporary chats always bypass disk;
+    /// focused live calls honor the 3-track `audioRetention` switches.
+    public func effectiveAudioWritesToDisk(isTemporary: Bool) -> Bool {
+        !isTemporary && liveSessionKind == .focusedCall && audioRetention.retainsAnyTrack
+    }
+
+    /// Evaluates whether idle model auto-unload should fire after `idleSeconds`.
+    /// Plugged-in `.continuousAmbient` never triggers the 30-minute idle unload.
+    public func shouldAutoUnloadIdleModel(
+        idleSeconds: Int,
+        powerSource: DevicePowerSource,
+        isGeneratingTurn: Bool
+    ) -> Bool {
+        guard idleAutoUnloadPolicy.enabled, idleAutoUnloadPolicy.minutes > 0 else { return false }
+        guard !isLiveNonEnded, !isGeneratingTurn, !pushToTalk.isActive else { return false }
+        if presenceMode == .continuousAmbient {
+            switch powerSource {
+            case .acPower, .unknown:
+                return false
+            case .battery:
+                break
+            }
+        }
+        let (threshold, overflow) = idleAutoUnloadPolicy.minutes.multipliedReportingOverflow(by: 60)
+        return idleSeconds >= (overflow ? Int.max : threshold)
     }
 
     public var isLiveNonEnded: Bool {
@@ -75,7 +143,7 @@ public final class LiveDuplexController {
     }
 
     public var qualityTier: LiveQualityTier {
-        if lifecycle == .paused, pauseReason == .thermalCritical { return .suspended }
+        if lifecycle == .paused, pauseReason == .thermalCritical || pauseReason == .lowBattery { return .suspended }
         guard let visionState else { return .normal }
         return switch visionState.effectiveTier {
         case .audioOnly: .audioOnly

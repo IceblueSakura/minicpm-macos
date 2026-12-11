@@ -276,11 +276,16 @@ public struct TurnMessage: Identifiable, Codable, Sendable, Equatable {
     public internal(set) var isStreaming: Bool
     public internal(set) var wasCancelled: Bool
     public let createdAt: Date
+    /// Per-turn specialist dispatch steps (`I12`), always available independent of `showsTechInfo`.
+    public internal(set) var dispatchSteps: [SpecialistDispatchStep]
+    /// Optional structured action trace (`I11` / `I12`), always available independent of `showsTechInfo`.
+    public internal(set) var actionTrace: TurnActionTrace?
 
     public init(
         id: UUID = UUID(), role: Role, modelID: String, modelShortName: String, text: String,
         thinkingText: String? = nil, attachments: [TurnAttachment] = [], metrics: TurnMetrics? = nil,
-        isStreaming: Bool = false, wasCancelled: Bool = false, createdAt: Date = .now
+        isStreaming: Bool = false, wasCancelled: Bool = false, createdAt: Date = .now,
+        dispatchSteps: [SpecialistDispatchStep] = [], actionTrace: TurnActionTrace? = nil
     ) {
         self.id = id
         self.role = role
@@ -293,6 +298,68 @@ public struct TurnMessage: Identifiable, Codable, Sendable, Equatable {
         self.isStreaming = isStreaming
         self.wasCancelled = wasCancelled
         self.createdAt = createdAt
+        self.dispatchSteps = dispatchSteps
+        self.actionTrace = actionTrace
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, role, modelID, modelShortName, text, thinkingText, attachments, metrics
+        case isStreaming, wasCancelled, createdAt, dispatchSteps, actionTrace
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try c.decode(UUID.self, forKey: .id),
+            role: try c.decode(Role.self, forKey: .role),
+            modelID: try c.decode(String.self, forKey: .modelID),
+            modelShortName: try c.decode(String.self, forKey: .modelShortName),
+            text: try c.decode(String.self, forKey: .text),
+            thinkingText: try c.decodeIfPresent(String.self, forKey: .thinkingText),
+            attachments: try c.decodeIfPresent([TurnAttachment].self, forKey: .attachments) ?? [],
+            metrics: try c.decodeIfPresent(TurnMetrics.self, forKey: .metrics),
+            isStreaming: try c.decodeIfPresent(Bool.self, forKey: .isStreaming) ?? false,
+            wasCancelled: try c.decodeIfPresent(Bool.self, forKey: .wasCancelled) ?? false,
+            createdAt: try c.decode(Date.self, forKey: .createdAt),
+            dispatchSteps: try c.decodeIfPresent([SpecialistDispatchStep].self, forKey: .dispatchSteps) ?? [],
+            actionTrace: try c.decodeIfPresent(TurnActionTrace.self, forKey: .actionTrace)
+        )
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(role, forKey: .role)
+        try c.encode(modelID, forKey: .modelID)
+        try c.encode(modelShortName, forKey: .modelShortName)
+        try c.encode(text, forKey: .text)
+        try c.encodeIfPresent(thinkingText, forKey: .thinkingText)
+        try c.encode(attachments, forKey: .attachments)
+        try c.encodeIfPresent(metrics, forKey: .metrics)
+        try c.encode(isStreaming, forKey: .isStreaming)
+        try c.encode(wasCancelled, forKey: .wasCancelled)
+        try c.encode(createdAt, forKey: .createdAt)
+        if !dispatchSteps.isEmpty { try c.encode(dispatchSteps, forKey: .dispatchSteps) }
+        try c.encodeIfPresent(actionTrace, forKey: .actionTrace)
+    }
+
+    /// Unified default-visible trace combining `dispatchSteps` and `actionTrace` (decoupled from `showsTechInfo`).
+    public var effectiveActionTrace: TurnActionTrace? {
+        var combinedDispatches = dispatchSteps
+        var seen = Set(combinedDispatches.map(\.id))
+        if let trace = actionTrace {
+            for step in trace.specialistDispatches where seen.insert(step.id).inserted {
+                combinedDispatches.append(step)
+            }
+        }
+        let items = actionTrace?.actionItems ?? []
+        guard !combinedDispatches.isEmpty || !items.isEmpty else { return nil }
+        return TurnActionTrace(specialistDispatches: combinedDispatches, actionItems: items)
+    }
+
+    /// Lightweight collapsed summary always rendered above the reply when specialists or actions ran (`I12`).
+    public var visibleDispatchSummary: String? {
+        effectiveActionTrace?.collapsedSummary
     }
 }
 

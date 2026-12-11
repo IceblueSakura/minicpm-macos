@@ -1,0 +1,171 @@
+import Foundation
+import Testing
+@testable import MiniCPMDuplexCore
+
+@MainActor
+@Suite("Specialist Dispatch Trace (I12), Co-Residency & Sidelamp Copy")
+struct SpecialistDispatchAndCoResidencyTests {
+    @Test("I12: specialist dispatch trace is default-visible even when showsTechInfo is false and omits unmeasured duration")
+    func testDefaultVisibleSpecialistDispatchDecoupledFromShowsTechInfo() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("sidelamp-dispatch-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let runtime = FakeAssistantRuntime()
+        runtime.supportsCoResidentSpecialists = true
+        let store = DuplexSessionStore(
+            runtime: runtime,
+            mediaHost: FakeMediaHost(),
+            platformVerified: runtime.capabilities,
+            deviceMemoryBytes: 32 * UnifiedMemoryEstimator.bytesPerGiB,
+            conversationsDirectory: dir
+        )
+
+        // Keep showsTechInfo explicitly FALSE (default user view).
+        #expect(store.showsTechInfo == false)
+
+        // Load Omni duplex model first.
+        try await store.loadModel(
+            BundleLoadRequest(
+                directoryURL: URL(fileURLWithPath: "/tmp/models"),
+                modelFilename: "MiniCPM-o-4_5-Q4_K_M.gguf",
+                params: store.params
+            )
+        )
+        #expect(store.selectedModel == ModelCatalog.omni45)
+        #expect(store.residentModelIDs.contains(ModelCatalog.omni45.id))
+
+        // Dispatch MiniCPM-V 4.7 without unloading resident Omni!
+        let attachment = TurnAttachment(filename: "screen-crop.png", kind: .image, byteCount: 8192)
+        let dispatchedStep = try await store.dispatchSpecialistTurn(
+            specialist: ModelCatalog.vision35B,
+            taskDescription: "细看局部画面",
+            prompt: "右上角这行报错写着什么？",
+            attachments: [attachment]
+        )
+
+        // Resident Omni was NOT unloaded (co-resident 32 GiB+ path).
+        #expect(runtime.unloadCount == 0)
+        #expect(store.selectedModel == ModelCatalog.omni45)
+        #expect(store.residentModelIDs.contains(ModelCatalog.omni45.id))
+        #expect(runtime.dispatchedSpecialists.count == 1)
+        #expect(runtime.dispatchedSpecialists[0].specialist.id == ModelCatalog.vision35B.id)
+
+        // Streaming reply immediately exposes lightweight dispatch summary while showsTechInfo == false.
+        let streamingReply = try #require(store.messages.last)
+        #expect(streamingReply.dispatchSteps.first?.id == dispatchedStep.id)
+        #expect(streamingReply.dispatchSteps.first?.readiness == .running)
+        #expect(streamingReply.visibleDispatchSummary == "正在请 MiniCPM-V 4.7 细看局部画面…")
+        #expect(store.visibleDispatchTrace(for: streamingReply)?.isVisibleByDefault == true)
+
+        // Complete the specialist turn with no timing numbers -> durationMs must stay nil (never padded with 0).
+        runtime.emit(.turnTextDelta(messageID: streamingReply.id, delta: "报错为 EXC_BAD_INSTRUCTION。", isThinking: false))
+        runtime.emit(.turnCompleted(messageID: streamingReply.id, metrics: TurnMetrics(), footprintBytes: nil))
+
+        let completedReply = try #require(store.messages.last)
+        let finalStep = try #require(completedReply.dispatchSteps.first)
+        #expect(finalStep.readiness == .completed)
+        #expect(finalStep.modelID == ModelCatalog.vision35B.id)
+        #expect(finalStep.actionSummary == "已请 MiniCPM-V 4.7 细看局部画面")
+        #expect(finalStep.durationMs == nil)
+        #expect(completedReply.visibleDispatchSummary == "已请 MiniCPM-V 4.7 细看局部画面")
+        #expect(store.visibleDispatchTrace(for: completedReply)?.displaySteps.count == 1)
+
+        // Verify persistence round-trip & trace.jsonl recording.
+        let convID = store.activeConversationID
+        let reloaded = try #require(store.conversation.persistence.loadDocument(id: convID))
+        let persistedReply = reloaded.timeline.compactMap { entry -> TurnMessage? in
+            if case .turnMessage(let msg) = entry, msg.role == .assistant { return msg }
+            return nil
+        }.last
+        #expect(persistedReply?.visibleDispatchSummary == "已请 MiniCPM-V 4.7 细看局部画面")
+        #expect(persistedReply?.dispatchSteps.first?.durationMs == nil)
+
+        let traceURL = try #require(store.conversation.persistence.traceURL(for: convID))
+        let traceText = try String(contentsOf: traceURL, encoding: .utf8)
+        #expect(traceText.contains("specialistDispatched"))
+        #expect(traceText.contains(ModelCatalog.vision35B.id))
+    }
+
+    @Test("Co-resident switchModel preserves resident Omni while single-slot runtime still unloads")
+    func testCoResidentSwitchPreservesOmniWhileSingleSlotUnloads() async throws {
+        // Co-resident runtime keeps Omni resident without calling unloadBundle().
+        let coRuntime = FakeAssistantRuntime()
+        coRuntime.supportsCoResidentSpecialists = true
+        let coStore = DuplexSessionStore(
+            runtime: coRuntime,
+            mediaHost: FakeMediaHost(),
+            platformVerified: coRuntime.capabilities,
+            deviceMemoryBytes: 32 * UnifiedMemoryEstimator.bytesPerGiB
+        )
+        try await coStore.loadModel(.init(directoryURL: URL(fileURLWithPath: "/tmp/m"), modelFilename: "o.gguf", params: coStore.params))
+        try await coStore.switchModel(to: ModelCatalog.ocr10)
+        #expect(coRuntime.unloadCount == 0)
+        #expect(coStore.selectedModel == ModelCatalog.ocr10)
+        #expect(coStore.residentModelIDs.contains(ModelCatalog.omni45.id))
+        #expect(coStore.residentModelIDs.contains(ModelCatalog.ocr10.id))
+
+        // Single-slot runtime (default) still enforces unloadBundle() before switching.
+        let singleRuntime = FakeAssistantRuntime()
+        #expect(singleRuntime.supportsCoResidentSpecialists == false)
+        let singleStore = DuplexSessionStore(
+            runtime: singleRuntime,
+            mediaHost: FakeMediaHost(),
+            platformVerified: singleRuntime.capabilities,
+            deviceMemoryBytes: 32 * UnifiedMemoryEstimator.bytesPerGiB
+        )
+        try await singleStore.loadModel(.init(directoryURL: URL(fileURLWithPath: "/tmp/m"), modelFilename: "o.gguf", params: singleStore.params))
+        try await singleStore.switchModel(to: ModelCatalog.ocr10)
+        #expect(singleRuntime.unloadCount == 1)
+        #expect(singleStore.residentModelIDs == [ModelCatalog.ocr10.id])
+    }
+
+    @Test("Cancelling a specialist turn marks step cancelled (I4) and temp chat keeps dispatch trace in memory only (I5)")
+    func testSpecialistDispatchCancelAndI5Isolation() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("sidelamp-dispatch-i5-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let runtime = FakeAssistantRuntime()
+        runtime.supportsCoResidentSpecialists = true
+        let store = DuplexSessionStore(
+            runtime: runtime,
+            mediaHost: FakeMediaHost(),
+            platformVerified: runtime.capabilities,
+            deviceMemoryBytes: 32 * UnifiedMemoryEstimator.bytesPerGiB,
+            conversationsDirectory: dir
+        )
+        try await store.loadModel(.init(directoryURL: URL(fileURLWithPath: "/tmp/m"), modelFilename: "o.gguf", params: store.params))
+        try store.toggleTemporaryConversation()
+
+        _ = try await store.dispatchSpecialistTurn(
+            specialist: ModelCatalog.ocr10,
+            taskDescription: "提取表格",
+            prompt: "把这张票据转成表格",
+            attachments: [TurnAttachment(filename: "receipt.png", kind: .image, byteCount: 1024)]
+        )
+        await store.cancelTurnGeneration()
+        let cancelled = try #require(store.messages.last)
+        #expect(cancelled.wasCancelled)
+        #expect(cancelled.dispatchSteps.first?.readiness == .cancelled)
+        #expect(cancelled.visibleDispatchSummary == "已取消 MiniCPM-OCR 提取表格")
+        #expect(!FileManager.default.fileExists(atPath: dir.path))
+    }
+
+    @Test("Legacy TurnMessage JSON without dispatchSteps decodes cleanly and RuntimeCopy uses Sidelamp branding")
+    func testLegacyTurnMessageDecodingAndSidelampCopy() throws {
+        let json = """
+        {"id":"\(UUID())","role":"assistant","modelID":"minicpm-o-4.5","modelShortName":"o 4.5",
+         "text":"你好","attachments":[],"isStreaming":false,"wasCancelled":false,"createdAt":"2026-01-01T00:00:00Z"}
+        """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(TurnMessage.self, from: Data(json.utf8))
+        #expect(decoded.dispatchSteps.isEmpty)
+        #expect(decoded.actionTrace == nil)
+        #expect(decoded.visibleDispatchSummary == nil)
+
+        #expect(RuntimeCopy.brandName == "Sidelamp")
+        #expect(RuntimeCopy.brandFullTitle == "Sidelamp · by OpenBMB")
+        #expect(!RuntimeCopy.stepDownMessage(.audioContention(source: "Zoom")).contains("Sideband"))
+        #expect(RuntimeCopy.stepDownMessage(.audioContention(source: "Zoom")).contains("Sidelamp"))
+    }
+}

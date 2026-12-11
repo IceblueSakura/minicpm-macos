@@ -214,15 +214,17 @@ public struct LiveTranscriptEntry: Identifiable, Codable, Sendable, Equatable {
     public let sessionID: UUID?
     public let startSeconds: Double?
     public let endSeconds: Double?
+    public let createdAt: Date?
 
     public init(id: UUID = UUID(), elapsedSeconds: Int, kind: Kind, sessionID: UUID? = nil,
-                startSeconds: Double? = nil, endSeconds: Double? = nil) {
+                startSeconds: Double? = nil, endSeconds: Double? = nil, createdAt: Date? = nil) {
         self.id = id
         self.elapsedSeconds = elapsedSeconds
         self.kind = kind
         self.sessionID = sessionID
         self.startSeconds = startSeconds
         self.endSeconds = endSeconds
+        self.createdAt = createdAt
     }
 }
 
@@ -486,10 +488,12 @@ public struct DualTrackRecordingRef: Identifiable, Codable, Sendable, Equatable 
     public internal(set) var summary: LiveSessionSummary?
     /// Legacy MediaHost adapters may assign their own recording ID for playback and reclamation.
     public internal(set) var sessionID: UUID?
+    public let createdAt: Date?
 
     public init(id: UUID = UUID(), userTrackFilename: String, modelTrackFilename: String, durationSeconds: Int,
                 conversationID: UUID? = nil, waveformPeaks: [WaveLevelSample]? = nil,
-                transcriptionState: SessionTranscriptionState = .idle, summary: LiveSessionSummary? = nil) {
+                transcriptionState: SessionTranscriptionState = .idle, summary: LiveSessionSummary? = nil,
+                createdAt: Date? = nil) {
         self.id = id
         self.userTrackFilename = userTrackFilename
         self.modelTrackFilename = modelTrackFilename
@@ -498,6 +502,7 @@ public struct DualTrackRecordingRef: Identifiable, Codable, Sendable, Equatable 
         self.waveformPeaks = waveformPeaks
         self.transcriptionState = transcriptionState
         self.summary = summary
+        self.createdAt = createdAt
     }
 
     public init(from decoder: any Decoder) throws {
@@ -509,7 +514,8 @@ public struct DualTrackRecordingRef: Identifiable, Codable, Sendable, Equatable 
                   conversationID: try c.decodeIfPresent(UUID.self, forKey: .conversationID),
                   waveformPeaks: try c.decodeIfPresent([WaveLevelSample].self, forKey: .waveformPeaks),
                   transcriptionState: try c.decodeIfPresent(SessionTranscriptionState.self, forKey: .transcriptionState) ?? .idle,
-                  summary: try c.decodeIfPresent(LiveSessionSummary.self, forKey: .summary))
+                  summary: try c.decodeIfPresent(LiveSessionSummary.self, forKey: .summary),
+                  createdAt: try c.decodeIfPresent(Date.self, forKey: .createdAt))
         sessionID = try c.decodeIfPresent(UUID.self, forKey: .sessionID)
     }
 

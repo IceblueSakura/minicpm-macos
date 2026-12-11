@@ -112,6 +112,7 @@ struct ConversationWorkspaceTests {
             case .modelSwitched(let model): model.toModelID
             case .liveSessionStarted(let id, _, _): "start:\(id)"
             case .liveSessionEnded(let id, _, _): "end:\(id)"
+            case .specialistDispatched(_, let step, _, _): "dispatch:\(step.modelID)"
             }
         }
         let reply = try #require(store.messages.last)
