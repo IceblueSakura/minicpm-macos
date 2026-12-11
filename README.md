@@ -1,11 +1,11 @@
-# Sideband (`minicpm-macos`)
+# Sidelamp (`minicpm-macos`)
 
-**Sideband**（暂定应用名，由 **OpenBMB** 端侧模型生态驱动）的 macOS 27 原生桌面端实现（Swift 6 / SwiftUI + AppKit），面向 Apple Silicon **16 GiB+（以 32 GiB M5 为基准）** 设备。
+**Sidelamp**（`Sidelamp · by OpenBMB`，由 **OpenBMB** 端侧模型生态驱动的纯端侧全天候书桌 AI 伴侣）的 macOS 27 原生桌面端实现（Swift 6 / SwiftUI + AppKit），首阶段直接锁定 **Apple Silicon 32 GiB+ UMA** 为完整体验门槛（聚焦全天候陪伴 + 时间感知提醒 + 常驻 Omni 派发 LES 专才并发体验，暂不为 16 GiB 编写复杂分档降级编排）。
 
 - **产品定位、交互规范与 DTCG 权威源**：[`../minicpm-design/README.md`](../minicpm-design/README.md)（全仓唯一产品事实源，不在本仓重复抄写产品规则与不变式条文）；
 - **全双工多模态引擎内核**：[`../omni-duplex/README.md`](../omni-duplex/README.md)（通过 `vendor/omni-duplex` Submodule 锁版接入）；
-- **工程实现现状、UI 悬空接线对照、Spike 路线与引擎反馈台账**：[集成路线、实现现状与反馈闭环](docs/integration-and-roadmap.md)。
-- **功能缺口与下一步补全清单**：[功能缺口台账](docs/feature-gaps.md)。
+- **工程实现现状、v0.5→v1.0 两阶段路线、需求反哺技术矩阵与引擎反馈台账**：[集成路线、实现现状与反馈闭环](docs/integration-and-roadmap.md)。
+- **功能缺口与按里程碑分层的补全清单**：[功能缺口台账](docs/feature-gaps.md)。
 
 ---
 
