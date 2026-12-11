@@ -175,7 +175,18 @@ final class SavedModelDirectoryStore {
         associationRevision &+= 1
     }
 
-    func resolveSpecialistLocation(for profileID: String) throws -> TurnBasedSpecialistAdapter.SpecialistWeightLocation {
+    /// Non-destructive read-only lookup for weight probing and auto-routing (`weightResolver`).
+    /// Never clears or mutates saved bookmarks on transient failures (e.g. unmounted external drive)
+    /// and always balances security-scoped resource access.
+    func peekSpecialistLocation(for profileID: String) -> TurnBasedSpecialistAdapter.SpecialistWeightLocation? {
+        try? resolveSpecialistLocation(for: profileID, clearOnFailure: false, refreshStaleBookmark: false)
+    }
+
+    func resolveSpecialistLocation(
+        for profileID: String,
+        clearOnFailure: Bool = true,
+        refreshStaleBookmark: Bool = true
+    ) throws -> TurnBasedSpecialistAdapter.SpecialistWeightLocation {
         guard let info = savedSpecialists[profileID] else {
             throw SavedModelDirectoryError.missingSavedDirectory
         }
@@ -184,17 +195,18 @@ final class SavedModelDirectoryStore {
         do {
             url = try resolve(info.bookmarkData, stale: &stale)
         } catch {
-            clearSpecialist(profileID: profileID)
+            if clearOnFailure { clearSpecialist(profileID: profileID) }
             throw SavedModelDirectoryError.staleBookmark
         }
         let startedScope = url.startAccessingSecurityScopedResource()
+        defer {
+            if startedScope { url.stopAccessingSecurityScopedResource() }
+        }
         if Self.isAppSandboxed {
             guard startedScope else {
-                clearSpecialist(profileID: profileID)
+                if clearOnFailure { clearSpecialist(profileID: profileID) }
                 throw SavedModelDirectoryError.staleBookmark
             }
-        } else if startedScope {
-            url.stopAccessingSecurityScopedResource()
         }
 
         let fm = FileManager.default
@@ -211,12 +223,11 @@ final class SavedModelDirectoryStore {
         let modelReadable = fm.isReadableFile(atPath: modelURL.path)
         let mmprojReadable = mmprojURL.map { fm.isReadableFile(atPath: $0.path) } ?? true
         guard modelReadable && mmprojReadable else {
-            if Self.isAppSandboxed && startedScope { url.stopAccessingSecurityScopedResource() }
-            clearSpecialist(profileID: profileID)
+            if clearOnFailure { clearSpecialist(profileID: profileID) }
             throw SavedModelDirectoryError.staleBookmark
         }
 
-        if stale, let refreshed = try? createBookmarkData(for: url) {
+        if refreshStaleBookmark, stale, let refreshed = try? createBookmarkData(for: url) {
             saveSpecialist(
                 profileID: profileID,
                 bookmarkData: refreshed,

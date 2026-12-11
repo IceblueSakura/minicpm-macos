@@ -66,11 +66,13 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
     public typealias WeightResolver = @MainActor (ModelProfile) -> SpecialistWeightLocation?
     public typealias AttachmentDataProvider = @MainActor (TurnAttachment) -> Data?
     public typealias AttachmentURLProvider = @MainActor (TurnAttachment) -> URL?
+    public typealias TuningParamsProvider = @MainActor () -> DuplexTuningParams
 
     public var onEvent: (@MainActor (RuntimeEvent) -> Void)?
     public var weightResolver: WeightResolver?
     public var attachmentDataProvider: AttachmentDataProvider?
     public var attachmentURLProvider: AttachmentURLProvider?
+    public var tuningParamsProvider: TuningParamsProvider?
     public var executableURLProvider: (@MainActor () -> URL?) = { TurnBasedHelperHost.defaultExecutableURL() }
 
     public private(set) var loadedProfile: ModelProfile?
@@ -98,8 +100,13 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
     private var pendingCancelContinuations: [CheckedContinuation<Void, Never>] = []
     private var activeTurn: ActiveTurnContext?
     private var defaultNCtx: Int = 8192
+    private var defaultNGpuLayers: Int = -1
 
     public init() {}
+
+    public func registeredWeightLocation(forProfileID profileID: String) -> SpecialistWeightLocation? {
+        registeredWeights[profileID]
+    }
 
     public func registerWeights(_ location: SpecialistWeightLocation, forProfileID profileID: String) {
         registeredWeights[profileID] = location
@@ -319,20 +326,30 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
 
     public func loadBundle(_ request: BundleLoadRequest) async throws {
         defer { request.directoryURL.stopAccessingSecurityScopedResource() }
+        let manager = FileManager.default
         let modelURL = request.directoryURL.appendingPathComponent(request.modelFilename).standardizedFileURL
-        guard FileManager.default.isReadableFile(atPath: modelURL.path) else {
+        guard manager.isReadableFile(atPath: modelURL.path) else {
             throw AdapterError.invalidModelDirectory("找不到主模型文件：\(request.modelFilename)")
         }
-        let entries = (try? FileManager.default.contentsOfDirectory(at: request.directoryURL, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+        let entries = (try? manager.contentsOfDirectory(at: request.directoryURL, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+        let mmprojCandidates = entries
+            .filter { candidate in
+                candidate.pathExtension.lowercased() == "gguf"
+                    && candidate.lastPathComponent.lowercased().hasPrefix("mmproj")
+                    && (try? candidate.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+                    && manager.isReadableFile(atPath: candidate.path)
+            }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let inferredProfile = Self.inferProfile(fromFilename: request.modelFilename, hasVision: !mmprojCandidates.isEmpty)
         let mmprojURL = request.enableVision
-            ? entries.first(where: { $0.lastPathComponent.lowercased().hasPrefix("mmproj") && $0.pathExtension.lowercased() == "gguf" })
+            ? Self.pickMMProj(from: mmprojCandidates, for: inferredProfile)?.standardizedFileURL
             : nil
-        let inferredProfile = Self.inferProfile(fromFilename: request.modelFilename, hasVision: mmprojURL != nil)
         defaultNCtx = max(2048, request.params.nCtx)
+        defaultNGpuLayers = request.params.nGpuLayers
         try await loadSpecialist(
             profile: inferredProfile,
             location: SpecialistWeightLocation(modelURL: modelURL, mmprojURL: mmprojURL),
-            nCtx: request.params.nCtx,
+            nCtx: min(request.params.nCtx, inferredProfile.contextLengthMax),
             nGpuLayers: request.params.nGpuLayers
         )
     }
@@ -367,11 +384,14 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
             onEvent?(.bundleReady(modelName: profile.displayName, helperFootprintBytes: lastFootprintBytes))
             return
         }
+        let resolvedParams = tuningParamsProvider?()
+        let effectiveNCtx = min(max(1024, resolvedParams?.nCtx ?? defaultNCtx), profile.contextLengthMax)
+        let effectiveGpuLayers = resolvedParams?.nGpuLayers ?? defaultNGpuLayers
         try await loadSpecialist(
             profile: profile,
             location: location,
-            nCtx: min(defaultNCtx, profile.contextLengthMax),
-            nGpuLayers: -1
+            nCtx: effectiveNCtx,
+            nGpuLayers: effectiveGpuLayers
         )
     }
 

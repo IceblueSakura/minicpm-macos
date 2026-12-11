@@ -524,8 +524,10 @@ struct MiniCPMApp: App {
             Task { await createdStore?.applySystemPressure(level) }
         }
         turnBasedAdapter.weightResolver = { [weak initialSavedModels] profile in
-            guard let initialSavedModels else { return nil }
-            return try? initialSavedModels.resolveSpecialistLocation(for: profile.id)
+            initialSavedModels?.peekSpecialistLocation(for: profile.id)
+        }
+        turnBasedAdapter.tuningParamsProvider = { [weak createdStore] in
+            createdStore?.params ?? .forPreset(.balanced)
         }
         runtime.omniBundleRequestProvider = { [weak createdStore, weak initialSavedModels] in
             guard let createdStore else { return nil }

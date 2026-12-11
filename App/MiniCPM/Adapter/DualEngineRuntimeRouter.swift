@@ -13,8 +13,12 @@ public enum LocalModelImportValidation: Sendable, Equatable {
 public protocol ModelImportRuntime: AssistantRuntime {
     func validateOmniModelDirectory(_ url: URL) throws -> OmniModelDirectoryValidation
     func validateLocalModelImport(_ url: URL) throws -> LocalModelImportValidation
+    func stageOmniBundleOverride(_ request: BundleLoadRequest?)
+    func registeredSpecialistWeights(forProfileID profileID: String) -> TurnBasedSpecialistAdapter.SpecialistWeightLocation?
     func registerSpecialistWeights(_ validation: TurnBasedSpecialistAdapter.TurnBasedModelValidation)
+    func restoreSpecialistWeights(_ location: TurnBasedSpecialistAdapter.SpecialistWeightLocation?, forProfileID profileID: String)
     func unregisterSpecialistWeights(forProfileID profileID: String)
+    func resolveSpecialistWeights(for profile: ModelProfile) -> TurnBasedSpecialistAdapter.SpecialistWeightLocation?
     func hasResolvableSpecialistWeights(for profile: ModelProfile) -> Bool
 }
 
@@ -27,8 +31,14 @@ public extension ModelImportRuntime {
         .omni(directoryURL: url.standardizedFileURL, validation: try validateOmniModelDirectory(url))
     }
 
+    func stageOmniBundleOverride(_ request: BundleLoadRequest?) {
+        request?.directoryURL.stopAccessingSecurityScopedResource()
+    }
+    func registeredSpecialistWeights(forProfileID profileID: String) -> TurnBasedSpecialistAdapter.SpecialistWeightLocation? { nil }
     func registerSpecialistWeights(_ validation: TurnBasedSpecialistAdapter.TurnBasedModelValidation) {}
+    func restoreSpecialistWeights(_ location: TurnBasedSpecialistAdapter.SpecialistWeightLocation?, forProfileID profileID: String) {}
     func unregisterSpecialistWeights(forProfileID profileID: String) {}
+    func resolveSpecialistWeights(for profile: ModelProfile) -> TurnBasedSpecialistAdapter.SpecialistWeightLocation? { nil }
     func hasResolvableSpecialistWeights(for profile: ModelProfile) -> Bool { false }
 }
 
@@ -77,8 +87,12 @@ public final class DualEngineRuntimeRouter: ModelImportRuntime {
 
     private let log = Logger(subsystem: "MiniCPM", category: "DualEngineRuntimeRouter")
     private var omniModelName: String?
+    private var omniDirectoryURL: URL?
+    private var pendingOmniDirectoryURL: URL?
+    private var pendingOmniImportOverride: BundleLoadRequest?
     private var activeProfile: ModelProfile = ModelCatalog.omni45
     private var suppressingIntermediateTurnBasedUnload = false
+    private var suppressingIntermediateOmniUnload = false
     private var isDispatchingCoResidentSpecialist = false
     private var isAwaitingOmniLoad = false
     private var earlyOmniLoadError: (any Error)?
@@ -123,16 +137,43 @@ public final class DualEngineRuntimeRouter: ModelImportRuntime {
         return .specialist(try TurnBasedSpecialistAdapter.validateImportURL(url))
     }
 
+    public func stageOmniBundleOverride(_ request: BundleLoadRequest?) {
+        if let previous = pendingOmniImportOverride {
+            previous.directoryURL.stopAccessingSecurityScopedResource()
+        }
+        pendingOmniImportOverride = request
+    }
+
+    public func registeredSpecialistWeights(forProfileID profileID: String) -> TurnBasedSpecialistAdapter.SpecialistWeightLocation? {
+        turnBased.registeredWeightLocation(forProfileID: profileID)
+    }
+
     public func registerSpecialistWeights(_ validation: TurnBasedSpecialistAdapter.TurnBasedModelValidation) {
         turnBased.registerWeights(validation.location, forProfileID: validation.profile.id)
+    }
+
+    public func restoreSpecialistWeights(
+        _ location: TurnBasedSpecialistAdapter.SpecialistWeightLocation?,
+        forProfileID profileID: String
+    ) {
+        if let location {
+            turnBased.registerWeights(location, forProfileID: profileID)
+        } else {
+            turnBased.unregisterWeights(forProfileID: profileID)
+        }
     }
 
     public func unregisterSpecialistWeights(forProfileID profileID: String) {
         turnBased.unregisterWeights(forProfileID: profileID)
     }
 
+    public func resolveSpecialistWeights(for profile: ModelProfile) -> TurnBasedSpecialistAdapter.SpecialistWeightLocation? {
+        guard profile.family != .omniDuplex else { return nil }
+        return turnBased.resolveWeights(for: profile)
+    }
+
     public func hasResolvableSpecialistWeights(for profile: ModelProfile) -> Bool {
-        profile.family != .omniDuplex && turnBased.resolveWeights(for: profile) != nil
+        resolveSpecialistWeights(for: profile) != nil
     }
 
     // MARK: - AssistantRuntime Routing
@@ -141,8 +182,24 @@ public final class DualEngineRuntimeRouter: ModelImportRuntime {
         let isOmniRequest = request.modelFilename.hasPrefix("MiniCPM-o-")
             || (try? OmniDuplexAdapter.validateOmniDirectory(request.directoryURL)) != nil
         if isOmniRequest {
-            try await omni.loadBundle(request)
-            activeProfile = ModelCatalog.omni45
+            if isOmniLoaded {
+                suppressingIntermediateOmniUnload = true
+                defer { suppressingIntermediateOmniUnload = false }
+                do {
+                    try await omni.unloadBundle()
+                } catch {
+                    request.directoryURL.stopAccessingSecurityScopedResource()
+                    throw error
+                }
+            }
+            pendingOmniDirectoryURL = request.directoryURL.standardizedFileURL
+            do {
+                try await omni.loadBundle(request)
+                activeProfile = ModelCatalog.omni45
+            } catch {
+                pendingOmniDirectoryURL = nil
+                throw error
+            }
         } else {
             // I4: drain any active specialist turn before swapping turn-based weights.
             await turnBased.cancelTurnGeneration()
@@ -232,11 +289,14 @@ public final class DualEngineRuntimeRouter: ModelImportRuntime {
     }
 
     public func abortAndTerminate() async {
+        stageOmniBundleOverride(nil)
         failPendingOmniLoad(OmniDuplexAdapter.AdapterError.commandRejected("terminated"))
         await turnBased.abortAndTerminate()
         await omni.abortAndTerminate()
         isOmniLoaded = false
         omniModelName = nil
+        omniDirectoryURL = nil
+        pendingOmniDirectoryURL = nil
         omniFootprintBytes = nil
         turnBasedFootprintBytes = nil
     }
@@ -267,8 +327,19 @@ public final class DualEngineRuntimeRouter: ModelImportRuntime {
         await turnBased.cancelTurnGeneration()
 
         if profile.family == .omniDuplex {
-            // Keep co-resident Omni untouched; surface readiness immediately if already loaded.
-            if isOmniLoaded {
+            let stagedOverride = pendingOmniImportOverride
+            pendingOmniImportOverride = nil
+
+            let needsReloadForOverride: Bool = {
+                guard let override = stagedOverride else { return false }
+                return !isOmniLoaded
+                    || override.directoryURL.standardizedFileURL != omniDirectoryURL
+                    || override.modelFilename != omniModelName
+            }()
+
+            // Keep co-resident Omni untouched when switching back without a new import override.
+            if isOmniLoaded && !needsReloadForOverride {
+                stagedOverride?.directoryURL.stopAccessingSecurityScopedResource()
                 activeProfile = profile
                 onEvent?(.bundleReady(
                     modelName: omniModelName ?? profile.displayName,
@@ -276,19 +347,41 @@ public final class DualEngineRuntimeRouter: ModelImportRuntime {
                 ))
                 return
             }
+
             guard !isAwaitingOmniLoad, pendingOmniReadyContinuation == nil else {
+                stagedOverride?.directoryURL.stopAccessingSecurityScopedResource()
                 throw StoreActionRejection.invalidState
             }
-            guard let request = omniBundleRequestProvider?() else {
+
+            let request: BundleLoadRequest
+            if let stagedOverride {
+                request = stagedOverride
+            } else if let resolved = omniBundleRequestProvider?() {
+                request = resolved
+            } else {
                 throw OmniDuplexAdapter.AdapterError.invalidModelDirectory(
                     "尚未导入 MiniCPM-o 4.5 模型目录，请先点击「选择模型目录」导入。"
                 )
             }
+
+            if isOmniLoaded {
+                suppressingIntermediateOmniUnload = true
+                defer { suppressingIntermediateOmniUnload = false }
+                do {
+                    try await omni.unloadBundle()
+                } catch {
+                    request.directoryURL.stopAccessingSecurityScopedResource()
+                    throw error
+                }
+            }
+
             isAwaitingOmniLoad = true
             earlyOmniLoadError = nil
+            pendingOmniDirectoryURL = request.directoryURL.standardizedFileURL
             defer {
                 isAwaitingOmniLoad = false
                 earlyOmniLoadError = nil
+                pendingOmniDirectoryURL = nil
             }
             try await omni.loadBundle(request)
             if let earlyError = earlyOmniLoadError {
@@ -379,11 +472,26 @@ public final class DualEngineRuntimeRouter: ModelImportRuntime {
         }
     }
 
+    private var preservesCoResidentSpecialistOnOmniEvent: Bool {
+        turnBased.isModelLoaded && (isAwaitingOmniLoad || activeProfile.family != .omniDuplex)
+    }
+
     private func handleOmniEvent(_ event: RuntimeEvent) {
         switch event {
+        case .bundleLoading(let stage, let progress):
+            // Mirror handleTurnBasedEvent: never overwrite a loaded co-resident specialist's bundleState
+            // while Omni is loading alongside it; allow progress through when Omni itself is active `loadModel`.
+            if !preservesCoResidentSpecialistOnOmniEvent {
+                onEvent?(.bundleLoading(stage: stage, progress: progress))
+            }
+
         case .bundleReady(let name, let bytes):
             isOmniLoaded = true
             omniModelName = name
+            if let pendingDir = pendingOmniDirectoryURL {
+                omniDirectoryURL = pendingDir
+                pendingOmniDirectoryURL = nil
+            }
             omniFootprintBytes = bytes
             onEvent?(.bundleReady(modelName: name, helperFootprintBytes: aggregatedFootprintBytes))
             resumePendingOmniLoad()
@@ -391,8 +499,11 @@ public final class DualEngineRuntimeRouter: ModelImportRuntime {
         case .bundleUnloaded(let bytes):
             isOmniLoaded = false
             omniModelName = nil
+            omniDirectoryURL = nil
             omniFootprintBytes = bytes
-            onEvent?(.bundleUnloaded(helperFootprintBytes: aggregatedFootprintBytes))
+            if !suppressingIntermediateOmniUnload && !turnBased.isModelLoaded {
+                onEvent?(.bundleUnloaded(helperFootprintBytes: aggregatedFootprintBytes))
+            }
 
         case .sessionReady(let id, let kv, let bytes, let epoch):
             if let bytes { omniFootprintBytes = bytes }
@@ -420,23 +531,43 @@ public final class DualEngineRuntimeRouter: ModelImportRuntime {
 
         case .commandRejected(let op, let reason):
             if op == "load_bundle" {
+                let preserveSpecialist = preservesCoResidentSpecialistOnOmniEvent
+                pendingOmniDirectoryURL = nil
                 failPendingOmniLoad(OmniDuplexAdapter.AdapterError.commandRejected(reason))
+                if !isOmniLoaded && preserveSpecialist {
+                    // I6 process isolation: keep co-resident specialist loaded instead of transitioning store to .failed.
+                    onEvent?(.commandRejected(op: "omni_helper", reason: reason))
+                    return
+                }
             }
             onEvent?(event)
 
         case .faulted(let quarantined, let reason):
+            let preserveSpecialist = preservesCoResidentSpecialistOnOmniEvent
             isOmniLoaded = false
             omniModelName = nil
+            omniDirectoryURL = nil
+            pendingOmniDirectoryURL = nil
             omniFootprintBytes = nil
             failPendingOmniLoad(OmniDuplexAdapter.AdapterError.commandRejected(reason))
-            onEvent?(.faulted(quarantined: quarantined, reason: reason))
+            if preserveSpecialist {
+                // I6 process isolation: Omni helper failure must not tear down a co-resident loaded specialist.
+                onEvent?(.commandRejected(op: "omni_helper", reason: reason))
+            } else {
+                onEvent?(.faulted(quarantined: quarantined, reason: reason))
+            }
 
         case .processReaped:
+            let preserveSpecialist = preservesCoResidentSpecialistOnOmniEvent
             isOmniLoaded = false
             omniModelName = nil
+            omniDirectoryURL = nil
+            pendingOmniDirectoryURL = nil
             omniFootprintBytes = nil
             failPendingOmniLoad(OmniDuplexAdapter.AdapterError.commandRejected("helper_exited"))
-            onEvent?(.processReaped)
+            if !preserveSpecialist {
+                onEvent?(.processReaped)
+            }
 
         default:
             onEvent?(event)

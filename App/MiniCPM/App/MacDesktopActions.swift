@@ -172,12 +172,22 @@ enum MacDesktopActions {
                     return error.localizedDescription
                 }
             } else {
-                defer { selectedURL.stopAccessingSecurityScopedResource() }
-                if let appBookmark {
-                    savedStore?.save(bookmarkData: appBookmark, directoryURL: directory, modelFilename: validation.modelFilename)
+                if selectedURL.standardizedFileURL != directory.standardizedFileURL {
+                    selectedURL.stopAccessingSecurityScopedResource()
                 }
+                let overrideRequest = BundleLoadRequest(
+                    directoryURL: directory,
+                    modelFilename: validation.modelFilename,
+                    params: store.params,
+                    enableVision: false
+                )
+                importRuntime.stageOmniBundleOverride(overrideRequest)
+                defer { importRuntime.stageOmniBundleOverride(nil) }
                 do {
                     try await store.switchModel(to: ModelCatalog.omni45)
+                    if let appBookmark {
+                        savedStore?.save(bookmarkData: appBookmark, directoryURL: directory, modelFilename: validation.modelFilename)
+                    }
                     return nil
                 } catch {
                     return error.localizedDescription
@@ -188,17 +198,8 @@ enum MacDesktopActions {
             defer { selectedURL.stopAccessingSecurityScopedResource() }
             let isSingleFile = (try? selectedURL.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
             let appBookmark = try? savedStore?.createBookmarkData(for: selectedURL)
+            let previousRegistered = importRuntime.registeredSpecialistWeights(forProfileID: validation.profile.id)
             importRuntime.registerSpecialistWeights(validation)
-            if let appBookmark {
-                savedStore?.saveSpecialist(
-                    profileID: validation.profile.id,
-                    bookmarkData: appBookmark,
-                    sourceURL: selectedURL,
-                    modelFilename: validation.modelFilename,
-                    mmprojFilename: validation.mmprojFilename,
-                    isSingleFile: isSingleFile
-                )
-            }
             do {
                 if store.selectedModel.id == validation.profile.id && store.residentModelIDs.contains(validation.profile.id) {
                     try await store.loadModel(BundleLoadRequest(
@@ -210,8 +211,19 @@ enum MacDesktopActions {
                 } else {
                     try await store.switchModel(to: validation.profile)
                 }
+                if let appBookmark {
+                    savedStore?.saveSpecialist(
+                        profileID: validation.profile.id,
+                        bookmarkData: appBookmark,
+                        sourceURL: selectedURL,
+                        modelFilename: validation.modelFilename,
+                        mmprojFilename: validation.mmprojFilename,
+                        isSingleFile: isSingleFile
+                    )
+                }
                 return nil
             } catch {
+                importRuntime.restoreSpecialistWeights(previousRegistered, forProfileID: validation.profile.id)
                 return error.localizedDescription
             }
         }
@@ -289,14 +301,31 @@ enum MacDesktopActions {
     static func reloadCurrentDirectory(store: DuplexSessionStore, savedStore: SavedModelDirectoryStore) async -> String? {
         if store.selectedModel.family != .omniDuplex {
             let target = store.selectedModel
-            let hasSpecialist = savedStore.savedSpecialists[target.id] != nil
-                || (store.runtime as? any ModelImportRuntime)?.hasResolvableSpecialistWeights(for: target) == true
-            guard hasSpecialist else {
+            guard let importRuntime = store.runtime as? any ModelImportRuntime else {
+                return "当前版本暂不支持重载此专才模型。"
+            }
+            let location: TurnBasedSpecialistAdapter.SpecialistWeightLocation
+            if let resolved = importRuntime.resolveSpecialistWeights(for: target) {
+                location = resolved
+            } else if savedStore.savedSpecialists[target.id] != nil {
+                do {
+                    location = try savedStore.resolveSpecialistLocation(for: target.id)
+                } catch {
+                    return error.localizedDescription
+                }
+            } else {
                 return await pickModelDirectory(store: store, savedStore: savedStore)
             }
             do {
                 if store.isModelLoaded { try await store.unloadModel() }
-                try await store.switchModel(to: target)
+                // Reload through `store.loadModel` so updated `store.params` (`nCtx` / `nGpuLayers`) apply
+                // and `store.pendingReloadRequired` clears cleanly.
+                try await store.loadModel(BundleLoadRequest(
+                    directoryURL: location.modelURL.deletingLastPathComponent(),
+                    modelFilename: location.modelURL.lastPathComponent,
+                    params: store.params,
+                    enableVision: location.mmprojURL != nil
+                ))
                 return nil
             } catch {
                 return error.localizedDescription
