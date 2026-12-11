@@ -217,15 +217,26 @@ final class EventKitReminderSync: SystemReminderSyncing {
         Task { @MainActor [weak self] in
             guard let self else { return }
             let authorized = await self.ensureNotificationAuthorization(center: center)
-            guard authorized else { return }
+            guard authorized else {
+                for entry in snapshots where self.scheduledFireDates[entry.id] == entry.fireAt {
+                    self.scheduledFireDates.removeValue(forKey: entry.id)
+                }
+                return
+            }
             for entry in snapshots {
                 guard self.scheduledFireDates[entry.id] == entry.fireAt else { continue }
                 let delay = entry.fireAt.timeIntervalSinceNow
-                guard delay > 0 else { continue }
+                guard delay > 0 else {
+                    self.scheduledFireDates.removeValue(forKey: entry.id)
+                    continue
+                }
                 let request = Self.makeLocalNotificationRequest(reminderID: entry.id, delaySeconds: max(1, delay))
                 do {
                     try await center.add(request)
                 } catch {
+                    if self.scheduledFireDates[entry.id] == entry.fireAt {
+                        self.scheduledFireDates.removeValue(forKey: entry.id)
+                    }
                     Self.logger.warning("Failed to schedule local reminder notification: \(error.localizedDescription, privacy: .public)")
                 }
             }

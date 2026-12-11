@@ -67,9 +67,25 @@ struct MacMenuBarView: View {
 
             if let reminder = store.reminders.nextUpcomingReminder {
                 Divider().padding(.vertical, 2)
-                nextReminderCard(reminder)
+                if store.isAppLocked || store.isScreenLocked {
+                    HStack(spacing: 6) {
+                        Image(systemName: "lock.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text("已锁定，解锁后查看提醒")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.fill.quaternary, in: .rect(cornerRadius: 8, style: .continuous))
                     .padding(.horizontal, 6)
-                    .drivesStackWidth()
+                } else {
+                    nextReminderCard(reminder)
+                        .padding(.horizontal, 6)
+                        .drivesStackWidth()
+                }
             }
 
             Divider().padding(.vertical, 2)

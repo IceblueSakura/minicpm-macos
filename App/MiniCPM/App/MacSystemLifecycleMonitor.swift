@@ -4,6 +4,7 @@ import Foundation
 import IOKit.ps
 import MiniCPMDuplexCore
 import MiniCPMMacMedia
+import Observation
 
 /// Coordinates macOS system lifecycle boundaries for Sidelamp:
 /// - Display-sleep prevention during active live calls and plugged-in continuous ambient listening
@@ -32,6 +33,7 @@ final class MacSystemLifecycleMonitor {
     private var thermalObserver: NSObjectProtocol?
     private var powerSourceObserver: CFRunLoopSource?
     private var periodicTask: Task<Void, Never>?
+    private var observationToken: UInt64 = 0
 
     func startObserving(
         store: DuplexSessionStore,
@@ -52,6 +54,7 @@ final class MacSystemLifecycleMonitor {
 
         syncSleepAssertion(for: store)
         pushOperatingConditions()
+        startSleepAssertionObservation()
 
         guard workspaceObservers.isEmpty else { return }
 
@@ -191,12 +194,38 @@ final class MacSystemLifecycleMonitor {
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
     }
 
+    private func startSleepAssertionObservation() {
+        observationToken &+= 1
+        let token = observationToken
+        observeNextSleepState(token: token)
+    }
+
+    private func observeNextSleepState(token: UInt64) {
+        guard observationToken == token, let store else { return }
+        withObservationTracking {
+            _ = store.lifecycle
+            _ = store.presenceMode
+            _ = store.hardwareProfile.powerSource
+            _ = store.isScreenLocked
+            _ = store.isAppLocked
+            _ = store.requiresManualPresenceResume
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.observationToken == token, let store = self.store else { return }
+                self.syncSleepAssertion(for: store)
+                self.observeNextSleepState(token: token)
+            }
+        }
+    }
+
     private func startPeriodicMaintenanceLoop() {
         guard periodicTask == nil else { return }
         periodicTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(10)) } catch { return }
                 guard let self, let store = self.store else { return }
+
+                self.syncSleepAssertion(for: store)
 
                 // 1. Evaluate due reminders (Core politely defers during active speech/meetings).
                 let triggered = store.evaluateDueReminders()
@@ -283,6 +312,7 @@ final class MacSystemLifecycleMonitor {
     }
 
     isolated deinit {
+        observationToken &+= 1
         periodicTask?.cancel()
         if let assertion = sleepAssertion {
             ProcessInfo.processInfo.endActivity(assertion)

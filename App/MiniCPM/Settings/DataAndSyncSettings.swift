@@ -121,7 +121,11 @@ struct DataAndSyncSettingsPage: View {
                     .foregroundStyle(theme.amber)
             }
 
-            if activeReminders.isEmpty {
+            if store.isAppLocked || store.isScreenLocked {
+                Text("应用已锁定，解锁后查看或管理提醒。")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else if activeReminders.isEmpty {
                 Text("暂无待触发的时间提醒。你可以在持续倾听或对话中托付提醒。")
                     .font(.callout)
                     .foregroundStyle(.secondary)
