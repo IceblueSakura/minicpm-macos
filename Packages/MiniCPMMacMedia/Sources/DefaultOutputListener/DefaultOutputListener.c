@@ -7,6 +7,12 @@ struct MiniCPMDefaultOutputListener {
     AudioObjectPropertyListenerBlock block;
 };
 
+struct MiniCPMAudioObjectListener {
+    AudioObjectID objectID;
+    AudioObjectPropertyAddress address;
+    AudioObjectPropertyListenerBlock block;
+};
+
 static const AudioObjectPropertyAddress defaultOutput = {
     kAudioHardwarePropertyDefaultOutputDevice,
     kAudioObjectPropertyScopeGlobal,
@@ -40,6 +46,42 @@ OSStatus MiniCPMAddDefaultOutputListener(
 void MiniCPMRemoveDefaultOutputListener(MiniCPMDefaultOutputListener *listener) {
     AudioObjectRemovePropertyListenerBlock(
         kAudioObjectSystemObject, &defaultOutput, dispatch_get_main_queue(), listener->block);
+    Block_release(listener->block);
+    free(listener);
+}
+
+OSStatus MiniCPMAddAudioObjectListener(
+    AudioObjectID objectID,
+    AudioObjectPropertySelector selector,
+    AudioObjectPropertyScope scope,
+    AudioObjectPropertyElement element,
+    void (^notify)(void),
+    MiniCPMAudioObjectListener **listener) {
+    *listener = NULL;
+    MiniCPMAudioObjectListener *state = malloc(sizeof(*state));
+    if (!state) return kAudioHardwareUnspecifiedError;
+
+    state->objectID = objectID;
+    state->address = (AudioObjectPropertyAddress){selector, scope, element};
+    state->block = Block_copy(^(UInt32 count, const AudioObjectPropertyAddress *addresses) {
+        (void)count;
+        (void)addresses;
+        notify();
+    });
+    OSStatus result = AudioObjectAddPropertyListenerBlock(
+        state->objectID, &state->address, dispatch_get_main_queue(), state->block);
+    if (result != noErr) {
+        Block_release(state->block);
+        free(state);
+        return result;
+    }
+    *listener = state;
+    return noErr;
+}
+
+void MiniCPMRemoveAudioObjectListener(MiniCPMAudioObjectListener *listener) {
+    AudioObjectRemovePropertyListenerBlock(
+        listener->objectID, &listener->address, dispatch_get_main_queue(), listener->block);
     Block_release(listener->block);
     free(listener);
 }

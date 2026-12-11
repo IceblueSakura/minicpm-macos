@@ -3,7 +3,18 @@ import Foundation
 import OSLog
 
 @MainActor
-package final class AudioEngineGraph {
+protocol AudioCaptureGraphHandle: AnyObject {
+    var isRunning: Bool { get }
+    func setMuted(_ muted: Bool)
+    func stop()
+    func enqueuePlayback(_ pcm24k: Data, unitSeq: UInt64, epoch: UInt64)
+    func flushPlayback() -> PlaybackRingBuffer.Advance?
+    func drainPlayback() -> (rms: Double, advances: [PlaybackRingBuffer.Advance], recording: Data?)
+    func drainMicrophone(includeRecordingTail: Bool) -> (rms: Double, live: [Data], recording: [Data])
+}
+
+@MainActor
+package final class AudioEngineGraph: AudioCaptureGraphHandle {
     private static let logger = Logger(subsystem: "com.openbmb.minicpm", category: "AudioEngineGraph")
     let engine = AVAudioEngine()
     let microphone: MicrophoneTap
@@ -11,17 +22,31 @@ package final class AudioEngineGraph {
     var isRunning: Bool { engine.isRunning }
 
     package static func probeAEC() throws -> Bool {
-        let graph = try AudioEngineGraph(muted: true, records: false, tryAEC: true)
+        let graph = try AudioEngineGraph(muted: true, recordsMicrophone: false, recordsPlayback: false, tryAEC: true)
         defer { graph.stop() }
         return graph.engine.inputNode.isVoiceProcessingEnabled
     }
 
     static func start(muted: Bool, records: Bool) throws -> AudioEngineGraph {
+        try start(muted: muted, recordsMicrophone: records, recordsPlayback: records)
+    }
+
+    static func start(muted: Bool, recordsMicrophone: Bool, recordsPlayback: Bool) throws -> AudioEngineGraph {
         do {
-            return try AudioEngineGraph(muted: muted, records: records, tryAEC: true)
+            return try AudioEngineGraph(
+                muted: muted,
+                recordsMicrophone: recordsMicrophone,
+                recordsPlayback: recordsPlayback,
+                tryAEC: true
+            )
         } catch StartFailure.voiceProcessing {
             // Some devices allow enabling VPIO but cannot start that I/O graph.
-            return try AudioEngineGraph(muted: muted, records: records, tryAEC: false)
+            return try AudioEngineGraph(
+                muted: muted,
+                recordsMicrophone: recordsMicrophone,
+                recordsPlayback: recordsPlayback,
+                tryAEC: false
+            )
         }
     }
 
@@ -31,19 +56,19 @@ package final class AudioEngineGraph {
         var errorDescription: String? { "无法启动麦克风，请检查输入设备与访问权限。" }
     }
 
-    private init(muted: Bool, records: Bool, tryAEC: Bool) throws {
+    private init(muted: Bool, recordsMicrophone: Bool, recordsPlayback: Bool, tryAEC: Bool) throws {
         let input = engine.inputNode
         if tryAEC { try? input.setVoiceProcessingEnabled(true) }
         let aecEnabled = input.isVoiceProcessingEnabled
         let native = input.outputFormat(forBus: 0)
         guard native.sampleRate > 0, native.channelCount > 0,
-              let mic = MicrophoneTap(format: native, muted: muted, recordsMicrophone: records,
+              let mic = MicrophoneTap(format: native, muted: muted, recordsMicrophone: recordsMicrophone,
                                       isVoiceProcessing: aecEnabled),
               let output = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24_000, channels: 1, interleaved: false)
         else { throw aecEnabled ? StartFailure.voiceProcessing : StartFailure.noInputFormat }
 
         microphone = mic
-        playback = PlaybackRingBuffer(recordsPlayback: records)
+        playback = PlaybackRingBuffer(recordsPlayback: recordsPlayback)
         let source = Self.makeSource(format: output, playback: playback)
         engine.attach(source)
         do {
@@ -73,6 +98,22 @@ package final class AudioEngineGraph {
     func stop() {
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
+    }
+
+    func enqueuePlayback(_ pcm24k: Data, unitSeq: UInt64, epoch: UInt64) {
+        playback.enqueue(pcm24k, unitSeq: unitSeq, epoch: epoch)
+    }
+
+    func flushPlayback() -> PlaybackRingBuffer.Advance? {
+        playback.flush()
+    }
+
+    func drainPlayback() -> (rms: Double, advances: [PlaybackRingBuffer.Advance], recording: Data?) {
+        playback.drain()
+    }
+
+    func drainMicrophone(includeRecordingTail: Bool) -> (rms: Double, live: [Data], recording: [Data]) {
+        microphone.drain(includeRecordingTail: includeRecordingTail)
     }
 
     private nonisolated static func makeSource(format: AVAudioFormat, playback: PlaybackRingBuffer) -> AVAudioSourceNode {

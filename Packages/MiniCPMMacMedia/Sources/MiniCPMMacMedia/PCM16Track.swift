@@ -80,8 +80,22 @@ final class PCM16Track {
     }
 
     static func waveform(in directory: LocalMediaDirectory, user: String, model: String, barCount: Int) throws -> [WaveLevelSample] {
-        let userPeaks = try PCM16Track(directory: directory, filename: user, rate: 16_000).peaks(barCount: barCount)
-        let modelPeaks = try PCM16Track(directory: directory, filename: model, rate: 24_000).peaks(barCount: barCount)
-        return zip(userPeaks, modelPeaks).map { WaveLevelSample(you: $0, model: $1, overlap: $0 > 0.08 && $1 > 0.08) }
+        let userPeaks = try optionalPeaks(in: directory, filename: user, rate: 16_000, barCount: barCount)
+        let modelPeaks = try optionalPeaks(in: directory, filename: model, rate: 24_000, barCount: barCount)
+        guard userPeaks != nil || modelPeaks != nil else {
+            throw POSIXError(.ENOENT)
+        }
+        let zeros = [Double](repeating: 0, count: barCount)
+        return zip(userPeaks ?? zeros, modelPeaks ?? zeros).map {
+            WaveLevelSample(you: $0, model: $1, overlap: $0 > 0.08 && $1 > 0.08)
+        }
+    }
+
+    private static func optionalPeaks(in directory: LocalMediaDirectory, filename: String, rate: Double, barCount: Int) throws -> [Double]? {
+        do {
+            return try PCM16Track(directory: directory, filename: filename, rate: rate).peaks(barCount: barCount)
+        } catch let error as POSIXError where error.code == .ENOENT {
+            return nil
+        }
     }
 }

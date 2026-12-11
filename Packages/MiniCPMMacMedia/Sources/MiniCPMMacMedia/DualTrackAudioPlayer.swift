@@ -61,20 +61,41 @@ public final class DualTrackAudioPlayer {
     public func seek(to seconds: Double, for ref: DualTrackRecordingRef, startPlaying: Bool? = nil) throws {
         let shouldPlay = startPlaying ?? isPlaying
         let source = try LocalMediaDirectory(resolveTrackDirectory(for: ref))
-        let user = try PCM16Track(directory: source, filename: ref.userTrackFilename, rate: 16_000)
-        let model = try PCM16Track(directory: source, filename: ref.modelTrackFilename, rate: 24_000)
-        let duration = max(Double(ref.durationSeconds), user.duration, model.duration)
+        var opened: [PCM16Track] = []
+        if let user = try Self.openOptionalTrack(directory: source, filename: ref.userTrackFilename, rate: 16_000) {
+            opened.append(user)
+        }
+        if let model = try Self.openOptionalTrack(directory: source, filename: ref.modelTrackFilename, rate: 24_000) {
+            opened.append(model)
+        }
+        let systemFilename = DualTrackRecorder.systemTrackName(ref.id, inWorkspace: ref.conversationID != nil)
+        if let system = try Self.openOptionalTrack(directory: source, filename: systemFilename, rate: 16_000) {
+            opened.append(system)
+        }
+        guard !opened.isEmpty else { throw POSIXError(.ENOENT) }
+
+        let maxTrackDuration = opened.map(\.duration).max() ?? 0
+        let duration = max(Double(ref.durationSeconds), maxTrackDuration)
         let target = min(duration, max(0, seconds.isNaN ? 0 : seconds))
-        try user.seek(to: target)
-        try model.seek(to: target)
+        for track in opened {
+            try track.seek(to: target)
+        }
 
         tearDownGraph()
-        tracks = [Track(user), Track(model)]
+        tracks = opened.map(Track.init)
         playingRecordingID = ref.id
         durationSeconds = duration
         elapsedSeconds = target
         lastError = nil
         if shouldPlay { try play() }
+    }
+
+    private static func openOptionalTrack(directory: LocalMediaDirectory, filename: String, rate: Double) throws -> PCM16Track? {
+        do {
+            return try PCM16Track(directory: directory, filename: filename, rate: rate)
+        } catch let error as POSIXError where error.code == .ENOENT {
+            return nil
+        }
     }
 
     public func play() throws {
@@ -87,11 +108,13 @@ public final class DualTrackAudioPlayer {
 
         let engine = AVAudioEngine()
         self.engine = engine
+        let activeCount = max(1, tracks.count(where: { !$0.finished }))
+        let trackVolume = Float(1.0 / Double(activeCount))
         do {
             for (index, track) in tracks.enumerated() where !track.finished {
                 engine.attach(track.node)
                 try engine.connectNode(track.node, to: engine.mainMixerNode, format: track.pcm.format)
-                track.node.volume = 0.5
+                track.node.volume = trackVolume
                 try schedule(index)
                 try schedule(index)
             }

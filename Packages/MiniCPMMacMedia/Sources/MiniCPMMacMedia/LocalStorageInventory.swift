@@ -189,7 +189,9 @@ public enum LocalStorageInventory {
     private static func isLegacyTrack(_ name: String) -> Bool { name.lowercased().hasSuffix(".pcm") }
 
     private static func legacyIdentities(for refs: [DualTrackRecordingRef], in directory: LocalMediaDirectory) throws -> Set<FileIdentity> {
-        let names = Set(refs.filter { $0.conversationID == nil }.flatMap { [$0.userTrackFilename, $0.modelTrackFilename] })
+        let names = Set(refs.filter { $0.conversationID == nil }.flatMap {
+            [$0.userTrackFilename, $0.modelTrackFilename, DualTrackRecorder.systemTrackName($0.id, inWorkspace: false)]
+        })
         return Set(try names.compactMap { name in
             guard (try? DualTrackRecorder.validateRelativeFilename(name)) != nil else { return nil }
             return try directory.regularFileStat(name).map(FileIdentity.init)

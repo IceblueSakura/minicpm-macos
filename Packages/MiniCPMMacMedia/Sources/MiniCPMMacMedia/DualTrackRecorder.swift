@@ -16,19 +16,31 @@ public enum RecordingStorageError: LocalizedError, Sendable, Equatable {
     }
 }
 
-/// Manages ordinary-session dual-track audio files (I9) and physically bypasses all disk I/O for temporary chats (I5).
+/// Manages ordinary-session per-track audio files (I9) and physically bypasses all disk I/O
+/// for temporary chats (I5), continuous ambient RAM-only listening, and all-off retention policies.
 @MainActor
 public final class DualTrackRecorder {
     private final class TrackWriter: @unchecked Sendable {
         private let queue = DispatchQueue(label: "com.minicpm.dual-track-recorder", qos: .utility)
         private var userFD: Int32 = -1
         private var modelFD: Int32 = -1
+        private var systemFD: Int32 = -1
 
-        func openTracks(userFD: Int32, modelFD: Int32) {
+        func openTracks(userFD: Int32, modelFD: Int32, systemFD: Int32 = -1) {
             queue.sync {
                 closeLocked()
                 self.userFD = userFD
                 self.modelFD = modelFD
+                self.systemFD = systemFD
+            }
+        }
+
+        func openSystemTrack(_ systemFD: Int32) {
+            queue.sync {
+                if self.systemFD >= 0 {
+                    _ = close(self.systemFD)
+                }
+                self.systemFD = systemFD
             }
         }
 
@@ -40,6 +52,11 @@ public final class DualTrackRecorder {
         func writeModel(_ data: Data) {
             guard !data.isEmpty else { return }
             queue.async { Self.writeAll(data, to: self.modelFD) }
+        }
+
+        func writeSystem(_ data: Data) {
+            guard !data.isEmpty else { return }
+            queue.async { Self.writeAll(data, to: self.systemFD) }
         }
 
         func flushAndClose() {
@@ -54,6 +71,10 @@ public final class DualTrackRecorder {
             if modelFD >= 0 {
                 _ = close(modelFD)
                 modelFD = -1
+            }
+            if systemFD >= 0 {
+                _ = close(systemFD)
+                systemFD = -1
             }
         }
 
@@ -84,10 +105,23 @@ public final class DualTrackRecorder {
     private var activeConversationID: UUID?
     private var activeDirectory: URL?
     private var activeIsTemporary: Bool = true
+    public private(set) var activeCaptureMode: AudioCaptureMode = .focusedCall
+    public private(set) var activeRetentionPolicy: AudioTrackRetentionPolicy = .all
+    private var hasCreatedActiveDirectory = false
+    private var hasOpenedUserTrack = false
+    private var hasOpenedModelTrack = false
+    private var hasOpenedSystemTrack = false
+    private var systemTrackOpenFailed = false
     private var accumulatedDuration: TimeInterval = 0
     private var segmentStartedAt: Date?
 
-    public var hasActiveSession: Bool { !activeIsTemporary && activeSessionID != nil }
+    /// True whenever disk I/O is physically bypassed (temporary chat I5, ambient RAM-only mode,
+    /// or all per-track retention switches disabled).
+    public var isDiskBypassed: Bool {
+        activeIsTemporary || !activeCaptureMode.allowsDiskRecording || !activeRetentionPolicy.isAnyEnabled
+    }
+
+    public var hasActiveSession: Bool { !isDiskBypassed && activeSessionID != nil }
 
     public init(baseDirectory: URL, conversationsDirectory: URL? = nil) {
         self.baseDirectory = baseDirectory
@@ -108,10 +142,20 @@ public final class DualTrackRecorder {
         }
     }
 
-    public func begin(isTemporary: Bool, conversationID: UUID? = nil, sessionID: UUID? = nil) throws {
-        // Invariant I5: temporary sessions NEVER create directories or file handles.
-        if isTemporary {
-            activeIsTemporary = true
+    public func begin(
+        isTemporary: Bool,
+        conversationID: UUID? = nil,
+        sessionID: UUID? = nil,
+        captureMode: AudioCaptureMode = .focusedCall,
+        retention: AudioTrackRetentionPolicy = .all
+    ) throws {
+        // Invariant I5 + Sidelamp ambient RAM-only boundary + all-off policy:
+        // NEVER create directories or file handles on disk.
+        if isTemporary || !captureMode.allowsDiskRecording || !retention.isAnyEnabled {
+            discardUnfinalized()
+            activeIsTemporary = isTemporary
+            activeCaptureMode = captureMode
+            activeRetentionPolicy = retention
             return
         }
 
@@ -120,77 +164,145 @@ public final class DualTrackRecorder {
         let workspaceID = workspace.directory == nil ? nil : conversationID
         let directory: URL
         if let workspaceID {
-            guard let sessions = workspace.sessionsDirectory(for: workspaceID),
+            guard workspace.sessionsDirectory(for: workspaceID) != nil,
                   let session = workspace.sessionDirectory(conversationID: workspaceID, sessionID: id) else {
                 throw RecordingStorageError.invalidFilename
             }
-            try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
-            try FileManager.default.createDirectory(at: session, withIntermediateDirectories: false)
             directory = session
         } else {
-            try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
             directory = baseDirectory
         }
-        let (userFile, modelFile) = Self.trackNames(id, inWorkspace: workspaceID != nil)
-        let userURL = directory.appendingPathComponent(userFile)
-        let modelURL = directory.appendingPathComponent(modelFile)
-        do {
-            let userFD = try Self.createTrackFD(at: userURL)
+
+        var createdDirectory = false
+        var openedUser = false
+        var openedModel = false
+        if retention.userMic || retention.modelVoice {
+            try createSessionDirectoryIfNeeded(directory: directory, workspaceID: workspaceID)
+            createdDirectory = true
+
+            let (userFile, modelFile) = Self.trackNames(id, inWorkspace: workspaceID != nil)
+            let userURL = directory.appendingPathComponent(userFile)
+            let modelURL = directory.appendingPathComponent(modelFile)
+
+            var userFD: Int32 = -1
+            var modelFD: Int32 = -1
             do {
-                let modelFD = try Self.createTrackFD(at: modelURL)
-                writer.openTracks(userFD: userFD, modelFD: modelFD)
+                if retention.userMic {
+                    userFD = try Self.createTrackFD(at: userURL)
+                    openedUser = true
+                }
+                if retention.modelVoice {
+                    modelFD = try Self.createTrackFD(at: modelURL)
+                    openedModel = true
+                }
+                writer.openTracks(userFD: userFD, modelFD: modelFD, systemFD: -1)
             } catch {
-                _ = close(userFD)
-                _ = unlink(userURL.path)
+                if userFD >= 0 {
+                    _ = close(userFD)
+                    _ = unlink(userURL.path)
+                }
+                if workspaceID != nil { _ = rmdir(directory.path) }
                 throw error
             }
-        } catch {
-            if workspaceID != nil { _ = rmdir(directory.path) }
-            throw error
         }
+
         activeSessionID = id
         activeConversationID = workspaceID
         activeDirectory = directory
         activeIsTemporary = false
+        activeCaptureMode = captureMode
+        activeRetentionPolicy = retention
+        hasCreatedActiveDirectory = createdDirectory
+        hasOpenedUserTrack = openedUser
+        hasOpenedModelTrack = openedModel
+        hasOpenedSystemTrack = false
+        systemTrackOpenFailed = false
         accumulatedDuration = 0
         segmentStartedAt = Date()
     }
 
     public func pause() {
-        guard !activeIsTemporary, activeSessionID != nil, let segmentStartedAt else { return }
+        guard !isDiskBypassed, activeSessionID != nil, let segmentStartedAt else { return }
         accumulatedDuration += max(0, Date().timeIntervalSince(segmentStartedAt))
         self.segmentStartedAt = nil
     }
 
     public func resume() {
-        guard !activeIsTemporary, activeSessionID != nil, segmentStartedAt == nil else { return }
+        guard !isDiskBypassed, activeSessionID != nil, segmentStartedAt == nil else { return }
         segmentStartedAt = Date()
     }
 
     public func appendUserPCM16k(_ data: Data) {
-        guard !activeIsTemporary, activeSessionID != nil else { return }
+        guard !isDiskBypassed, activeSessionID != nil, activeRetentionPolicy.userMic, hasOpenedUserTrack else { return }
         writer.writeUser(data)
     }
 
     public func appendModelPCM24k(_ data: Data) {
-        guard !activeIsTemporary, activeSessionID != nil else { return }
+        guard !isDiskBypassed, activeSessionID != nil, activeRetentionPolicy.modelVoice, hasOpenedModelTrack else { return }
         writer.writeModel(data)
     }
 
+    /// Appends co-listened system audio PCM16k when `retention.systemAudio` is enabled on an
+    /// active ordinary focused call. Lazily creates the system track file on first non-empty write
+    /// and remains a physical no-op for temporary, ambient RAM-only, or disabled-track sessions.
+    public func appendSystemPCM16k(_ data: Data) {
+        guard !data.isEmpty, !isDiskBypassed, let id = activeSessionID, let directory = activeDirectory,
+              activeRetentionPolicy.systemAudio, !systemTrackOpenFailed else { return }
+
+        if !hasOpenedSystemTrack {
+            let workspaceID = activeConversationID
+            var createdDirNow = false
+            do {
+                if !hasCreatedActiveDirectory {
+                    try createSessionDirectoryIfNeeded(directory: directory, workspaceID: workspaceID)
+                    hasCreatedActiveDirectory = true
+                    createdDirNow = true
+                }
+                let systemFile = Self.systemTrackName(id, inWorkspace: workspaceID != nil)
+                let systemURL = directory.appendingPathComponent(systemFile)
+                let systemFD = try Self.createTrackFD(at: systemURL)
+                writer.openSystemTrack(systemFD)
+                hasOpenedSystemTrack = true
+            } catch {
+                if createdDirNow, workspaceID != nil {
+                    _ = rmdir(directory.path)
+                    hasCreatedActiveDirectory = false
+                }
+                systemTrackOpenFailed = true
+                Self.logger.error("Failed to open system audio track: \(error.localizedDescription, privacy: .private)")
+                return
+            }
+        }
+        writer.writeSystem(data)
+    }
+
     public func finalize() -> DualTrackRecordingRef? {
-        guard !activeIsTemporary, let id = activeSessionID, let directory = activeDirectory else { return nil }
+        guard !isDiskBypassed, let id = activeSessionID, let directory = activeDirectory else { return nil }
+        let anyTrackWritten = hasOpenedUserTrack || hasOpenedModelTrack || hasOpenedSystemTrack
+        guard anyTrackWritten else {
+            endAndDiscardHandles()
+            return nil
+        }
+
         let conversationID = activeConversationID
+        let hasUserOrModel = hasOpenedUserTrack || hasOpenedModelTrack
         let total = accumulatedDuration + (segmentStartedAt.map { max(0, Date().timeIntervalSince($0)) } ?? 0)
         let (userFilename, modelFilename) = Self.trackNames(id, inWorkspace: conversationID != nil)
         endAndDiscardHandles()
+
         let peaks: [WaveLevelSample]?
-        do {
-            let source = try LocalMediaDirectory(directory)
-            peaks = try PCM16Track.waveform(in: source, user: userFilename, model: modelFilename, barCount: 72)
-        } catch {
-            Self.logger.error("Failed to compute finalized recording waveform: \(error.localizedDescription, privacy: .private)")
+        if hasUserOrModel {
+            do {
+                let source = try LocalMediaDirectory(directory)
+                peaks = try PCM16Track.waveform(in: source, user: userFilename, model: modelFilename, barCount: 72)
+            } catch {
+                Self.logger.error("Failed to compute finalized recording waveform: \(error.localizedDescription, privacy: .private)")
+                peaks = nil
+            }
+        } else {
             peaks = nil
         }
+
         let duration = max(1, Int(total.rounded()))
         let recording = DualTrackRecordingRef(
             id: id,
@@ -219,12 +331,30 @@ public final class DualTrackRecorder {
         else { return }
         Self.unlinkTrack(ref.userTrackFilename, from: baseDirectory)
         Self.unlinkTrack(ref.modelTrackFilename, from: baseDirectory)
+        Self.unlinkTrack(Self.systemTrackName(ref.id, inWorkspace: false), from: baseDirectory)
     }
 
     static func trackNames(_ id: UUID, inWorkspace: Bool = false) -> (String, String) {
         if inWorkspace { return ("user-16k.pcm", "model-24k.pcm") }
         let stem = "duplex-\(id.uuidString.lowercased())"
         return ("\(stem)-user-16k.pcm", "\(stem)-model-24k.pcm")
+    }
+
+    public nonisolated static func systemTrackName(_ id: UUID, inWorkspace: Bool = false) -> String {
+        if inWorkspace { return "system-16k.pcm" }
+        return "duplex-\(id.uuidString.lowercased())-system-16k.pcm"
+    }
+
+    private func createSessionDirectoryIfNeeded(directory: URL, workspaceID: UUID?) throws {
+        if let workspaceID {
+            guard let sessions = workspace.sessionsDirectory(for: workspaceID) else {
+                throw RecordingStorageError.invalidFilename
+            }
+            try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        } else {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
     }
 
     private static func createTrackFD(at url: URL) throws -> Int32 {
@@ -237,12 +367,15 @@ public final class DualTrackRecorder {
         let id = activeSessionID
         let workspaceID = activeConversationID
         let directory = activeDirectory
+        let hadDirectory = hasCreatedActiveDirectory
         endAndDiscardHandles()
-        guard let id, let directory else { return }
+        guard let id, let directory, hadDirectory else { return }
         if let workspaceID, workspace.sessionDirectory(conversationID: workspaceID, sessionID: id) == nil { return }
         let (user, model) = Self.trackNames(id, inWorkspace: workspaceID != nil)
+        let system = Self.systemTrackName(id, inWorkspace: workspaceID != nil)
         Self.unlinkTrack(user, from: directory)
         Self.unlinkTrack(model, from: directory)
+        Self.unlinkTrack(system, from: directory)
         if workspaceID != nil { _ = rmdir(directory.path) }
     }
 
@@ -256,6 +389,11 @@ public final class DualTrackRecorder {
         activeSessionID = nil
         activeConversationID = nil
         activeDirectory = nil
+        hasCreatedActiveDirectory = false
+        hasOpenedUserTrack = false
+        hasOpenedModelTrack = false
+        hasOpenedSystemTrack = false
+        systemTrackOpenFailed = false
         accumulatedDuration = 0
         segmentStartedAt = nil
     }
