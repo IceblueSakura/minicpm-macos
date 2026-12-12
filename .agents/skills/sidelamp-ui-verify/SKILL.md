@@ -48,17 +48,32 @@ don't substitute a weaker one.
 
 ## 3. Real app (behavior, windows, menu bar, HUD)
 
-Debug app: `~/Library/Developer/Xcode/DerivedData/MiniCPM-*/Build/Products/Debug/MiniCPM.app`.
+Resolve the app from the build settings, not a `DerivedData/MiniCPM-*` glob (several stale folders can exist):
+
+```sh
+APP="$(xcodebuild -project App/MiniCPM.xcodeproj -scheme MiniCPM -configuration Debug -showBuildSettings 2>/dev/null \
+  | awk -F' = ' '/ BUILT_PRODUCTS_DIR /{print $2; exit}')/MiniCPM.app"
+```
+
+After an `xcode` MCP `BuildProject`, the build log's first `…/Build/Products/Debug` path is the same location.
 Current launch flags (read `LaunchArguments` call sites in `App/MiniCPM/App/MiniCPMApp.swift` and
-`MacMainWindowView.swift` for the live list; flags are draft-era and may be replaced):
-`-surface <plain|xuan|lab>` · `-accent-color <celadon|indigo|wisteria|cerulean>` · `-appearance <system|light|dark>` ·
+`MacMainWindowView.swift` for the live list):
+`-preview-scenario <noModel|ready|conversation|generating|live>` (DEBUG only) · `-surface <plain|xuan|lab>` ·
+`-accent-color <celadon|indigo|wisteria|cerulean>` · `-appearance <system|light|dark>` ·
 `-companion <collapsed|expanded>` · `-perf` · `-onboarding`.
 
 ```sh
-open -n "$APP" --args -surface xuan -accent-color indigo -appearance dark
+open -n "$APP" --args -preview-scenario conversation -surface xuan -accent-color indigo -appearance dark
 ```
 
-The real app has no model loaded unless the user's saved model directory autoloads; use previews for seeded states.
+- `-preview-scenario` seeds the real app from `PreviewFixtures` (the same store states as the `#Preview`s) with an
+  in-memory store: no conversation persistence, preferences read from defaults but never written, no model
+  autoload, no lifecycle/hardware observers, no real notifications. Use it to check toolbar, HUD, menu bar and
+  window behavior in seeded states, which static previews cannot render.
+- Launch in the foreground (`open -n`, no `-g`): a background launch does not create the main window until the
+  app is activated. cua-driver `launch_app` may therefore report no windows; `bring_to_front` or a plain `open`
+  then creates it.
+- Without `-preview-scenario` the app shows real state: no model unless the user's saved directory autoloads.
 
 ## 4. cua-driver checks
 

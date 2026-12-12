@@ -274,6 +274,10 @@ public struct PreviewMainWindow: View {
             ConversationSidebarView(
                 store: store,
                 pinnedIDs: $pinnedIDs,
+                // No-op routes keep the sidebar footer (settings gear, resource popover) identical to the App.
+                onOpenPerformanceMonitor: {},
+                onOpenModelLibrary: {},
+                onOpenSettings: {},
                 onNewConversation: { isTemporary in try? store.createNewConversation(isTemporary: isTemporary) },
                 onToggleTemporary: { try? store.toggleTemporaryConversation() },
                 onDeleteConversation: { _ in }

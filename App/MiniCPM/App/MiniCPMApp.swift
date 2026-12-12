@@ -450,7 +450,19 @@ struct MiniCPMApp: App {
 
     init() {
         let launch = LaunchArguments()
-        let initialPrefs = AppPreferences(launch: launch, defaults: .standard)
+        #if DEBUG
+        // `-preview-scenario <name>`: seed the real app from the preview fixtures (in-memory store, no
+        // persistence, no saved-preference writes) so window chrome, HUD and menu bar can be checked per state.
+        let previewScenario = launch.flagValue("-preview-scenario").flatMap(PreviewScenario.init(rawValue:))
+        let isPreviewScenario = previewScenario != nil
+        #else
+        let isPreviewScenario = false
+        #endif
+        let initialPrefs = AppPreferences(launch: launch, defaults: isPreviewScenario ? nil : .standard)
+        if isPreviewScenario {
+            initialPrefs.autoLoadLastModelOnLaunch = false
+            if !launch.contains("-onboarding") { initialPrefs.hasCompletedOnboarding = true }
+        }
         _prefs = State(initialValue: initialPrefs)
         let initialSavedModels = SavedModelDirectoryStore(defaults: .standard)
         _savedModels = State(initialValue: initialSavedModels)
@@ -480,18 +492,28 @@ struct MiniCPMApp: App {
         audioHost.autoYieldAmbientOnContention = initialPrefs.autoYieldOnMeetingContention
         let mediaHostAdapter = MacAudioHostAdapter(audioHost: audioHost)
 
-        let createdStore = DuplexSessionStore(
-            runtime: runtime,
-            mediaHost: mediaHostAdapter,
-            platformVerified: [
-                .liveVoice, .visionStillFrame, .screenSharing, .duplexTextInject, .voiceCloning,
-                .turnBasedText, .turnBasedVisionDocs, .localDirectoryImport
-            ],
-            conversationsDirectory: conversationsDirectory,
-            remindersPersistenceURL: remindersURL,
-            systemReminderSync: reminderSync,
-            ambientRecallPersistenceURL: ambientRecallURL
-        )
+        func makeProductionStore() -> DuplexSessionStore {
+            DuplexSessionStore(
+                runtime: runtime,
+                mediaHost: mediaHostAdapter,
+                platformVerified: [
+                    .liveVoice, .visionStillFrame, .screenSharing, .duplexTextInject, .voiceCloning,
+                    .turnBasedText, .turnBasedVisionDocs, .localDirectoryImport
+                ],
+                conversationsDirectory: conversationsDirectory,
+                remindersPersistenceURL: remindersURL,
+                systemReminderSync: reminderSync,
+                ambientRecallPersistenceURL: ambientRecallURL
+            )
+        }
+        #if DEBUG
+        let createdStore = previewScenario.map(PreviewFixtures.makeStore) ?? makeProductionStore()
+        if let previewScenario {
+            Task { await PreviewFixtures.seedAsync(previewScenario, into: createdStore) }
+        }
+        #else
+        let createdStore = makeProductionStore()
+        #endif
         createdStore.showsTechInfo = initialPrefs.savedShowsTechInfo()
         createdStore.idleTimeoutSeconds = initialPrefs.idleTimeoutSeconds
         createdStore.customSystemPrompt = initialPrefs.effectiveLiveSystemPrompt
@@ -504,7 +526,9 @@ struct MiniCPMApp: App {
         createdStore.reminders.syncDurableToAppleReminders = initialPrefs.syncDurableToAppleReminders
         createdStore.restoreSavedTuning(preset: initialPrefs.preset, params: initialPrefs.tuningParams)
 
-        initialMonitor.hardwareProbe.startObserving(store: createdStore)
+        if !isPreviewScenario {
+            initialMonitor.hardwareProbe.startObserving(store: createdStore)
+        }
         initialMonitor.onTriggeredReminders = { [weak initialCompanion] _ in
             initialCompanion?.surfaceForReminderTrigger()
         }
@@ -513,7 +537,9 @@ struct MiniCPMApp: App {
                 initialCompanion?.surfaceForReminderTrigger()
             }
         }
-        initialMonitor.startObserving(store: createdStore, audioHost: audioHost, reminderSync: reminderSync)
+        if !isPreviewScenario {
+            initialMonitor.startObserving(store: createdStore, audioHost: audioHost, reminderSync: reminderSync)
+        }
 
         runtime.onSystemPressureChanged = { [weak createdStore] level in
             Task { await createdStore?.applySystemPressure(level) }
@@ -632,6 +658,8 @@ struct MiniCPMApp: App {
                 store.reminders.syncDurableToAppleReminders = next
             }
             .onChange(of: store.reminders.items) { _, _ in
+                // Preview-seeded reminders must never schedule real user notifications.
+                guard !launch.contains("-preview-scenario") else { return }
                 workspace.syncReminderNotifications()
             }
             .onChange(of: store.isTemporary) { _, isTemp in
