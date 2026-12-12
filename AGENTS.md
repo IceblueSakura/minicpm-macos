@@ -7,7 +7,7 @@ full-experience baseline; do not add 16 GiB degraded choreography. Keep the repo
 
 ## Repositories and Sources of Truth
 
-- **Product spec, invariants (`I1–I12`, `L1–L5`), copy, tokens and surface structure:** `../minicpm-design`
+- **Product spec, invariants (`I1–I13`, `L1–L5`), copy, tokens and surface structure:** `../minicpm-design`
   (`AGENTS.md`, `docs/{style,product,platforms/macos}/`). Read the relevant spec before changing a surface; when a UX
   change diverges from it, update the spec first. Do not restate product rules here.
 - **Inference engine:** `../omni-duplex`, its own repository with its own `AGENTS.md`. It owns `omni-duplex-helper`

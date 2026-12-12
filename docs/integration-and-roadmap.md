@@ -1,6 +1,6 @@
 # Sidelamp 工程集成现状、悬空接线对照与反馈闭环
 
-本文是 `minicpm-macos` 仓库唯一的**工程实现状态、两阶段发布战略、双引擎落地决策与技术反哺闭环**权威文档。产品定位、安全不变式（`I1–I12` / `L1–L5`）与视觉/交互定版规范以 [`minicpm-design` 需求核对总表](../../minicpm-design/docs/product/requirements-checklist.md) 为唯一权威，本文不重复定义产品规则。全量功能缺口与按里程碑分层的补全清单见 [功能缺口台账](feature-gaps.md)。
+本文是 `minicpm-macos` 仓库唯一的**工程实现状态、两阶段发布战略、双引擎落地决策与技术反哺闭环**权威文档。产品定位、安全不变式（`I1–I13` / `L1–L5`）与视觉/交互定版规范以 [`minicpm-design` 需求核对总表](../../minicpm-design/docs/product/requirements-checklist.md) 为唯一权威，本文不重复定义产品规则。全量功能缺口与按里程碑分层的补全清单见 [功能缺口台账](feature-gaps.md)。
 
 ---
 
@@ -27,7 +27,7 @@
 
 ```mermaid
 flowchart LR
-    DESIGN["minicpm-design\n产品规格 · I1–I12 / L1–L5\n1,600 组 OKLCH 门禁 Tokens"] -->|"scripts/sync-tokens.sh\n单向导出 Colors.xcassets"| MAC["minicpm-macos\nSidelamp macOS 27 原生桌面壳\n单一 SwiftUI 渲染 · 双 Helper 常驻"]
+    DESIGN["minicpm-design\n产品规格 · I1–I13 / L1–L5\n1,600 组 OKLCH 门禁 Tokens"] -->|"scripts/sync-tokens.sh\n单向导出 Colors.xcassets"| MAC["minicpm-macos\nSidelamp macOS 27 原生桌面壳\n单一 SwiftUI 渲染 · 双 Helper 常驻"]
     LCPP["tc-mb/llama.cpp-omni (7bee433 · tag b301)\n已内置 LES MiniCPM5 / V 4.7 / OCR"] ==>|"锁定上游"| OMNI
     OMNI["omni-duplex\nMiniCPM-o 全双工 · TLA+ 内核\nmacos/TurnBasedHelper 专才 Helper"] == "vendor/omni-duplex Submodule（OmniSessionHost）\n+ 预构建双 Helper 重签入包" ==> MAC
     MAC -.->|"真实集成痛点登记至\n第 4 节反馈台账"| OMNI
@@ -96,6 +96,8 @@ flowchart LR
 | **全天候三档在场 + 持续倾听** | 精准区分“对我说 / 自言自语 / 环境与视频人声”的开口门控；多小时分块时序摘要记忆 | 突破 `omni-duplex` 约 5 分钟（`4096` / 290 单元）滑窗 `~6.567 s` 重算停顿（`FB-03`）；立项验证低功耗本地唤醒门控层（ANE/CPU）与 Omni 毫秒级热切衔接 |
 | **混合双轨时间提醒 + 四项高阶时间感知** | 下一代 **Time-Aware Omni**：原生绝对时钟与相对时长感知、隐式承诺提取、口头延后/销项状态追踪、开会/说话间隙礼貌避让 | 宿主侧持久化确定性调度器 + EventKit（Apple Reminders）双向离座同步（基础已落地）；锁屏/休眠唤醒时长注入协议 |
 | **32 GiB+ 常驻 Omni × LES 专才并发派发** | 高准确率轻量意图路由/专才派发边界判断（何时自答 vs 派 `MiniCPM-V` / `OCR` / `MiniCPM5`）；跨模型 `ContextHandoff` 不失真 | 探索 `llama_moe_park_expert_memory()` 进一步释放宿主物理页的可选模式，并向 `include/llama.h` 导出 LES 命中率/I/O C API；评估双分叉引擎长期融合 |
+| **桌前感知 + 关注说明 + 对话活跃窗口** | 依据场景人设的自然语言关注说明判断何时主动开口（久坐/疲惫、手势与实物）；结合画面中人脸朝向与语境判断“是否在对它说话”；对宿主注入的到点/回桌事件稳定开口 | 用户侧实时转写输出（`FB-07`）；注入事件的单元级开口倾向与结果可观测（`FB-08`）；持续倾听长时低频视觉输入与画面优先淘汰（`FB-10`）；`decision` 携带开口概率供超时校准与诊断（`FB-12`） |
+| **旁路抽取 + 卡片先行 + 误打断恢复** | `MiniCPM5` 从转写中稳定抽取一句多件事的结构化动作（提醒/延后/完成/偏好），区分用户本人与模型自身话语（`I13`） | 专才与常驻 Omni 并发时不破坏双工实时节拍，TurnBased 协议支持受约束结构化输出（`FB-11`）；打断后从保留前缀续写（`FB-09`） |
 | **玻璃机箱诊断观测（`⌥⌘P`）** | 暴露真实路由命中、专才耗时与主动开口误触/压制数据 | 真实分项 UMA `phys_footprint`（`FB-02`）、LES Hit/I/O C API、首音与滑窗耗时采集及一键脱敏反馈包 |
 
 ### 4.2 `omni-duplex` / `llama.cpp-omni` 需求反馈台账（Feedback Register）
@@ -109,4 +111,64 @@ flowchart LR
 | `FB-03` | 多模型切换 + 首音与长会话体感 | 测量 `ModelBundle` 切换与 `first_pcm_s ~1.80 s`、以及 `4096` 窗口约第 290 单元 `~6.567 s` 滑窗停顿的实际影响 | 依据实测裁决优先推进 `P0-1`（流式切片降首音）、`F1-4` 还是 `P1-4`（`PruneKv` 滑窗水位/后台重算） | `P0-1` / `F1-4` / `P1-4` | 待实测裁决 |
 | `FB-04` | 同对话先图文铺垫，再切实时通话 | `MiniCPM-o` 需支持先发文字/图片后再将历史原序无损预填进全双工 KV | 补齐 `F1-4` 同权重单工 `TurnBasedSession` 及上下文预填 RPC；未就绪前首期通过 `DualEngineRuntimeRouter` 派发专才或文本摘要 + 首帧 `kind=4` | `F1-4` | 待引擎实现 |
 | `FB-05` | 非沙盒公证 DMG 拉起 Helper | `vendor/omni-duplex/macos/Helper/Helper.entitlements` 写死 `app-sandbox` + `inherit`，非沙盒主应用启动会被内核 `EXC_BAD_INSTRUCTION` 拒杀 | 在 `omni-duplex` CMake 打包配置拆分非沙盒 Hardened Runtime Helper signature profile；本仓已通过 `App/MiniCPMHelper.entitlements`、`build-signed-app.sh` 双 Helper 重签及非沙盒 `modelPath` 旁路验证通过 | Spike 1 阻塞项 | 宿主已旁路并通过双 Helper 签名验证（上游待拆分） |
+| `FB-07` | 持续倾听旁路抽取、实时字幕与 `I13` 归属 | 引擎不输出用户侧转写（收敛决策 #8「不强制引入用户 ASR」），旁路抽取与归属判断缺少输入 | 先以 `SpeechAnalyzer` 退路测出基线；不达标再评估引擎输出带 `unit_seq` 对齐的用户侧转写（详见 §4.3） | `F1-4`（ASR 模式）/ 收敛决策 #8 | 待基线实测 |
+| `FB-08` | 到点提醒、回桌衔接的语音增强 | 宿主经 `kind=4` `user_text` 注入事件后，模型可能不开口；`listen_prob_scale` 只能会话级调整 | 注入单元可携带限时的开口倾向（不强制），并能把后续 `decision` 归因到该注入（详见 §4.3） | `E1` / `listen_prob_scale` | 待评估 |
+| `FB-09` | 自动打断后「接着说」 | 打断后只保留按播放比例截断的文本前缀并补轮次结束标记，无从截断处续写的操作 | 新增限时 `continue_reply`：去除合成结束标记并从保留前缀续写，同步更新 `KvInterleave` 形式化模型（详见 §4.3） | `F0-2` / `F1-3` | 待评估 |
+| `FB-10` | 持续倾听开启桌前感知 | 视觉降频步长上限 30 单元，滑窗按整轮淘汰不区分画面；全天低频画面会挤占语音上下文并放大 `FB-03` 停顿 | 时间基准的更低频率、画面 token 优先淘汰或上限、按帧 token 成本上报（详见 §4.3） | `F1-1a` / `F1-1b` / `P1-4` / `FB-03` | 待评估 |
+| `FB-11` | 话轮边界旁路抽取与 Omni 并发 | `MiniCPM5` 在实时通话进行中抽取会与 `omni-duplex-helper` 争用 GPU；TurnBased 协议无受约束结构化输出 | 专才低优先级/让步模式、GBNF/JSON Schema 约束输出，并完成并发长稳实测（详见 §4.3） | Spike 1 / §3.1 并发 `[待实测]` | 待实测 |
+| `FB-12` | 「正在想…」超时与诊断 | `decision` 只有 Listen/Speak 结果，无法区分“接近开口”与“决定不接话” | `decision.metrics` 可选携带开口概率（缺失省略），供超时校准与诊断窗使用（详见 §4.3） | `F0-3` 遥测 | 待评估（低优先） |
 | `FB-06` | 自定义参考音色录制/导入任意 WAV | 仅替换裸 WAV 不生成 Token2Wav `PromptBundle`，合成仍退回默认音色声纹；当前提取脚本停留在 Python `pyt2w` | 评估将 CAMPPlus + SpeechTokenizer + Mel 特征提取子图迁移至 C++/GGUF 并入 `od_bundle_set_voice` | `F1-2` 扩展 | 待排期 |
+
+### 4.3 `FB-07`–`FB-12` 详细需求说明（2026-12-12 交互规格调整）
+
+**来源**：`minicpm-design` 本轮交互调整（旁路抽取与卡片先行、`I13` 归属、桌前感知与离开桌前、对话活跃窗口、「正在想…」与「接着说」），对应规格见 [live-session.md](../../minicpm-design/docs/product/live-session.md) 与 [memory-agent-routing.md §0.3](../../minicpm-design/docs/product/memory-agent-routing.md#03-结构化动作的承载旁路异步抽取与卡片先行)。**证据强度**：外部依据来自 2026-12-09 课堂 Demo 录屏分析（仓外资料，云端 `o5` 模型 + 应用侧看门狗，5 段共约 16 分钟），它说明这类机制容易失败，但不代表本机 `MiniCPM-o` 的失败率；下列阈值均为 **[待实测]** 的初始目标，需以本机基线校准。引擎现状均已对照 `vendor/omni-duplex/docs/{helper-protocol,session-protocol,requirements-and-duplex-session,feature-roadmap}.md` 核对。
+
+#### `FB-07` 用户侧实时转写
+
+- **App 需求**：持续倾听期间需要带时间戳的用户侧转写，作为旁路抽取输入、实时字幕和 `I13` 归属依据（麦克风通道的话轮才算用户本人）。设计优先使用引擎自身输出，退路是系统本机转写。
+- **引擎现状**：`decision.text` 只含模型回应；收敛决策 #8 明确当前阶段不引入用户 ASR；`F1-4` 规划的同底座 ASR 与 `DuplexSession` 互斥租用，无法在通话中并行。
+- **外部证据**：Demo 中实时主模型边说话边写结构化记录，一句话带 3 个目标词时 5 次中有 4 次漏记或错挂；把记录移到转写旁路是本轮设计的前提。
+- **可验证标准**（**[待实测]**）：① 一句话结束到定稿转写可用 ≤ 1.5 s；② 中英桌面远场测试集的字错率不劣于 `SpeechAnalyzer` 基线；③ 开启后双工 `decision P95` 仍 ≤ 1 s 节拍，`rtf` 回退 ≤ 5%；④ 纯内存，不写盘。
+- **候选方案与裁决顺序**：先在 App 侧以 `SpeechAnalyzer` 流式转写测出质量、延迟与功耗基线（现有 `OfflineSpeechTranscriber` 只做录音后的离线转写，需扩展为按人声活动门控的内存 PCM 流式输入），这一步不需要改引擎；不达标时再评估 (a) 双工模型顺带输出用户转写（需模型侧支持，回流到 §4.1），或 (b) 复用 APM 编码特征的轻量转写头。`F1-4` 的同底座 ASR 因互斥租用不作为通话中方案。
+- **协议影响**：若走引擎方案，新增下行事件（如 `user_transcript{generation, unit_seq, epoch, partial|final, text, t0_ms, t1_ms}`），属线协议新增，先发引擎再随 pin bump 改 `OmniDuplexAdapter`。
+
+#### `FB-08` 注入事件的开口倾向与结果可观测
+
+- **App 需求**：到点提醒和回桌衔接由宿主确定性地先出卡片或通知，Omni 语音只是增强（[卡片先行](../../minicpm-design/docs/product/memory-agent-routing.md#03-结构化动作的承载旁路异步抽取与卡片先行)）；宿主注入只请求开口，绝不下达“只调用工具、不要说话”。
+- **引擎现状**：可经 `kind=4` 注入 `user_text`；`listen_prob_scale`（`[0, 8]`）是会话级参数，下次启动 LLM 时生效；有 `force_listen`，没有对应的“倾向开口”；`decision` 按单元可观测。
+- **外部证据**：Demo V5 中看门狗 5 s 内两次共注入 4 条“静默补卡、不要开口”事件，模型既没补卡也没说话，冷场 8–9 s；另一段同类注入成功，说明遵从是概率性的。
+- **诉求**：`kind=4` 单元增加限时开口倾向（如 `flags` 新位或单元级 `listen_prob_scale` 覆盖，在 N 个单元后自动失效，不强制开口、不影响后续单元），`decision` 携带触发它的输入 `id`，宿主可据此判断注入是否被响应。
+- **可验证标准**（**[待实测]**）：在固定注入测试集（到点提醒、回桌衔接各 ≥ 50 例）上，3 个单元内开口率显著高于当前基线（目标 ≥ 90%）；非注入单元的 Listen/Speak 分布无显著变化；未知 flag 被拒绝而不是被忽略。
+- **App 侧兜底**：无论引擎是否支持，卡片与通知都由宿主保证；本项只提高语音增强的命中率。
+
+#### `FB-09` 误打断后从截断处续写
+
+- **App 需求**：自动打断（笑声、跟读、附和）后，用户在几秒内没有说出实质内容时，「停下回应」原位短时变为「接着说」，点击或说“你继续”即让它接着说，不重复已播内容。
+- **引擎现状**：`interrupt` 递增 `epoch`；`ack_playback` 按 `floor(文本 token 数 × played_frames / 已交付帧数)` 保留前缀并补轮次结束标记；没有续写操作。
+- **外部证据**：Demo 中跟读打断后字幕停在残句 13 s；笑声重叠后模型僵住，测试者要说“you can finish”才恢复。
+- **诉求**：新增 `continue_reply(generation, epoch)`，只在打断后的短窗口内、且其后未接纳含实质语音的输入时可用：撤销合成的轮次结束标记，从保留前缀继续 Speak；超出条件时返回 `rejected`，由 App 恢复「停下回应」。`epoch` 语义不变（续写属于新代次输出）。
+- **可验证标准**（**[待实测]**）：续写首音 ≤ 当前 `first_pcm` 基线 + 300 ms；≥ 90% 用例重复已播内容 ≤ 2 个词；`KvInterleave.tla` 增加续写动作后模型检查与变异测试通过；C++ trace 回放覆盖“打断 → 续写 → 再打断”。
+- **过渡方案**：引擎未支持前，App 可注入“请接着刚才的话说完”，但这属于 `FB-08` 的注入类，命中率不可靠，仅作临时方案并在 UI 上照常定稿「已打断」。
+
+#### `FB-10` 持续倾听的长时低频视觉输入
+
+- **App 需求**：「持续倾听」开启桌前感知时，画面以低频进入常驻 Omni，可能连续数小时；在场/离开判断与人脸朝向由 App 侧 `Vision` 完成，不依赖引擎。
+- **引擎现状**：`VisionPolicy` 的 `throttled` 步长为 `2..30` 单元（最低约每 30 s 一帧），支持 `idle_unload_units`、发声期降频与 4 档压力；滑窗按整轮淘汰、保护 `system_preserve_length`，不区分画面与语音 token；`4096` 窗口约第 290 单元有 `~6.567 s` 重算停顿（`FB-03`）。
+- **诉求**：① 支持按时间而非单元计的更低频率（如每 20–60 s 一帧）；② 画面 token 优先淘汰或设置占比上限，避免挤掉近期语音与文字；③ 按帧上报实际 token 成本（缺失省略）；④ VPM 闲置卸载后重载耗时可观测。
+- **可验证标准**（**[待实测]**）：每 20 s 一帧、连续 2 小时持续倾听，无 OOM，KV 始终在高低水位内，画面 token 占比不超过配置上限，滑窗停顿不超过 `FB-03` 的裁决目标，`decision P95` ≤ 1 s。
+- **依赖**：与 `FB-03` / `P1-4` 的滑窗停顿消减同批推进；在此之前，App 先沿用实时会话视觉节奏与热/电降档阶梯（规格标 `[待定 / 随引擎滑窗能力演进]`）。
+
+#### `FB-11` 旁路抽取专才与常驻 Omni 并发
+
+- **App 需求**：每个话轮边界由 `MiniCPM5` 从用户侧转写中抽取结构化动作（一句话多件事逐条产出），抽取期间语音对话不能卡顿。
+- **引擎现状**：`DualEngineRuntimeRouter` 已声明 `supportsCoResidentSpecialists = true`，两个 Helper 独立进程；§3.1 的单进程实测显示 `MiniCPM5` 回合末释放 `1,320 MiB` Metal 驻留，但真实 `MiniCPM-o 4.5` 权重与专才的联合并发长稳压测仍为 **[待实测]**；TurnBased JSON-lines 协议没有受约束结构化输出。
+- **诉求**：① TurnBased Helper 提供低优先级或分段让步的解码模式，与双工 Helper 并发时优先保障双工节拍；② 请求可携带 GBNF 或 JSON Schema 约束（`llama.cpp` 已有语法约束采样），输出保证可解析；③ 抽取完成后照常 park 专家内存。
+- **可验证标准**（**[待实测]**）：真实 Omni 权重持续倾听中每 10 s 触发一次 ≤ 300 token 的抽取，连续 1 小时：双工 `decision P95` ≤ 1 s、`rtf` < 1、无可闻断音；单次抽取 ≤ 2 s；约束输出 100% 可解析；双 Helper 合计 `phys_footprint` 在 32 GiB 预算内留有余量。
+- **协议影响**：TurnBased 协议新增约束字段与优先级字段，先在 `omni-duplex/macos/TurnBasedHelper` 发布，再随 pin bump 更新 `TurnBasedHelperHost.swift`。
+
+#### `FB-12` `decision` 携带开口概率（低优先）
+
+- **App 需求**：「正在想…」只在预期会有回应时显示，超时未开口要静默回到「聆听中」；超时时长需要依据数据校准，诊断时也需要知道模型为何没开口。
+- **引擎现状**：`decision` 只有 Listen/Speak 结果与 `listen_prob_scale` 作用后的决策。
+- **诉求**：`decision.metrics` 可选携带本单元的开口概率（缺失时省略，不补 `0`）。
+- **可验证标准**：字段只在真实计算时出现；开启前后决策分布与 `decision P95` 无变化。App 侧先只用 App VAD 结束点加连续 Listen 单元数实现超时，本项不阻塞。

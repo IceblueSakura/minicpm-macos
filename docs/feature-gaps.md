@@ -102,5 +102,20 @@
 **剩余阶段**：
 
 - 阶段 5：实时通话陪伴态波形收窄居中并加入轻微呼吸起伏（遵循「减弱动态效果」），修正 HUD 提示句换行。
-- 阶段 6：按中性书面准则整理全部中文文案，再抽取到各 package 的 xcstrings（`bundle: .module`，以 `.stringsdata` 检查漏词），补齐英文并上线「界面语言」选择。
+- 阶段 6：按 `copy-i18n.md` 的文案倾向整理全部中文文案（系统状态默认平实，陪伴时刻可更自然；规范以引导为主，改得更好的措辞回写规范），再抽取到各 package 的 xcstrings（`bundle: .module`，以 `.stringsdata` 检查漏词），补齐英文并上线「界面语言」选择。
 - 阶段 7：用 `-preview-scenario` 按命名规范重拍 `minicpm-design/renders/` 基线并更新走查记录。
+
+## 6. 交互规格调整带来的新缺口（2026-12-12，待排期）
+
+来源：`minicpm-design` 本轮依据课堂 Demo 录屏复盘的交互调整；引擎侧诉求见 [反馈台账 `FB-07`–`FB-12`](integration-and-roadmap.md#43-fb-07fb-12-详细需求说明2026-12-12-交互规格调整)。以下均未实现，里程碑归属待排期。
+
+| 缺口项 | 规格要点 | 相关文件 / 符号 | 下一步补全依赖 |
+|---|---|---|---|
+| **旁路抽取与卡片先行** | 主实时模型只负责对话；提醒、延后/完成、偏好与伴随流条目在话轮边界由 `MiniCPM5` 从用户侧转写异步抽取，以卡片为准（口头确认与点击等效）；到点与回桌先出卡片，Omni 语音为增强，离开桌前或锁屏走系统通知；抽取不可用时如实说“未能记下” | `ReminderEngine.swift`、`DuplexSessionStore.swift`、`DualEngineRuntimeRouter.swift`、`TurnBasedSpecialistAdapter.swift`、`EventKitReminderSync.swift`、`PreferenceInlineStrip` | 用户侧转写（`FB-07` 先以 `SpeechAnalyzer` 流式退路实现）；并发与结构化输出（`FB-11`）；注入开口倾向（`FB-08`，非阻塞） |
+| **`I13` 用户侧事实归属** | 只有用户本人话轮能产生提醒、偏好、回溯依据与完成状态；模型输出与系统音不产生；归属不确定只出待确认卡；以实际记录为准 | `DuplexSessionStore.swift`、`ReminderEngine.swift`、`MiniCPMDuplexCore` 测试 | Core 内建模归属来源（麦克风 / 系统音 / 模型输出）并补 Swift Testing；Spike 5 的 TLA+ 模型纳入 `I13` |
+| **桌前感知（摄像头）** | 默认关、任意档位可开，开启即 `L1` 亮朱砂并标 `摄像头`；App 侧 `Vision` 判断在桌前 / 离开与人脸朝向；「持续倾听」档画面低频送入 Omni；帧纯内存 | `Packages/MiniCPMMacMedia`（新增摄像头采集）、`HardwareCaptureTruth`、`LiveSessionSettings.swift`、`PrivacyAndSecuritySettings.swift` | 先补 §4「摄像头实时采集」；长时低频送帧依赖 `FB-10`，此前沿用实时会话视觉节奏 |
+| **离开桌前软状态** | 只停开口与主动提醒、继续按档倾听，回到桌前自动恢复，有错过事项才衔接；不属于 `L2` 硬刹车（锁屏回来仍按 `L2`） | `PresenceModels.swift`、`MacWorkspaceController.swift`、`MacSystemLifecycleMonitor.swift`（`AwayReturnSummary`） | 桌前感知信号接入；未开启桌前感知时仅由锁屏/休眠触发（现有链路扩展） |
+| **对话活跃窗口、「正在想…」与「接着说」** | 活跃窗口内显示「对话中」；预期回应时说完到开口之间显示「正在想…」，超时静默回到「聆听中」；自动打断后「停下回应」原位短时变为「接着说」，截断回应定稿标「已打断」 | `LiveControlsBar.swift`、`CompanionHUDView`、`LiveConversationTimeline.swift`、`LiveModels.swift` | 「正在想…」可先用 App VAD 结束点实现（`FB-12` 非阻塞）；「接着说」依赖 `FB-09`，此前可用注入过渡 |
+| **关注说明（场景人设）** | 场景人设的「主动提醒偏好」含自然语言关注说明与默认模板（久坐与疲惫、手势与实物），口头追加需确认；积极搭话档据此主动开口 | `VoiceAndPersonaSettings.swift`、`PersonaPresetItem`（`MiniCPMApp.swift`） | 人设结构增加字段并随导出导入；注入方式与 `FB-08` 一致（只请求开口） |
+| **浮层终态** | 由对话拉起的卡片可用语音确认或关闭；处理后、话题转走或超时后收起；等待占位超时进入失败态并给出下一步 | `ReviewCardComponents.swift`、`ActionTraceGroupView`、`LiveHandoffSuggestionBar` | 统一卡片生命周期模型（Core）与超时 **[待实测]** |
+| **本机说话人 / 面容识别研究（Spike）** | 达标前只作 `I13` 归属的辅助线索 | 新 Spike（`Packages/MiniCPMMacMedia` 或独立探针） | 以真实书桌远场、短句、外放干扰录音评估开源说话人嵌入模型（CoreML）的误识率；达标后再开放可选录入 |
