@@ -315,6 +315,7 @@ public struct AppLockOverlayView: View {
 /// Pre-permission plain-language explanation modal shown before invoking macOS TCC dialogs.
 public struct PermissionPrePromptSheet: View {
     public enum PermissionKind: String, CaseIterable, Identifiable, Sendable {
+        case camera = "摄像头"
         case accessibility = "辅助功能"
         case screenRecording = "屏幕录制"
         case photos = "照片图库"
@@ -324,6 +325,7 @@ public struct PermissionPrePromptSheet: View {
 
         var icon: String {
             switch self {
+            case .camera: "camera.fill"
             case .accessibility: "macwindow.on.rectangle"
             case .screenRecording: "rectangle.inset.filled.and.person.filled"
             case .photos: "photo.on.rectangle.angled"
@@ -333,6 +335,8 @@ public struct PermissionPrePromptSheet: View {
 
         var explanation: String {
             switch self {
+            case .camera:
+                "开启后，它会通过摄像头判断你是否在桌前，并在持续倾听时看到画面。画面只在这台 Mac 上处理，不保存；开启期间会显示摄像头采集提示。"
             case .accessibility:
                 "开启后，它可以在你需要时读取当前窗口的文字，并自动跳过密码框。内容只在这台 Mac 上处理。"
             case .screenRecording:
@@ -346,6 +350,7 @@ public struct PermissionPrePromptSheet: View {
 
         var settingsAnchor: String {
             switch self {
+            case .camera: "Privacy_Camera"
             case .accessibility: "Privacy_Accessibility"
             case .screenRecording: "Privacy_ScreenCapture"
             case .photos: "Privacy_Photos"

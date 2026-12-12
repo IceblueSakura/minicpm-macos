@@ -25,7 +25,7 @@ final class MacSystemLifecycleMonitor {
     var preventDisplaySleep = true {
         didSet { applySleepAssertion() }
     }
-    var onTriggeredReminders: (@MainActor ([ReminderItem]) -> Void)?
+    var onTriggeredReminders: (@MainActor ([DueReminderDelivery]) -> Void)?
     var onAwayReturn: (@MainActor (AwayReturnSummary) -> Void)?
 
     private var workspaceObservers: [NSObjectProtocol] = []
@@ -227,11 +227,11 @@ final class MacSystemLifecycleMonitor {
 
                 self.syncSleepAssertion(for: store)
 
-                // 1. Evaluate due reminders (Core politely defers during active speech/meetings).
-                let triggered = store.evaluateDueReminders()
-                if !triggered.isEmpty {
+                // 1. Evaluate due reminders with deterministic card-first vs away/locked system-notification routing.
+                let deliveries = store.evaluateDueRemindersWithDelivery()
+                if !deliveries.isEmpty {
                     self.reminderSync?.reconcileLocalNotifications(items: store.reminders.items)
-                    self.onTriggeredReminders?(triggered)
+                    self.onTriggeredReminders?(deliveries)
                 }
 
                 // 2. Presence-aware idle unified-memory auto-unload (never unloads plugged-in `.continuousAmbient`).

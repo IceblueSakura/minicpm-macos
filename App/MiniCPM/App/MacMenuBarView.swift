@@ -16,7 +16,13 @@ struct MacMenuBarView: View {
     let workspace: MacWorkspaceController
 
     private var statusSummary: String {
+        if store.deskPresence.isAway {
+            return "离开桌前"
+        }
         if store.hardwareCapture.isAnyCapturing {
+            if !store.hardwareCapture.micCapturing && store.hardwareCapture.cameraSending {
+                return "桌前感知中"
+            }
             return store.liveSessionKind == .ambientListening ? "持续倾听中" : "实时通话中"
         }
         if store.isYieldedForAudioContention {

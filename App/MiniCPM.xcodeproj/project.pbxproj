@@ -215,6 +215,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Sidelamp;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_NSCameraUsageDescription = "开启桌前感知或实时画面识别时使用摄像头，画面只在这台 Mac 上处理，默认不保存。";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "用于实时语音对话，声音只在这台 Mac 上处理。";
 				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "用于将长期或周期提醒同步至 Apple 提醒事项，并在离开 Mac 时继续兜底提醒。";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -248,6 +249,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Sidelamp;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_NSCameraUsageDescription = "开启桌前感知或实时画面识别时使用摄像头，画面只在这台 Mac 上处理，默认不保存。";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "用于实时语音对话，声音只在这台 Mac 上处理。";
 				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "用于将长期或周期提醒同步至 Apple 提醒事项，并在离开 Mac 时继续兜底提醒。";
 				LD_RUNPATH_SEARCH_PATHS = (

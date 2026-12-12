@@ -76,10 +76,12 @@ public final class MacAudioHost: MediaHost {
     public var onWaveSample: (@MainActor (WaveLevelSample) -> Void)?
     public var onCapturedAudioUnit: (@MainActor (Data) -> Void)?
     public var onPlayedFramesAdvanced: (@MainActor (UInt64, UInt64, UInt64) -> Void)?
+    public var onDeskPresenceObservation: (@MainActor (DeskPresenceObservation) -> Void)?
 
     private let recorder: DualTrackRecorder
     private let backend: any AudioCaptureBackend
     private let contentionMonitor: AudioContentionMonitor
+    private let cameraSensor: MacCameraPresenceSensor
     private var graph: (any AudioCaptureGraphHandle)?
     private var meter: Task<Void, Never>?
     private var captureGeneration: UInt64 = 0
@@ -133,7 +135,8 @@ public final class MacAudioHost: MediaHost {
         trackRetentionPolicy: AudioTrackRetentionPolicy = .all,
         backend: any AudioCaptureBackend,
         contentionProvider: (any AudioContentionSnapshotProviding)? = nil,
-        contentionPolicy: AudioContentionPolicy = .default
+        contentionPolicy: AudioContentionPolicy = .default,
+        cameraSensor: MacCameraPresenceSensor? = nil
     ) {
         self.backend = backend
         self.recorder = DualTrackRecorder(baseDirectory: recordingsDirectory, conversationsDirectory: conversationsDirectory)
@@ -141,6 +144,7 @@ public final class MacAudioHost: MediaHost {
         self.activeRetentionPolicy = trackRetentionPolicy
         self.ambientBuffer = AmbientAudioRingBuffer(duration: ambientBufferDuration)
         self.contentionMonitor = AudioContentionMonitor(provider: contentionProvider, policy: contentionPolicy)
+        self.cameraSensor = cameraSensor ?? MacCameraPresenceSensor()
 
         let route = backend.currentDefaultOutput().route
         self.currentOutputRoute = route
@@ -153,6 +157,13 @@ public final class MacAudioHost: MediaHost {
             self?.handleContentionStateChanged(state)
         }
         _ = self.contentionMonitor.startObserving()
+
+        self.cameraSensor.onCaptureStateChanged = { [weak self] _ in
+            self?.updateCaptureTruth()
+        }
+        self.cameraSensor.onObservation = { [weak self] observation in
+            self?.onDeskPresenceObservation?(observation)
+        }
     }
 
     private func refreshRoute() { applyRoute(backend.currentDefaultOutput().route) }
@@ -317,14 +328,17 @@ public final class MacAudioHost: MediaHost {
         ambientBuffer.clear()
         switch reason {
         case .screenLocked, .appLocked, .sessionPaused:
+            cameraSensor.stop()
             pauseAudioCapture()
         case .sessionStopped:
+            cameraSensor.stop()
             stopAudioCapture()
         case .temporarySessionEntered, .temporarySessionExited:
             if isTemporary || reason == .temporarySessionExited {
                 stopAudioCapture()
             }
         case .audioContention:
+            cameraSensor.stop()
             yieldAmbientForContention()
         case .manual:
             break
@@ -450,6 +464,16 @@ public final class MacAudioHost: MediaHost {
         return recorder.finalize()
     }
 
+    public func startCameraPresenceSensing(deviceUniqueID: String? = nil) throws {
+        try cameraSensor.start(deviceUniqueID: deviceUniqueID)
+        updateCaptureTruth()
+    }
+
+    public func stopCameraPresenceSensing() {
+        cameraSensor.stop()
+        updateCaptureTruth()
+    }
+
     public func reclaimRecording(_ ref: DualTrackRecordingRef) { recorder.reclaim(ref) }
 
     /// Synchronously drains one meter cycle from the active capture graph (used by unit tests).
@@ -467,8 +491,10 @@ public final class MacAudioHost: MediaHost {
             micAuthorized = status == .authorized
         }
         let micCapturing = graph?.isRunning == true && !isMicMuted && !isYieldedForContention && micAuthorized
-        guard captureTruth.micCapturing != micCapturing else { return }
+        let cameraSending = cameraSensor.isCapturing
+        guard captureTruth.micCapturing != micCapturing || captureTruth.cameraSending != cameraSending else { return }
         captureTruth.micCapturing = micCapturing
+        captureTruth.cameraSending = cameraSending
         if !micCapturing { lastUserLevel = 0 }
         onCaptureTruthChanged?(captureTruth)
     }
@@ -503,6 +529,7 @@ public final class MacAudioHost: MediaHost {
     isolated deinit {
         meter?.cancel()
         graph?.stop()
+        cameraSensor.stop()
         backend.stopRouteObserving()
         contentionMonitor.stopObserving()
         ambientBuffer.clear()

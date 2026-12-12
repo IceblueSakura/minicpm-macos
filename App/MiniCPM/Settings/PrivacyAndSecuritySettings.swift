@@ -34,6 +34,7 @@ struct PrivacyAndSecuritySettingsPage: View {
     /// Read-only TCC status queries (never prompt). Capabilities without shipped features stay "暂未开放".
     private struct PermissionSnapshot {
         var microphone: PermissionBadge = .notRequested
+        var camera: PermissionBadge = .notRequested
         var screen: PermissionBadge = .notRequested
         var accessibility: PermissionBadge = .notRequested
         var speech: PermissionBadge = .notRequested
@@ -60,6 +61,7 @@ struct PrivacyAndSecuritySettingsPage: View {
             }
             return PermissionSnapshot(
                 microphone: badge(AVCaptureDevice.authorizationStatus(for: .audio)),
+                camera: badge(AVCaptureDevice.authorizationStatus(for: .video)),
                 screen: CGPreflightScreenCaptureAccess() ? .granted : .notRequested,
                 accessibility: AXIsProcessTrusted() ? .granted : .notRequested,
                 speech: speech,
@@ -169,7 +171,7 @@ struct PrivacyAndSecuritySettingsPage: View {
                 permissionRow(title: "麦克风", detail: "用于实时语音对话与持续倾听。", status: permissions.microphone, anchor: "Privacy_Microphone", previewKind: nil)
                 permissionRow(title: "屏幕与系统音频录制", detail: "用于截取屏幕给 Sidelamp 看或主动开启系统共听。", status: permissions.screen, anchor: "Privacy_ScreenCapture", previewKind: .screenRecording)
                 permissionRow(title: "提醒事项", detail: "仅用于将长期与周期提醒同步到 Apple 提醒事项。", status: permissions.reminders, anchor: "Privacy_Reminders", previewKind: .calendarReminders)
-                permissionRow(title: "摄像头", detail: "用于实时画面识别。", status: .unavailable, anchor: "Privacy_Camera", previewKind: nil)
+                permissionRow(title: "摄像头", detail: "用于桌前感知与实时画面识别，画面只在这台 Mac 上处理，不保存。", status: permissions.camera, anchor: "Privacy_Camera", previewKind: .camera)
                 permissionRow(title: "语音识别", detail: "用于系统离线语音转文字。", status: permissions.speech, anchor: "Privacy_SpeechRecognition", previewKind: nil)
                 permissionRow(title: "辅助功能", detail: "仅在你触发时读取普通窗口文字，自动跳过密码框。", status: permissions.accessibility, anchor: "Privacy_Accessibility", previewKind: .accessibility)
                 permissionRow(title: "照片", detail: "用于找图与相册整理预览，照片不会上传。", status: .unavailable, anchor: "Privacy_Photos", previewKind: .photos)

@@ -61,6 +61,19 @@ struct PreviewFixtureTests {
         #expect(store.turnState == .listening)
     }
 
+    @Test func deskAwayShowsCameraL1AndSoftAwayState() async {
+        let store = await seeded(.deskAway)
+        #expect(store.presenceSensingEnabled)
+        #expect(store.hardwareCapture.cameraSending)
+        #expect(store.deskPresence.isAway)
+        #expect(store.turnState == .away)
+    }
+
+    @Test func dueReminderSurfacesCardFirstOverlay() async {
+        let store = await seeded(.dueReminder)
+        #expect(store.activeDueReminderOverlays.count == 1)
+    }
+
     @Test func liveSessionIsActive() async {
         let store = await seeded(.live)
         #expect(store.lifecycle == .active)

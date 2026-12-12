@@ -1,5 +1,7 @@
+import AppKit
 import MiniCPMDesign
 import MiniCPMDuplexCore
+import MiniCPMMacMedia
 import SwiftUI
 
 struct LiveSessionSettingsPage: View {
@@ -8,6 +10,11 @@ struct LiveSessionSettingsPage: View {
     let store: DuplexSessionStore
     let companion: MacCompanionPanelController
     let workspace: MacWorkspaceController
+
+    @State private var cameraDevices: [MediaDeviceDescriptor] = []
+    @State private var defaultInputName = "跟随系统默认"
+    @State private var defaultOutputName = "跟随系统默认"
+    @State private var presenceSensingError: String?
 
     private static let idleOptions: [(label: String, seconds: Int)] = [
         ("5 分钟", 300),
@@ -117,6 +124,86 @@ struct LiveSessionSettingsPage: View {
             }
 
             Section {
+                Toggle("桌前感知（摄像头）", isOn: Binding(
+                    get: { store.presenceSensingEnabled },
+                    set: { enabled in
+                        presenceSensingError = nil
+                        do {
+                            try store.setPresenceSensingEnabled(enabled, deviceUniqueID: prefs.preferredCameraDeviceID)
+                            prefs.presenceSensingEnabled = store.presenceSensingEnabled
+                        } catch {
+                            prefs.presenceSensingEnabled = store.presenceSensingEnabled
+                            presenceSensingError = error.localizedDescription
+                        }
+                    }
+                ))
+                .disabled(store.isAppLocked || store.isScreenLocked || store.currentPressure == .critical)
+
+                if store.presenceSensingEnabled {
+                    LabeledContent("当前桌前状态") {
+                        HStack(spacing: 6) {
+                            if store.hardwareCapture.cameraSending {
+                                StatusDot(theme.cinnabar)
+                            }
+                            Text(deskStatusSummary)
+                                .font(.caption)
+                                .foregroundStyle(store.deskPresence.isAway ? theme.jade : .secondary)
+                        }
+                    }
+                }
+
+                if let error = presenceSensingError {
+                    HStack(spacing: 8) {
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(theme.amber)
+                        Spacer()
+                        Button("系统设置") {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+
+                Picker("摄像头", selection: Binding(
+                    get: { prefs.preferredCameraDeviceID },
+                    set: { next in
+                        prefs.preferredCameraDeviceID = next
+                        presenceSensingError = nil
+                        do {
+                            try store.selectCameraDevice(next)
+                        } catch {
+                            presenceSensingError = error.localizedDescription
+                        }
+                    }
+                )) {
+                    Text("跟随系统默认").tag("")
+                    ForEach(cameraDevices) { device in
+                        Text(device.isDefault ? "\(device.name)（默认）" : device.name).tag(device.id)
+                    }
+                }
+
+                LabeledContent("麦克风") {
+                    Text("\(defaultInputName) · 跟随系统默认")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                LabeledContent("扬声器") {
+                    Text("\(defaultOutputName) · 跟随系统默认")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("桌前感知与设备")
+            } footer: {
+                Text("开启后，它会通过摄像头判断你是否在桌前，并在持续倾听时看到画面。画面只在这台 Mac 上处理，不保存；开启期间会显示摄像头采集提示。锁屏、会议退让或过热保护时会自动停止采集。")
+            }
+
+            Section {
                 Picker("倾听方式", selection: $prefs.liveListenMode) {
                     Text(RuntimeCopy.liveListenModeTitle(pushToTalk: false)).tag("freeTalk")
                     Text(RuntimeCopy.liveListenModeTitle(pushToTalk: true)).tag("pushToListen")
@@ -165,9 +252,31 @@ struct LiveSessionSettingsPage: View {
             }
         }
         .formStyle(.grouped)
+        .task { refreshDevices() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshDevices()
+        }
         .onChange(of: prefs.autoYieldOnMeetingContention) { _, enabled in
             workspace.syncAutoYieldOnContention(enabled)
         }
+    }
+
+    private var deskStatusSummary: String {
+        if store.deskPresence.isAway {
+            return "离开桌前（回到桌前自动恢复）"
+        }
+        switch store.faceOrientation {
+        case .facingScreen: return "在桌前 · 面向屏幕"
+        case .turnedAway: return "在桌前 · 未面向屏幕"
+        case .unknown: return store.hardwareCapture.cameraSending ? "在桌前 · 感知中" : "已暂停感知"
+        }
+    }
+
+    private func refreshDevices() {
+        cameraDevices = MediaDeviceCatalog.cameraDevices()
+        defaultInputName = MediaDeviceCatalog.audioInputDevices().first(where: \.isDefault)?.name ?? "系统默认"
+        let output = CoreAudioRouteInspector.currentDefaultOutput()
+        defaultOutputName = output.name == "Unknown" ? "系统默认" : output.name
     }
 
     private func applyPresenceMode(_ mode: PresenceMode) {

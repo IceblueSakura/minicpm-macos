@@ -250,6 +250,15 @@ struct SidelampDuplexUITests {
         // Standby: zero L1 channels.
         #expect(CompanionHUDView.activeCaptureChannels(for: store).isEmpty)
 
+        // Standby + camera presence sensing -> L1 reports [.camera] honestly.
+        try store.setPresenceSensingEnabled(true)
+        media.captureTruth.cameraSending = true
+        media.onCaptureTruthChanged?(media.captureTruth)
+        #expect(CompanionHUDView.activeCaptureChannels(for: store) == [.camera])
+        try store.setPresenceSensingEnabled(false)
+        media.captureTruth.cameraSending = false
+        media.onCaptureTruthChanged?(media.captureTruth)
+
         // Continuous ambient with active mic + system audio capture -> reports both cleanly.
         store.setPresenceMode(.continuousAmbient)
         media.captureTruth = HardwareCaptureTruth(micCapturing: true, screenSending: false, cameraSending: false, systemAudioCapturing: true)

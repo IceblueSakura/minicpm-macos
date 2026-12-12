@@ -47,6 +47,7 @@ public enum RuntimeCopy {
         case .overlap: "已打断"
         case .paused: "已暂停"
         case .restarting: "正在重启"
+        case .away: "离开桌前"
         }
     }
 

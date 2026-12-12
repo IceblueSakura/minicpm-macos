@@ -68,11 +68,17 @@ public final class PreviewMediaHost: MediaHost {
     public var onWaveSample: (@MainActor (WaveLevelSample) -> Void)?
     public var onCapturedAudioUnit: (@MainActor (Data) -> Void)?
     public var onPlayedFramesAdvanced: (@MainActor (_ unitSeq: UInt64, _ epoch: UInt64, _ playedFrames: UInt64) -> Void)?
+    public var onDeskPresenceObservation: (@MainActor (DeskPresenceObservation) -> Void)?
 
     public init() {}
 
     private func setMic(_ on: Bool) {
         captureTruth.micCapturing = on
+        onCaptureTruthChanged?(captureTruth)
+    }
+
+    private func setCamera(_ on: Bool) {
+        captureTruth.cameraSending = on
         onCaptureTruthChanged?(captureTruth)
     }
 
@@ -85,6 +91,8 @@ public final class PreviewMediaHost: MediaHost {
     public func flushPlaybackImmediately() {}
     public func finalizeRecording() -> DualTrackRecordingRef? { nil }
     public func reclaimRecording(_ ref: DualTrackRecordingRef) {}
+    public func startCameraPresenceSensing(deviceUniqueID: String?) throws { setCamera(true) }
+    public func stopCameraPresenceSensing() { setCamera(false) }
 }
 
 /// Named product states a preview can start from.
@@ -101,6 +109,10 @@ public enum PreviewScenario: String, CaseIterable, Identifiable, Sendable {
     case live
     /// Continuous ambient listening right after the companion answered: the 对话中 window is open.
     case ambientConversation
+    /// Continuous ambient listening with camera presence sensing active and user temporarily away from desk.
+    case deskAway
+    /// Ready state with a deterministic card-first due reminder active in the HUD and Today stream.
+    case dueReminder
 
     public var id: String { rawValue }
 }
@@ -151,6 +163,23 @@ public enum PreviewFixtures {
             try? await store.startAmbientListeningSession()
             runtime.emit(.decision(kind: .speak, text: "在的，你说。", kv: nil, metrics: nil))
             runtime.emit(.decision(kind: .listen, text: "", kv: nil, metrics: nil))
+        case .deskAway:
+            try? await store.startAmbientListeningSession()
+            try? store.setPresenceSensingEnabled(true)
+            let now = Date.now
+            store.applyDeskPresenceObservation(DeskPresenceObservation(personDetected: false, observedAt: now.addingTimeInterval(-30)))
+            store.applyDeskPresenceObservation(DeskPresenceObservation(personDetected: false, observedAt: now))
+        case .dueReminder:
+            let now = Date.now
+            _ = try? await store.scheduleReminder(
+                title: "看构建结果",
+                contextSnippet: "刚才说 5 分钟后提醒",
+                tier: .shortContextual,
+                fireAt: now.addingTimeInterval(-5),
+                conversationID: store.ambientStreamID,
+                now: now.addingTimeInterval(-300)
+            )
+            _ = store.evaluateDueRemindersWithDelivery(now: now)
         }
     }
 

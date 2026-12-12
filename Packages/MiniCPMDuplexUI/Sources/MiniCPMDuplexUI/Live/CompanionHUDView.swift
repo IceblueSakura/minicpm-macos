@@ -67,6 +67,7 @@ public struct CompanionHUDView: View {
 
     private var idleStatusText: String {
         if store.requiresManualPresenceResume { return "需手动继续" }
+        if store.deskPresence.isAway { return "离开桌前" }
         if store.isYieldedForAudioContention { return "已退让静音" }
         if case .loaded = store.bundleState { return RuntimeCopy.presenceModeTitle(store.presenceMode) }
         return RuntimeCopy.readiness(store.bundleState)
@@ -75,12 +76,14 @@ public struct CompanionHUDView: View {
     private var collapsedPresenceTitle: String {
         if store.pushToTalk.isActive { return "按住说话" }
         if store.requiresManualPresenceResume { return "已暂停" }
+        if store.deskPresence.isAway { return "离开桌前" }
         if store.isYieldedForAudioContention { return "已退让静音" }
         return RuntimeCopy.presenceModeTitle(store.presenceMode)
     }
 
     private var presenceDotColor: Color {
         if store.requiresManualPresenceResume { return theme.amber }
+        if store.deskPresence.isAway { return theme.jade.opacity(0.55) }
         if store.isYieldedForAudioContention { return theme.ink3 }
         switch store.presenceMode {
         case .continuousAmbient, .wake:
@@ -155,6 +158,16 @@ public struct CompanionHUDView: View {
                 .help(store.presenceMode == .standby ? "恢复\(RuntimeCopy.presenceModeTitle(modeBeforeQuickMute))" : "一键静音（切至静默待命）")
             }
 
+            if !store.activeDueReminderOverlays.isEmpty {
+                Button {
+                    isExpanded = true
+                } label: {
+                    Label("提醒到点", systemImage: "bell.badge.fill")
+                }
+                .minicpmProminentPill(background: theme.amber, foreground: theme.onJade)
+                .help("展开查看并处理到点提醒")
+            }
+
             Button("打开主对话窗", systemImage: "arrow.up.left.and.arrow.down.right", action: onOpenMainWindow)
                 .minicpmIconButton()
                 .help("打开主对话窗")
@@ -201,11 +214,17 @@ public struct CompanionHUDView: View {
                 } else if let prompt = store.pendingAmbientReturnPrompt {
                     ambientReturnPromptRow(prompt)
                 }
+                if let dueCard = store.activeDueReminderOverlays.first {
+                    dueReminderCardRow(dueCard)
+                }
                 subtitleSlot
                 liveControlsRow.drivesStackWidth()
             } else {
                 idleHeader.drivesStackWidth()
                 presenceControlsRow.drivesStackWidth()
+                if let dueCard = store.activeDueReminderOverlays.first {
+                    dueReminderCardRow(dueCard)
+                }
                 if store.requiresManualPresenceResume {
                     hardBrakeResumeRow
                 } else if let prompt = store.pendingAmbientReturnPrompt {
@@ -288,6 +307,46 @@ public struct CompanionHUDView: View {
             .disabled(isPresenceBlocked || store.requiresManualPresenceResume)
             .help(store.presenceMode == .standby ? "恢复\(RuntimeCopy.presenceModeTitle(modeBeforeQuickMute))" : "一键静音（切至静默待命）")
         }
+    }
+
+    private func dueReminderCardRow(_ card: ConversationOverlayCard) -> some View {
+        let title: String = if case .dueReminder(_, let t) = card.kind { t } else { card.kind.headline }
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "bell.badge.fill")
+                    .font(.caption)
+                    .foregroundStyle(theme.amber)
+                Text("提醒到点：\(title)")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 6) {
+                Button("延后 10 分钟") {
+                    runHUDAction { try await store.snoozeDueReminderOverlay(id: card.id) }
+                }
+                .minicpmSecondaryPill()
+                Button("完成") {
+                    runHUDAction { try await store.confirmOverlay(id: card.id) }
+                }
+                .minicpmProminentPill()
+                Button("取消提醒") {
+                    runHUDAction {
+                        if case .dueReminder(let reminderID, _) = card.kind {
+                            await store.reminders.cancelReminder(id: reminderID)
+                        }
+                        store.dismissOverlay(id: card.id)
+                    }
+                }
+                .minicpmTextAction(theme.ink3)
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(theme.amberSoft.opacity(0.9), in: .rect(cornerRadius: 10, style: .continuous))
+        .accessibilityHint("也可以直接口头说“完成”或“延后 10 分钟”")
     }
 
     private var hardBrakeResumeRow: some View {
@@ -548,6 +607,18 @@ public struct CompanionHUDView: View {
 #Preview("HUD · 持续倾听 · 对话中", traits: .sizeThatFitsLayout) {
     @Previewable @State var expanded = true
     PreviewStage(.ambientConversation) { CompanionHUDView(store: $0, isExpanded: $expanded, onOpenMainWindow: {}) }
+        .padding()
+}
+
+#Preview("HUD · 离开桌前（桌前感知）", traits: .sizeThatFitsLayout) {
+    @Previewable @State var expanded = true
+    PreviewStage(.deskAway) { CompanionHUDView(store: $0, isExpanded: $expanded, onOpenMainWindow: {}) }
+        .padding()
+}
+
+#Preview("HUD · 到点提醒卡", traits: .sizeThatFitsLayout) {
+    @Previewable @State var expanded = true
+    PreviewStage(.dueReminder) { CompanionHUDView(store: $0, isExpanded: $expanded, onOpenMainWindow: {}) }
         .padding()
 }
 

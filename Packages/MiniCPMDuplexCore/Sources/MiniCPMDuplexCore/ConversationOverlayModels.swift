@@ -152,6 +152,8 @@ public enum ConversationOverlayKind: Codable, Sendable, Equatable {
     case reminderProposal(title: String, fireAt: Date, tier: ReminderTier, contextSnippet: String?)
     /// Oral addition to persona attention notes ("以后看到我……就……", requires user confirmation).
     case attentionNoteProposal(note: String)
+    /// Uncertain user-preference candidate (`I13`: requires explicit confirmation before saving).
+    case preferenceProposal(text: String)
     /// Due reminder surfaced as a card-first overlay.
     case dueReminder(reminderID: UUID, title: String)
     /// Waiting placeholder that must reach completion or timeout failure.
@@ -161,7 +163,7 @@ public enum ConversationOverlayKind: Codable, Sendable, Equatable {
 
     public var category: ConversationOverlayCategory {
         switch self {
-        case .liveHandoff, .reminderProposal, .attentionNoteProposal, .dueReminder:
+        case .liveHandoff, .reminderProposal, .attentionNoteProposal, .preferenceProposal, .dueReminder:
             .confirmation
         case .waitingTask:
             .waiting
@@ -180,6 +182,8 @@ public enum ConversationOverlayKind: Codable, Sendable, Equatable {
             return "是否在 \(clock) 提醒：\(title)？"
         case .attentionNoteProposal(let note):
             return "新增主动开口条件：“\(note)”"
+        case .preferenceProposal(let text):
+            return "是否记住这条偏好：“\(text)”？"
         case .dueReminder(_, let title):
             return "提醒到点：\(title)"
         case .waitingTask(let title, _):
@@ -194,6 +198,7 @@ public enum ConversationOverlayKind: Codable, Sendable, Equatable {
         case .liveHandoff: "转交处理"
         case .reminderProposal: "设好提醒"
         case .attentionNoteProposal: "添加"
+        case .preferenceProposal: "记住"
         case .dueReminder: "完成"
         case .waitingTask, .informationalNotice: nil
         }
@@ -202,7 +207,7 @@ public enum ConversationOverlayKind: Codable, Sendable, Equatable {
     public var secondaryActionTitle: String {
         switch self {
         case .liveHandoff: "继续聊"
-        case .reminderProposal, .attentionNoteProposal: "不用"
+        case .reminderProposal, .attentionNoteProposal, .preferenceProposal: "不用"
         case .dueReminder: "取消提醒"
         case .waitingTask: "停止等待"
         case .informationalNotice: "知道了"
@@ -301,6 +306,15 @@ public final class ConversationOverlayController {
     /// Currently visible cards (active, waiting, or failed) for a conversation.
     public func visibleCards(for conversationID: UUID) -> [ConversationOverlayCard] {
         cards.filter { $0.conversationID == conversationID && $0.state.isVisible }
+    }
+
+    /// Active due-reminder cards across all conversations (card-first HUD delivery).
+    public var activeDueReminderCards: [ConversationOverlayCard] {
+        cards.filter { card in
+            guard card.state == .active else { return false }
+            if case .dueReminder = card.kind { return true }
+            return false
+        }
     }
 
     /// Top-most active live handoff suggestion for a conversation, if any.
@@ -429,6 +443,8 @@ public final class ConversationOverlayController {
         case (.dueReminder(let a, _), .dueReminder(let b, _)):
             a == b
         case (.attentionNoteProposal(let a), .attentionNoteProposal(let b)):
+            a == b
+        case (.preferenceProposal(let a), .preferenceProposal(let b)):
             a == b
         default:
             false

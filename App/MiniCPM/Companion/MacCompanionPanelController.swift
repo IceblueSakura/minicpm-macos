@@ -149,9 +149,10 @@ final class MacCompanionPanelController {
         syncAutoPresence()
     }
 
-    /// Gently surfaces the HUD when a reminder fires or speaks while the user is away from the main window.
+    /// Gently surfaces the HUD when a reminder fires while the user is at the desk and outside the main window.
+    /// Never surfaces when away from desk or locked (those deliver via system notifications instead).
     func surfaceForReminderTrigger() {
-        guard let store, !store.isScreenLocked, !store.isAppLocked else { return }
+        guard let store, !store.isScreenLocked, !store.isAppLocked, !store.deskPresence.isAway else { return }
         dismissedByUserForCurrentActivity = false
         reminderSurfaceActive = true
         reminderSurfaceTask?.cancel()
@@ -192,8 +193,11 @@ final class MacCompanionPanelController {
             store.turnState == .responding ||
             store.turnState == .overlap ||
             store.pushToTalk.isActive
-        let hasTriggeredReminder = reminderSurfaceActive ||
+        let hasTriggeredReminder = !store.deskPresence.isAway && (
+            reminderSurfaceActive ||
+            !store.activeDueReminderOverlays.isEmpty ||
             store.reminders.items.contains { $0.status == .triggered }
+        )
 
         let hasLiveL1Guard = autoShowInBackground && isLive
         let hasAmbientOrSpeechTrigger = autoShowInBackground && (isContinuousAmbient || isActiveSpeechOrReply)
@@ -208,7 +212,11 @@ final class MacCompanionPanelController {
 
         if hasAutoTrigger && !foregroundMain {
             if !dismissedByUserForCurrentActivity && !isVisible {
-                show(expanded: false, summonedByUser: false)
+                // Card-first: open expanded when surfacing for a due reminder so the card is immediately actionable.
+                show(expanded: hasTriggeredReminder, summonedByUser: false)
+            } else if hasTriggeredReminder && !isExpanded {
+                isExpanded = true
+                refreshPanelFrame()
             }
         } else if !pinnedByUser && isVisible {
             hide(byUser: false)
@@ -284,7 +292,9 @@ final class MacCompanionPanelController {
             _ = store.isAppLocked
             _ = store.requiresManualPresenceResume
             _ = store.isYieldedForAudioContention
+            _ = store.deskPresence
             _ = store.reminders.items
+            _ = store.overlays.cards
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.observationToken == token else { return }

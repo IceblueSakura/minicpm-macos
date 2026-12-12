@@ -44,6 +44,11 @@ final class MacAudioHostAdapter: MediaHost {
         set { audioHost.onPlayedFramesAdvanced = newValue }
     }
 
+    var onDeskPresenceObservation: (@MainActor (DeskPresenceObservation) -> Void)? {
+        get { audioHost.onDeskPresenceObservation }
+        set { audioHost.onDeskPresenceObservation = newValue }
+    }
+
     func startAudioCapture(isTemporary: Bool) throws {
         try audioHost.startAudioCapture(isTemporary: isTemporary)
     }
@@ -103,6 +108,14 @@ final class MacAudioHostAdapter: MediaHost {
 
     func reclaimRecording(_ ref: DualTrackRecordingRef) {
         audioHost.reclaimRecording(ref)
+    }
+
+    func startCameraPresenceSensing(deviceUniqueID: String?) throws {
+        try audioHost.startCameraPresenceSensing(deviceUniqueID: deviceUniqueID)
+    }
+
+    func stopCameraPresenceSensing() {
+        audioHost.stopCameraPresenceSensing()
     }
 
     static func mapRetention(_ policy: AudioRetentionPolicy) -> AudioTrackRetentionPolicy {

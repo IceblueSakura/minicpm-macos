@@ -27,6 +27,17 @@ public final class LiveDuplexController {
     // 3-Tier All-Day Presence, Proactivity, Ambient Retention & Tiered Interruption Stepping
     public internal(set) var presenceMode: PresenceMode = .standby
     public var proactivityLevel: ProactivityLevel = .quietObserver
+    /// Optional camera presence sensing (`live-session.md` §3, default off, available in any presence mode).
+    public internal(set) var presenceSensingEnabled: Bool = false
+    /// Selected camera unique ID (`nil` = system default camera).
+    public internal(set) var selectedCameraDeviceID: String?
+    /// Soft desk-presence state (`present` / `away(since:)`); auto-resumes without manual confirmation (`L2`).
+    public internal(set) var deskPresence: DeskPresenceState = .present
+    /// Latest local Vision face orientation cue (used as addressing cue, never sole `I13` proof).
+    public internal(set) var faceOrientation: FaceOrientationCue = .unknown
+    /// How long no person must be seen before entering soft `离开桌前` state. **[待实测]**
+    public var awayDebounceSeconds: TimeInterval = 20
+    @ObservationIgnored var noPersonSince: Date?
     public internal(set) var liveSessionKind: LiveSessionKind = .focusedCall
     public var audioRetention: AudioRetentionPolicy = .allEnabled
     public var idleAutoUnloadPolicy: IdleAutoUnloadPolicy = .defaultPolicy
@@ -110,10 +121,14 @@ public final class LiveDuplexController {
             return false
         }
         if pushToTalk.isActive {
-            return hardwareCapture.micCapturing
+            return hardwareCapture.micCapturing || (presenceSensingEnabled && hardwareCapture.cameraSending)
         }
         if presenceMode == .continuousAmbient {
             return hardwareCapture.isAnyCapturing
+        }
+        // L1: camera presence sensing is real hardware capture in any presence mode (including Standby & Wake).
+        if presenceSensingEnabled && hardwareCapture.cameraSending {
+            return true
         }
         return false
     }
@@ -259,7 +274,7 @@ public final class LiveDuplexController {
 
     func updateTurnStateFromWaveSample(_ sample: WaveLevelSample) {
         guard lifecycle == .active, !liveClosing,
-              turnState != .forceListen, turnState != .preparing, turnState != .restarting else { return }
+              turnState != .forceListen, turnState != .preparing, turnState != .restarting, turnState != .away else { return }
         let userTalking = micOn && hardwareCapture.micCapturing && sample.you > 0.045
         let modelTalking = sample.model > 0.03
         if userTalking {

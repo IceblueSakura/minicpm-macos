@@ -22,12 +22,14 @@ public enum LiveTurnState: String, CaseIterable, Identifiable, Sendable, Equatab
     case overlap
     case paused
     case restarting
+    /// 离开桌前: soft state from camera presence sensing (pauses proactive speech; auto-resumes, NOT an L2 hard brake).
+    case away
 
     public var id: String { rawValue }
 
     public var allowsCapture: Bool {
         switch self {
-        case .listening, .userSpeaking, .thinking, .responding, .forceListen, .overlap: true
+        case .listening, .userSpeaking, .thinking, .responding, .forceListen, .overlap, .away: true
         case .preparing, .paused, .restarting: false
         }
     }

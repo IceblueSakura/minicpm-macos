@@ -215,6 +215,8 @@ public protocol MediaHost: AnyObject {
     /// One second of mono PCM16LE at 16 kHz, from the authoritative capture path.
     var onCapturedAudioUnit: (@MainActor (Data) -> Void)? { get set }
     var onPlayedFramesAdvanced: (@MainActor (_ unitSeq: UInt64, _ epoch: UInt64, _ playedFrames: UInt64) -> Void)? { get set }
+    /// Local Vision presence-sensing observations from the camera (`live-session.md` §3, RAM-only).
+    var onDeskPresenceObservation: (@MainActor (DeskPresenceObservation) -> Void)? { get set }
 
     func startAudioCapture(isTemporary: Bool) throws
     func startAudioCapture(isTemporary: Bool, conversationID: UUID?, sessionID: UUID?) throws
@@ -235,9 +237,20 @@ public protocol MediaHost: AnyObject {
     func flushPlaybackImmediately()
     func finalizeRecording() -> DualTrackRecordingRef?
     func reclaimRecording(_ ref: DualTrackRecordingRef)
+    /// Starts low-rate RAM-only camera presence sensing (lights `L1` camera truth while running).
+    func startCameraPresenceSensing(deviceUniqueID: String?) throws
+    /// Stops camera presence sensing immediately and extinguishes `L1` camera truth.
+    func stopCameraPresenceSensing()
 }
 
 public extension MediaHost {
+    var onDeskPresenceObservation: (@MainActor (DeskPresenceObservation) -> Void)? {
+        get { nil }
+        set {}
+    }
+
+    func startCameraPresenceSensing(deviceUniqueID: String?) throws {}
+    func stopCameraPresenceSensing() {}
     func startAudioCapture(isTemporary: Bool, conversationID: UUID?, sessionID: UUID?) throws {
         try startAudioCapture(isTemporary: isTemporary)
     }

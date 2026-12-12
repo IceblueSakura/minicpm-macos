@@ -64,6 +64,8 @@ final class AppPreferences {
         static let interruptionMode = "sideband.prefs.interruptionMode"
         static let proactiveCooldownSeconds = "sideband.prefs.proactiveCooldownSeconds"
         static let proactivityLevel = "sidelamp.prefs.proactivityLevel"
+        static let presenceSensingEnabled = "sidelamp.prefs.presenceSensingEnabled"
+        static let preferredCameraDeviceID = "sidelamp.prefs.preferredCameraDeviceID"
         static let autoYieldOnMeetingContention = "sidelamp.prefs.autoYieldOnMeetingContention"
         static let ambient24hTextRecall = "sidelamp.prefs.ambient24hTextRecall"
         static let syncDurableToAppleReminders = "sidelamp.prefs.syncDurableToAppleReminders"
@@ -130,6 +132,8 @@ final class AppPreferences {
     var interruptionMode: String { didSet { defaults?.set(interruptionMode, forKey: Keys.interruptionMode) } }
     var proactiveCooldownSeconds: Int { didSet { defaults?.set(proactiveCooldownSeconds, forKey: Keys.proactiveCooldownSeconds) } }
     var proactivityLevel: ProactivityLevel { didSet { defaults?.set(proactivityLevel.rawValue, forKey: Keys.proactivityLevel) } }
+    var presenceSensingEnabled: Bool { didSet { defaults?.set(presenceSensingEnabled, forKey: Keys.presenceSensingEnabled) } }
+    var preferredCameraDeviceID: String { didSet { defaults?.set(preferredCameraDeviceID, forKey: Keys.preferredCameraDeviceID) } }
     var autoYieldOnMeetingContention: Bool { didSet { defaults?.set(autoYieldOnMeetingContention, forKey: Keys.autoYieldOnMeetingContention) } }
     var ambient24hTextRecall: Bool { didSet { defaults?.set(ambient24hTextRecall, forKey: Keys.ambient24hTextRecall) } }
     var syncDurableToAppleReminders: Bool { didSet { defaults?.set(syncDurableToAppleReminders, forKey: Keys.syncDurableToAppleReminders) } }
@@ -311,6 +315,8 @@ final class AppPreferences {
         self.proactiveCooldownSeconds = defaults?.object(forKey: Keys.proactiveCooldownSeconds) as? Int ?? 45
         self.proactivityLevel = defaults?.string(forKey: Keys.proactivityLevel)
             .flatMap(ProactivityLevel.init(rawValue:)) ?? .quietObserver
+        self.presenceSensingEnabled = defaults?.object(forKey: Keys.presenceSensingEnabled) as? Bool ?? false
+        self.preferredCameraDeviceID = defaults?.string(forKey: Keys.preferredCameraDeviceID) ?? ""
         self.autoYieldOnMeetingContention = defaults?.object(forKey: Keys.autoYieldOnMeetingContention) as? Bool ?? true
         self.ambient24hTextRecall = defaults?.object(forKey: Keys.ambient24hTextRecall) as? Bool ?? false
         self.syncDurableToAppleReminders = defaults?.object(forKey: Keys.syncDurableToAppleReminders) as? Bool ?? true
@@ -391,6 +397,8 @@ final class AppPreferences {
         interruptionMode = "manual"
         proactiveCooldownSeconds = 45
         proactivityLevel = .quietObserver
+        presenceSensingEnabled = false
+        preferredCameraDeviceID = ""
         autoYieldOnMeetingContention = true
         ambient24hTextRecall = false
         syncDurableToAppleReminders = true
@@ -538,13 +546,26 @@ struct MiniCPMApp: App {
         createdStore.onAttentionNoteConfirmed = { [weak initialPrefs] note in
             initialPrefs?.appendAttentionNoteToActivePersona(note)
         }
+        createdStore.onPreferenceConfirmed = { [weak initialPrefs] pref in
+            guard let initialPrefs, !initialPrefs.globalPreferences.contains(pref) else { return }
+            initialPrefs.globalPreferences.append(pref)
+        }
         createdStore.restoreSavedTuning(preset: initialPrefs.preset, params: initialPrefs.tuningParams)
+        if !isPreviewScenario, initialPrefs.presenceSensingEnabled {
+            do {
+                try createdStore.setPresenceSensingEnabled(true, deviceUniqueID: initialPrefs.preferredCameraDeviceID)
+            } catch {
+                initialPrefs.presenceSensingEnabled = false
+            }
+        }
 
         if !isPreviewScenario {
             initialMonitor.hardwareProbe.startObserving(store: createdStore)
         }
-        initialMonitor.onTriggeredReminders = { [weak initialCompanion] _ in
-            initialCompanion?.surfaceForReminderTrigger()
+        initialMonitor.onTriggeredReminders = { [weak initialCompanion] deliveries in
+            if deliveries.contains(where: { $0.route == .overlayCard }) {
+                initialCompanion?.surfaceForReminderTrigger()
+            }
         }
         initialMonitor.onAwayReturn = { [weak initialCompanion] summary in
             if !summary.missedReminders.isEmpty {

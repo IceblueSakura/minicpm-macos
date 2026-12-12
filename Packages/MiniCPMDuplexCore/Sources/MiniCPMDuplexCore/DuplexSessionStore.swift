@@ -73,6 +73,8 @@ public final class DuplexSessionStore {
     @ObservationIgnored public var onWillStartLiveSession: (@MainActor () -> Void)?
     /// Called when the user explicitly confirms an oral attention-note addition (`live-session.md` §1).
     @ObservationIgnored public var onAttentionNoteConfirmed: (@MainActor (String) -> Void)?
+    /// Called when a user-attributed or confirmed global preference should be persisted (`I13`).
+    @ObservationIgnored public var onPreferenceConfirmed: (@MainActor (String) -> Void)?
     @ObservationIgnored private var liveCaptureStarted = false
     @ObservationIgnored private let undoDeletionDelay: Duration
     @ObservationIgnored private(set) var deletionTask: Task<Void, Never>?
@@ -191,6 +193,10 @@ public final class DuplexSessionStore {
     public var currentPressure: PressureLevel { live.currentPressure }
     public var visionState: VisionRuntimeState? { live.visionState }
     public var presenceMode: PresenceMode { live.presenceMode }
+    public var presenceSensingEnabled: Bool { live.presenceSensingEnabled }
+    public var selectedCameraDeviceID: String? { live.selectedCameraDeviceID }
+    public var deskPresence: DeskPresenceState { live.deskPresence }
+    public var faceOrientation: FaceOrientationCue { live.faceOrientation }
     public var proactivityLevel: ProactivityLevel {
         get { live.proactivityLevel }
         set { live.proactivityLevel = newValue }
@@ -609,12 +615,16 @@ public final class DuplexSessionStore {
                 : .batteryCritical(percent: batteryPercent)
             let pauseReason: LivePauseReason = pressure == .critical ? .thermalCritical : .lowBattery
             if live.pushToTalk.isActive { endPushToTalk() }
+            mediaHost.stopCameraPresenceSensing()
             if live.presenceMode == .continuousAmbient || live.presenceMode == .wake {
                 live.presenceMode = .standby
                 live.steppedDownFromMode = nil
                 live.stepDownReason = hardReason
                 live.requiresManualPresenceResume = true
                 live.pendingAmbientReturnPrompt = nil
+            } else if live.presenceSensingEnabled {
+                live.stepDownReason = hardReason
+                live.requiresManualPresenceResume = true
             }
             let mustSuspend = beginSystemPause(pauseReason)
             if !live.isLiveNonEnded { mediaHost.stopAudioCapture() }
@@ -752,6 +762,7 @@ public final class DuplexSessionStore {
             live.isYieldedForAudioContention = true
             live.audioContentionSource = sourceName
             if live.pushToTalk.isActive { endPushToTalk() }
+            mediaHost.stopCameraPresenceSensing()
             if live.lifecycle == .active && !live.liveClosing {
                 if live.micMutedBeforeContention == nil { live.micMutedBeforeContention = !live.micOn }
                 setMicMuted(true)
@@ -771,6 +782,14 @@ public final class DuplexSessionStore {
         live.isYieldedForAudioContention = false
         live.audioContentionSource = nil
         live.micMutedBeforeContention = nil
+
+        if live.presenceSensingEnabled,
+           !live.isScreenLocked,
+           !reminders.isAppLocked,
+           !live.requiresManualPresenceResume,
+           live.currentPressure != .critical {
+            try? mediaHost.startCameraPresenceSensing(deviceUniqueID: live.selectedCameraDeviceID)
+        }
 
         if live.steppedDownFromMode == .continuousAmbient {
             let isOnBattery: Bool = if case .battery = hardwareProfile.powerSource { true } else { false }
@@ -816,12 +835,18 @@ public final class DuplexSessionStore {
     public func handleScreenLocked(at now: Date = .now) async {
         live.isScreenLocked = true
         live.lockedAt = now
+        live.deskPresence = .away(since: now)
+        live.noPersonSince = nil
         if live.pushToTalk.isActive { endPushToTalk() }
+        mediaHost.stopCameraPresenceSensing()
         if live.presenceMode == .continuousAmbient {
             live.preLockPresenceMode = .continuousAmbient
             live.stepDownReason = .screenLocked
             live.requiresManualPresenceResume = true
             live.pendingAmbientReturnPrompt = nil
+        } else if live.presenceSensingEnabled {
+            live.stepDownReason = .screenLocked
+            live.requiresManualPresenceResume = true
         }
         if beginSystemPause(.screenLocked) {
             await suspendAfterPausing()
@@ -835,6 +860,8 @@ public final class DuplexSessionStore {
     @discardableResult
     public func handleScreenUnlocked(at now: Date = .now) -> AwayReturnSummary {
         live.isScreenLocked = false
+        live.deskPresence = .present
+        live.noPersonSince = nil
         let awayStart = live.lockedAt ?? now
         live.lockedAt = nil
         let catchUp = reminders.recordAwayReturn(awayStartedAt: awayStart, returnedAt: now)
@@ -885,10 +912,115 @@ public final class DuplexSessionStore {
         live.stepDownReason = nil
         live.pendingAwayReturnSummary = nil
         live.presenceMode = target
+        if live.presenceSensingEnabled, !live.isYieldedForAudioContention {
+            try? mediaHost.startCameraPresenceSensing(deviceUniqueID: live.selectedCameraDeviceID)
+        }
     }
 
     public func dismissAwayReturnSummary() {
         live.pendingAwayReturnSummary = nil
+    }
+
+    // MARK: - Optional Camera Presence Sensing & Soft Away State (`live-session.md` §3)
+
+    /// Enables or disables camera presence sensing (available in any presence mode; lights `L1` camera truth).
+    public func setPresenceSensingEnabled(_ enabled: Bool, deviceUniqueID: String? = nil) throws {
+        if let deviceUniqueID {
+            live.selectedCameraDeviceID = deviceUniqueID.isEmpty ? nil : deviceUniqueID
+        }
+        guard enabled else {
+            live.presenceSensingEnabled = false
+            live.noPersonSince = nil
+            live.faceOrientation = .unknown
+            mediaHost.stopCameraPresenceSensing()
+            if !live.isScreenLocked, live.deskPresence.isAway {
+                live.deskPresence = .present
+                if live.lifecycle == .active, live.turnState == .away {
+                    live.setTurnState(live.forceListen ? .forceListen : .listening)
+                }
+            }
+            return
+        }
+
+        guard !live.isScreenLocked, !reminders.isAppLocked else {
+            throw StoreActionRejection.appLocked
+        }
+        guard live.currentPressure != .critical else {
+            throw StoreActionRejection.invalidState
+        }
+        if case .battery(let percent?) = hardwareProfile.powerSource, percent < 5 {
+            throw StoreActionRejection.invalidState
+        }
+
+        live.presenceSensingEnabled = true
+        if !live.isYieldedForAudioContention {
+            do {
+                try mediaHost.startCameraPresenceSensing(deviceUniqueID: live.selectedCameraDeviceID)
+            } catch {
+                live.presenceSensingEnabled = false
+                throw error
+            }
+        }
+    }
+
+    /// Selects a specific camera unique ID (`nil` or empty = follow system default) for presence sensing.
+    public func selectCameraDevice(_ deviceUniqueID: String?) throws {
+        let normalized = deviceUniqueID.flatMap { $0.isEmpty ? nil : $0 }
+        guard live.selectedCameraDeviceID != normalized else { return }
+        live.selectedCameraDeviceID = normalized
+        if live.presenceSensingEnabled,
+           !live.isScreenLocked,
+           !reminders.isAppLocked,
+           !live.isYieldedForAudioContention,
+           live.currentPressure != .critical {
+            mediaHost.stopCameraPresenceSensing()
+            try mediaHost.startCameraPresenceSensing(deviceUniqueID: normalized)
+        }
+    }
+
+    /// Processes a local Vision desk-presence observation (`AVCaptureSession` + `Vision`, RAM-only).
+    /// Enters soft `.away(since:)` after debounce; auto-resumes on return (NOT an `L2` hard brake)
+    /// and surfaces a summary ONLY when reminders were missed while away.
+    public func applyDeskPresenceObservation(_ observation: DeskPresenceObservation) {
+        guard !live.isScreenLocked, !reminders.isAppLocked else { return }
+        live.faceOrientation = observation.faceOrientation
+
+        if observation.personDetected {
+            live.noPersonSince = nil
+            if case .away(let awayStart) = live.deskPresence {
+                live.deskPresence = .present
+                if live.lifecycle == .active, live.turnState == .away {
+                    live.setTurnState(live.forceListen ? .forceListen : .listening)
+                }
+                let catchUp = reminders.recordAwayReturn(awayStartedAt: awayStart, returnedAt: observation.observedAt)
+                if !catchUp.missedReminders.isEmpty {
+                    let headline = Self.awayReturnHeadline(missed: catchUp.missedReminders, needsConfirm: false)
+                    live.pendingAwayReturnSummary = AwayReturnSummary(
+                        awayStartedAt: awayStart,
+                        returnedAt: observation.observedAt,
+                        elapsedSeconds: catchUp.elapsedSeconds,
+                        missedReminders: catchUp.missedReminders,
+                        headline: headline,
+                        requiresManualResume: false
+                    )
+                }
+            }
+            return
+        }
+
+        let missingSince = live.noPersonSince ?? observation.observedAt
+        live.noPersonSince = missingSince
+        guard !live.deskPresence.isAway else { return }
+        if observation.observedAt.timeIntervalSince(missingSince) >= max(0, live.awayDebounceSeconds) {
+            live.deskPresence = .away(since: missingSince)
+            live.clearConversationClock()
+            if live.lifecycle == .active,
+               live.turnState != .preparing,
+               live.turnState != .paused,
+               live.turnState != .restarting {
+                live.setTurnState(.away)
+            }
+        }
     }
 
     /// `I8` App Lock toggle: locking immediately stops active capture, cancels in-flight turn generation,
@@ -899,6 +1031,7 @@ public final class DuplexSessionStore {
         live.isAppLocked = locked
         if locked {
             if live.pushToTalk.isActive { endPushToTalk() }
+            mediaHost.stopCameraPresenceSensing()
             if live.presenceMode == .continuousAmbient {
                 if live.preLockPresenceMode == nil { live.preLockPresenceMode = .continuousAmbient }
                 live.stepDownReason = .screenLocked
@@ -957,6 +1090,17 @@ public final class DuplexSessionStore {
         overlays.activeLiveHandoff(for: conversation.activeConversationID)
     }
 
+    /// Card-first active due-reminder overlays for HUD/main-window rendering (hidden when locked or away).
+    /// Filtered against authoritative `reminders.items` (`I13`) so resolving a reminder on any surface clears its overlay.
+    public var activeDueReminderOverlays: [ConversationOverlayCard] {
+        guard !live.isScreenLocked, !reminders.isAppLocked, !live.deskPresence.isAway else { return [] }
+        return overlays.activeDueReminderCards.filter { card in
+            guard case .dueReminder(let reminderID, _) = card.kind else { return false }
+            guard let item = reminders.items.first(where: { $0.id == reminderID }) else { return false }
+            return item.status == .triggered || item.status == .missedWhileAway
+        }
+    }
+
     @discardableResult
     public func presentOverlay(
         _ kind: ConversationOverlayKind,
@@ -1008,6 +1152,15 @@ public final class DuplexSessionStore {
             onAttentionNoteConfirmed?(trimmed)
             overlays.settle(id: id, confirmed: true, by: source, at: now)
 
+        case .preferenceProposal(let text):
+            guard !conversation.isTemporary else {
+                throw StoreActionRejection.invalidState
+            }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { throw StoreActionRejection.invalidState }
+            onPreferenceConfirmed?(trimmed)
+            overlays.settle(id: id, confirmed: true, by: source, at: now)
+
         case .dueReminder(let reminderID, _):
             _ = try await reminders.completeReminder(id: reminderID, now: now)
             overlays.settle(id: id, confirmed: true, by: source, at: now)
@@ -1056,7 +1209,8 @@ public final class DuplexSessionStore {
         guard attribution.allowsUserFactOrAction else { return false }
         guard let intent = SpokenOverlayIntent.parse(utterance) else { return false }
 
-        if let activeCard = visibleOverlays.last(where: { $0.state == .active }) {
+        let targetCard = visibleOverlays.last(where: { $0.state == .active }) ?? activeDueReminderOverlays.last
+        if let activeCard = targetCard {
             switch intent {
             case .confirm:
                 do {
@@ -1170,15 +1324,128 @@ public final class DuplexSessionStore {
         )
     }
 
+    // MARK: - I13 User-Side Fact Attribution & Card-First Delivery (`state-and-invariants.md` I13, `memory-agent-routing.md` §0.3)
+
+    /// Records a reminder extracted from a spoken turn strictly under `I13`:
+    /// - `.userMicrophone`: writes authoritatively to `ReminderStore` (blocked in `I5` temp chat).
+    /// - `.uncertain`: NEVER writes directly; raises a `.reminderProposal` confirmation card.
+    /// - `.modelOutput` / `.systemAudio`: strictly rejected with zero side effects.
     @discardableResult
-    public func evaluateDueReminders(now: Date = .now, politeDeferralSeconds: TimeInterval = 15) -> [ReminderItem] {
-        let shouldDefer = live.isYieldedForAudioContention ||
+    public func recordFactReminderFromUtterance(
+        title: String,
+        contextSnippet: String? = nil,
+        tier: ReminderTier,
+        fireAt: Date,
+        recurrence: ReminderRecurrence = .once,
+        attribution: UtteranceAttribution,
+        conversationID: UUID? = nil,
+        now: Date = .now
+    ) async throws -> UserFactWriteOutcome<ReminderItem> {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .rejected(.emptyContent) }
+        guard !conversation.isTemporary else { return .rejected(.temporaryConversation) }
+        switch attribution {
+        case .modelOutput, .systemAudio:
+            return .rejected(.nonUserAttribution)
+        case .uncertain:
+            let card = presentOverlay(
+                .reminderProposal(title: trimmed, fireAt: fireAt, tier: tier, contextSnippet: contextSnippet),
+                in: conversationID ?? conversation.activeConversationID,
+                at: now
+            )
+            return .needsConfirmation(card)
+        case .userMicrophone:
+            let item = try await scheduleReminder(
+                title: trimmed,
+                contextSnippet: contextSnippet,
+                tier: tier,
+                fireAt: fireAt,
+                recurrence: recurrence,
+                conversationID: conversationID,
+                now: now
+            )
+            return .committed(item)
+        }
+    }
+
+    /// Records a global user preference candidate strictly under `I13` and `I5`:
+    /// - `.userMicrophone`: invokes `onPreferenceConfirmed` and returns `.committed`.
+    /// - `.uncertain`: raises a `.preferenceProposal` confirmation card without writing.
+    /// - `.modelOutput` / `.systemAudio`: strictly rejected.
+    @discardableResult
+    public func recordFactPreferenceFromUtterance(
+        _ preference: String,
+        attribution: UtteranceAttribution,
+        now: Date = .now
+    ) -> UserFactWriteOutcome<String> {
+        let trimmed = preference.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .rejected(.emptyContent) }
+        guard !conversation.isTemporary else { return .rejected(.temporaryConversation) }
+        switch attribution {
+        case .modelOutput, .systemAudio:
+            return .rejected(.nonUserAttribution)
+        case .uncertain:
+            let card = presentOverlay(.preferenceProposal(text: trimmed), at: now)
+            return .needsConfirmation(card)
+        case .userMicrophone:
+            onPreferenceConfirmed?(trimmed)
+            return .committed(trimmed)
+        }
+    }
+
+    /// Records an ambient 24h recall text entry while enforcing `I13` speaker attribution:
+    /// only `.userMicrophone` may be stored as `.user`; `.systemAudio` and `.uncertain` never enter user recall.
+    @discardableResult
+    public func recordAmbientRecallFromUtterance(
+        _ text: String,
+        attribution: UtteranceAttribution,
+        now: Date = .now
+    ) -> AmbientRecallEntry? {
+        switch attribution {
+        case .userMicrophone:
+            return recordAmbientRecallText(text, speaker: .user, now: now)
+        case .modelOutput:
+            return recordAmbientRecallText(text, speaker: .assistant, now: now)
+        case .systemAudio, .uncertain:
+            return nil
+        }
+    }
+
+    /// Evaluates due reminders and deterministically routes each triggered item (`memory-agent-routing.md` §0.3):
+    /// - User at desk & unlocked → `.overlayCard` (raises `.dueReminder` card first; Omni voice is an enhancement).
+    /// - User away from desk, screen-locked, or app-locked → `.systemNotification` (never opens HUD or speaks).
+    @discardableResult
+    public func evaluateDueRemindersWithDelivery(
+        now: Date = .now,
+        politeDeferralSeconds: TimeInterval = 15
+    ) -> [DueReminderDelivery] {
+        let isAwayOrLocked = live.deskPresence.isAway || live.isScreenLocked || reminders.isAppLocked
+        let shouldDefer = !isAwayOrLocked && (
+            live.isYieldedForAudioContention ||
             (live.lifecycle == .active && (live.turnState == .userSpeaking || live.turnState == .overlap))
-        return reminders.evaluateDueReminders(
+        )
+        let triggered = reminders.evaluateDueReminders(
             now: now,
             deferPolitely: shouldDefer,
             politeDeferralSeconds: politeDeferralSeconds
         )
+        let route: DueReminderDeliveryRoute = isAwayOrLocked ? .systemNotification : .overlayCard
+        return triggered.map { item in
+            if route == .overlayCard {
+                let targetConversation = item.conversationID ?? conversation.ambientStreamID
+                presentOverlay(
+                    .dueReminder(reminderID: item.id, title: item.title),
+                    in: targetConversation,
+                    at: now
+                )
+            }
+            return DueReminderDelivery(reminder: item, route: route)
+        }
+    }
+
+    @discardableResult
+    public func evaluateDueReminders(now: Date = .now, politeDeferralSeconds: TimeInterval = 15) -> [ReminderItem] {
+        evaluateDueRemindersWithDelivery(now: now, politeDeferralSeconds: politeDeferralSeconds).map(\.reminder)
     }
 
     public func handleReminderNotificationTap(reminderID: UUID) -> ReminderNotificationNavigationDecision {
@@ -2009,6 +2276,10 @@ public final class DuplexSessionStore {
             if !self.isSendingVisionFrames { self.live.pendingImageJPEG = nil }
         }
 
+        mediaHost.onDeskPresenceObservation = { [weak self] observation in
+            self?.applyDeskPresenceObservation(observation)
+        }
+
         mediaHost.onRouteTransition = { [weak self] transition in
             guard let self else { return }
             let dest: AudioOutputRoute = switch transition {
@@ -2240,6 +2511,8 @@ public final class DuplexSessionStore {
             case .listen:
                 if live.forceListen {
                     live.setTurnState(.forceListen)
+                } else if live.deskPresence.isAway {
+                    live.setTurnState(.away)
                 } else if live.turnState != .thinking {
                     // The engine reports listen every unit; 正在想… holds until it speaks or the timeout lapses.
                     live.setTurnState(.listening)

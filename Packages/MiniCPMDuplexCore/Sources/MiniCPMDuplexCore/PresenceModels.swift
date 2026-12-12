@@ -17,6 +17,87 @@ public enum PresenceMode: String, CaseIterable, Identifiable, Codable, Sendable,
     public var id: String { rawValue }
 }
 
+/// Soft desk-presence state (`live-session.md` §3, `state-and-invariants.md` `deskPresence`).
+/// `.away` stops proactive speech & routes due reminders to system notifications without altering capture;
+/// returning to `.present` resumes automatically (distinct from `L2` lock-screen hard brakes).
+public enum DeskPresenceState: Codable, Sendable, Equatable {
+    case present
+    case away(since: Date)
+
+    public var isAway: Bool {
+        if case .away = self { return true }
+        return false
+    }
+
+    public var awaySince: Date? {
+        if case .away(let since) = self { return since }
+        return nil
+    }
+}
+
+/// Face orientation hint produced locally by Vision during camera presence sensing.
+/// Helps judge whether the user is addressing Sidelamp; never used as sole `I13` speaker proof.
+public enum FaceOrientationCue: String, Codable, Sendable, Equatable {
+    case facingScreen
+    case turnedAway
+    case unknown
+}
+
+/// One in-RAM local camera presence observation (`AVCaptureSession` + Apple `Vision`, zero disk writes).
+public struct DeskPresenceObservation: Sendable, Equatable {
+    public let personDetected: Bool
+    public let faceOrientation: FaceOrientationCue
+    public let observedAt: Date
+
+    public init(
+        personDetected: Bool,
+        faceOrientation: FaceOrientationCue = .unknown,
+        observedAt: Date = .now
+    ) {
+        self.personDetected = personDetected
+        self.faceOrientation = faceOrientation
+        self.observedAt = observedAt
+    }
+}
+
+/// Deterministic card-first delivery route for a due reminder (`memory-agent-routing.md` §0.3).
+public enum DueReminderDeliveryRoute: String, Codable, Sendable, Equatable {
+    /// User is at the desk and unlocked: surface the deterministic reminder card immediately (HUD / Today);
+    /// Omni voice is an optional enhancement.
+    case overlayCard
+    /// User is away from desk, screen-locked, or app-locked: deliver via system notification (no HUD / no voice).
+    case systemNotification
+}
+
+/// Result of evaluating a due reminder with its deterministic delivery route.
+public struct DueReminderDelivery: Sendable, Equatable {
+    public let reminder: ReminderItem
+    public let route: DueReminderDeliveryRoute
+
+    public init(reminder: ReminderItem, route: DueReminderDeliveryRoute) {
+        self.reminder = reminder
+        self.route = route
+    }
+}
+
+/// Outcome of an `I13` attribution-checked write (reminder or preference extracted from a spoken turn).
+public enum UserFactRejectionReason: String, Codable, Sendable, Equatable {
+    /// Attribution was `.modelOutput` or `.systemAudio`; never creates user-side facts (`I13`).
+    case nonUserAttribution
+    /// Active conversation is `I5` temporary; zero reminders or global preferences may be written.
+    case temporaryConversation
+    case emptyContent
+}
+
+public enum UserFactWriteOutcome<Value: Sendable & Equatable>: Sendable, Equatable {
+    /// Attributed unambiguously to the user (`.userMicrophone`) and written to authoritative storage.
+    case committed(Value)
+    /// Attribution was `.uncertain`; surfaced as a confirmation card without writing directly (`I13`).
+    case needsConfirmation(ConversationOverlayCard)
+    /// Rejected without side effects (`I13` / `I5`).
+    case rejected(UserFactRejectionReason)
+}
+
 /// Conversational initiative scale while in continuous ambient presence (`live-session.md`).
 public enum ProactivityLevel: String, CaseIterable, Identifiable, Codable, Sendable, Equatable {
     /// Default: speaks only on explicit address, explicit time commitment/reminder, or active turn.

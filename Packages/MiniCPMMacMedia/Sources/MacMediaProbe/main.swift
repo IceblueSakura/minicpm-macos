@@ -48,6 +48,8 @@ print("  classifiedRoute       : \(output.route.rawValue) (private=\(output.rout
 print("  defaultInputDeviceID  : \(contentionSnapshot.defaultInputDeviceID)")
 print("  defaultInputRunning   : \(contentionSnapshot.defaultInputRunningSomewhere)")
 print("  audioContention       : \(formatContention(contentionState))")
+let cameras = MediaDeviceCatalog.cameraDevices()
+print("  cameraDevices         : \(cameras.isEmpty ? "none" : cameras.map { "\($0.name)\($0.isDefault ? " [default]" : "")" }.joined(separator: ", "))")
 
 if arguments == ["--probe-aec"] {
     do {

@@ -189,6 +189,9 @@ final class FakeMediaHost: MediaHost {
     var onWaveSample: (@MainActor (WaveLevelSample) -> Void)?
     var onCapturedAudioUnit: (@MainActor (Data) -> Void)?
     var onPlayedFramesAdvanced: (@MainActor (UInt64, UInt64, UInt64) -> Void)?
+    var onDeskPresenceObservation: (@MainActor (DeskPresenceObservation) -> Void)?
+    var cameraStartError: (any Error)?
+    private(set) var selectedCameraDeviceIDs: [String?] = []
 
     private(set) var playbackFlushCount = 0
     private(set) var recorderOpenedCount = 0
@@ -336,6 +339,23 @@ final class FakeMediaHost: MediaHost {
     }
 
     func reclaimRecording(_ ref: DualTrackRecordingRef) { reclaimedRecordings.append(ref) }
+
+    func startCameraPresenceSensing(deviceUniqueID: String?) throws {
+        selectedCameraDeviceIDs.append(deviceUniqueID)
+        if let cameraStartError { throw cameraStartError }
+        captureTruth.cameraSending = true
+        onCaptureTruthChanged?(captureTruth)
+    }
+
+    func stopCameraPresenceSensing() {
+        guard captureTruth.cameraSending else { return }
+        captureTruth.cameraSending = false
+        onCaptureTruthChanged?(captureTruth)
+    }
+
+    func emitDeskPresence(_ observation: DeskPresenceObservation) {
+        onDeskPresenceObservation?(observation)
+    }
 
     /// Delivers one voice-level sample, as the real capture tap does about every 100 ms.
     func emitWave(you: Double, model: Double = 0) {

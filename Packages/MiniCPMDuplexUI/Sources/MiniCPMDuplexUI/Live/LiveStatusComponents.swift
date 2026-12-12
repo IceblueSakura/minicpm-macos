@@ -22,6 +22,7 @@ struct LiveTurnBadge: View {
         case .preparing, .paused, .restarting: return theme.amber
         case .userSpeaking, .overlap: return theme.ink
         case .listening, .thinking, .responding, .forceListen: return theme.jade
+        case .away: return theme.jade.opacity(0.55)
         }
     }
 
@@ -75,6 +76,7 @@ struct LiveWaveformStrip: View {
             : raw.map { WaveBarSample(you: $0.you, model: $0.model, overlap: $0.overlap, frameTick: $0.frameTick) }
         DualTrackWaveformView(samples: bars, style: style,
                               isPaused: store.lifecycle != .active
+                                  || store.turnState == .away
                                   || (dimsWhenMuted && !store.micOn && store.turnState != .thinking && store.turnState != .responding))
     }
 }
@@ -120,6 +122,7 @@ struct LivePresenceStage: View {
         case .listening: isPushToListen ? "松开后自动回应。" : "说完后自动回应，可随时打断。"
         case .responding: isPushToListen ? nil : "可直接开口打断。"
         case .forceListen: "说完后再回应。"
+        case .away: "回到桌前会自动恢复，到点提醒改走系统通知。"
         default: nil
         }
     }

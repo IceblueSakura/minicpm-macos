@@ -510,6 +510,19 @@ public struct ConversationOverlayStrip: View {
                 onDismiss: { store.dismissOverlay(id: card.id) }
             )
 
+        case .preferenceProposal:
+            confirmationRow(
+                icon: "bookmark.fill",
+                tint: theme.jade,
+                headline: card.kind.headline,
+                detail: "确认后会记入个人偏好，随时可在「数据与同步」中修改或删除。",
+                primaryTitle: card.kind.primaryActionTitle ?? "记住",
+                secondaryTitle: card.kind.secondaryActionTitle,
+                isBusy: isBusy,
+                onConfirm: { runAsync(card.id) { try await store.confirmOverlay(id: card.id) } },
+                onDismiss: { store.dismissOverlay(id: card.id) }
+            )
+
         case .informationalNotice(let headline, let detail):
             HStack(alignment: .center, spacing: 10) {
                 Image(systemName: "info.circle")
