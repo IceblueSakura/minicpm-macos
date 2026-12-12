@@ -375,24 +375,25 @@ struct PresenceTimelineBannerStrip: View {
 
     private func awayReturnBanner(_ summary: AwayReturnSummary) -> some View {
         let needsResume = summary.requiresManualResume || store.requiresManualPresenceResume
+        // Temporary chats never echo reminder titles (`I5`); they only state what needs attention.
         let headline = store.isTemporary
-            ? (needsResume ? "回来了，当前处于临时对话。需要手动确认后再恢复监听。" : "欢迎回来。")
+            ? (needsResume ? "当前为临时对话，需手动确认后再恢复聆听。" : "离开期间有错过的提醒，可在「今日」中查看。")
             : summary.headline
-        let resumeLabel = store.stepDownReason == .headphoneUnplugged ? "外放继续" : "继续倾听"
+        let resumeLabel = store.stepDownReason == .headphoneUnplugged ? "外放继续" : "继续聆听"
 
         return HStack(alignment: .center, spacing: 10) {
-            Image(systemName: needsResume ? "hand.raised.circle.fill" : "sun.horizon.fill")
+            Image(systemName: needsResume ? "hand.raised.circle.fill" : "bell.badge.fill")
                 .font(.callout)
-                .foregroundStyle(needsResume ? theme.amber : theme.jade)
+                .foregroundStyle(theme.amber)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(headline)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(theme.ink)
                     .fixedSize(horizontal: false, vertical: true)
-                if !store.isTemporary, !summary.missedReminders.isEmpty {
+                if !store.isTemporary, summary.missedReminders.count > 1 {
                     let titles = summary.missedReminders.prefix(3).map { "「\($0.title)」" }.joined(separator: "、")
-                    Text("已标出错过提醒：\(titles)")
+                    Text("错过的提醒：\(titles)")
                         .font(.caption2)
                         .foregroundStyle(theme.ink2)
                         .lineLimit(2)

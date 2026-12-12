@@ -159,14 +159,24 @@ private func pillMetrics(for controlSize: ControlSize) -> (height: CGFloat, hori
 /// Control-size-aligned prominent capsule button using dedicated saturated solid fill (`jadeFill` / `cinnabarFill`)
 /// paired with crisp white text so active and inactive macOS windows stay visually consistent with native `.bordered`.
 private struct ProminentPillButtonStyle: ButtonStyle {
-    @Environment(\.minicpmTheme) private var theme
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.controlSize) private var controlSize
-    @Environment(\.displayScale) private var displayScale
     let fills: Color?
     let labelColor: Color?
 
     func makeBody(configuration: Configuration) -> some View {
+        ProminentPillBody(configuration: configuration, fills: fills, labelColor: labelColor)
+    }
+}
+
+private struct ProminentPillBody: View {
+    @Environment(\.minicpmTheme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.controlSize) private var controlSize
+    @Environment(\.displayScale) private var displayScale
+    let configuration: ButtonStyleConfiguration
+    let fills: Color?
+    let labelColor: Color?
+
+    var body: some View {
         let metrics = pillMetrics(for: controlSize)
         let bg = isEnabled ? (fills ?? theme.jadeFill) : theme.raised
         let fg = isEnabled ? (labelColor ?? theme.onJade) : theme.ink3
@@ -191,13 +201,23 @@ private struct ProminentPillButtonStyle: ButtonStyle {
 
 /// Control-size-aligned quiet secondary capsule button matching `ProminentPillButtonStyle` heights.
 private struct SecondaryPillButtonStyle: ButtonStyle {
+    let highlighted: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        SecondaryPillBody(configuration: configuration, highlighted: highlighted)
+    }
+}
+
+/// `isEnabled` is only reliable when read from a View inside the style's body, not from the style itself.
+private struct SecondaryPillBody: View {
     @Environment(\.minicpmTheme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.controlSize) private var controlSize
     @Environment(\.displayScale) private var displayScale
+    let configuration: ButtonStyleConfiguration
     let highlighted: Bool
 
-    func makeBody(configuration: Configuration) -> some View {
+    var body: some View {
         let metrics = pillMetrics(for: controlSize)
         let bg = highlighted ? theme.jadeSoft : Color.primary.opacity(configuration.isPressed ? 0.12 : 0.06)
         let fg = !isEnabled ? theme.ink3 : (highlighted ? theme.jade : theme.ink)
@@ -208,6 +228,7 @@ private struct SecondaryPillButtonStyle: ButtonStyle {
             .padding(.horizontal, metrics.horizontalPadding)
             .frame(minHeight: metrics.height)
             .background(bg, in: .capsule)
+            .opacity(isEnabled ? 1 : 0.7)
             .overlay {
                 Capsule()
                     .strokeBorder(highlighted ? theme.jade.opacity(0.35) : theme.line.opacity(0.8),

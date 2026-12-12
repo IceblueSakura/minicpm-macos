@@ -58,7 +58,7 @@ public enum InstrumentText {
                                plainStatus: "正在载入模型…", technicalDetail: nil)
         }
         guard store.isModelLoaded else {
-            return LoadSummary(fraction: nil, severity: .nominal, plainStatus: "还没有载入模型", technicalDetail: nil)
+            return LoadSummary(fraction: nil, severity: .nominal, plainStatus: "模型未载入", technicalDetail: nil)
         }
         let fit = store.memoryFit(for: store.selectedModel)
         let measured = residentHelperBytes(for: store.selectedModel, in: store)

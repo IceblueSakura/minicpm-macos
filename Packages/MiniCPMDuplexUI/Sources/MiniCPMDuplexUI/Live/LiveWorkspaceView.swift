@@ -520,7 +520,7 @@ private struct ReadOnlyOtherLiveBar: View {
                 catch { onFailure(error.localizedDescription) }
             }
             .minicpmProminentPill()
-            Button("结束会话") {
+            Button("结束") {
                 Task { await store.endLiveSession() }
             }
             .minicpmDangerPill()

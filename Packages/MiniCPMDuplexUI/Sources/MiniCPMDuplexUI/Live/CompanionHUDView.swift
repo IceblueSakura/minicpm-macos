@@ -62,7 +62,7 @@ public struct CompanionHUDView: View {
         for entry in store.transcript.reversed() {
             if case .model(let text, _) = entry.kind { return text }
         }
-        return "随时可以开口，或回主对话窗继续。"
+        return "可直接开口，或回到主窗口继续。"
     }
 
     private var idleStatusText: String {
@@ -428,7 +428,7 @@ public struct CompanionHUDView: View {
     private var liveControlsRow: some View {
         HStack(spacing: 6) {
             Button { runHUDAction { try await store.interruptResponse() } } label: {
-                Label("停下", systemImage: "hand.raised.fill")
+                Label("停下回应", systemImage: "hand.raised.fill")
             }
             .minicpmSecondaryPill()
             .disabled(store.lifecycle != .active || !isModelResponding)

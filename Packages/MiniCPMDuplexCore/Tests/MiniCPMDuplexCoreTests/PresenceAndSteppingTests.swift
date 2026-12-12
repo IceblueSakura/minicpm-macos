@@ -28,6 +28,40 @@ struct PresenceAndSteppingTests {
         return (store, runtime, media)
     }
 
+    @Test("Idle return from screen lock surfaces no banner; missed reminders or a resume decision do")
+    func testAwayReturnBannerOnlyWhenActionable() async throws {
+        let (store, _, _) = try await makeLoadedStore()
+        let t0 = Date(timeIntervalSince1970: 1_760_000_000)
+
+        // Standby, nothing captured before the lock, nothing missed: no banner.
+        await store.handleScreenLocked(at: t0)
+        let idle = store.handleScreenUnlocked(at: t0.addingTimeInterval(600))
+        #expect(!idle.requiresManualResume)
+        #expect(idle.missedReminders.isEmpty)
+        #expect(store.pendingAwayReturnSummary == nil)
+
+        // A reminder fires while away: statement banner without a resume question.
+        _ = try await store.scheduleReminder(title: "回邮件", tier: .shortContextual,
+                                             fireAt: t0.addingTimeInterval(900), now: t0.addingTimeInterval(700))
+        await store.handleScreenLocked(at: t0.addingTimeInterval(800))
+        let missed = store.handleScreenUnlocked(at: t0.addingTimeInterval(1200))
+        #expect(missed.missedReminders.count == 1)
+        #expect(store.pendingAwayReturnSummary != nil)
+        #expect(!missed.requiresManualResume)
+        #expect(missed.headline.hasSuffix("已错过。"))
+    }
+
+    @Test("Away-return headline asks only when a resume decision is pending")
+    func testAwayReturnHeadlineWording() {
+        let fireAt = Date(timeIntervalSince1970: 1_760_000_000)
+        let one = [ReminderItem(title: "吃药", tier: .durableRecurring, fireAt: fireAt)]
+        let time = fireAt.formatted(date: .omitted, time: .shortened)
+        #expect(DuplexSessionStore.awayReturnHeadline(missed: one, needsConfirm: false) == "\(time) 的提醒「吃药」已错过。")
+        #expect(DuplexSessionStore.awayReturnHeadline(missed: one, needsConfirm: true) == "\(time) 的提醒「吃药」已错过。是否继续聆听？")
+        #expect(DuplexSessionStore.awayReturnHeadline(missed: [], needsConfirm: true) == "屏幕锁定期间已停止聆听。是否继续聆听？")
+        #expect(DuplexSessionStore.awayReturnHeadline(missed: one + one, needsConfirm: false) == "离开期间错过 2 条提醒。")
+    }
+
     @Test("Default presence, proactivity, retention, and universal Push-to-Talk across all 3 tiers (L1)")
     func testDefaultsAndUniversalPushToTalk() async throws {
         let (store, _, media) = try await makeLoadedStore()

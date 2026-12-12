@@ -788,9 +788,7 @@ public final class DuplexSessionStore {
         live.lockedAt = nil
         let catchUp = reminders.recordAwayReturn(awayStartedAt: awayStart, returnedAt: now)
         let needsConfirm = live.requiresManualPresenceResume || live.lifecycle == .paused
-        let headline = catchUp.missedReminders.isEmpty
-            ? "回来了，要继续听吗？"
-            : "回来了，\(catchUp.omniContextSummary) 要继续听吗？"
+        let headline = Self.awayReturnHeadline(missed: catchUp.missedReminders, needsConfirm: needsConfirm)
         let summary = AwayReturnSummary(
             awayStartedAt: awayStart,
             returnedAt: now,
@@ -799,8 +797,21 @@ public final class DuplexSessionStore {
             headline: headline,
             requiresManualResume: needsConfirm
         )
-        live.pendingAwayReturnSummary = summary
+        // Surface the banner only when it carries an action (manual resume) or something the user missed;
+        // an idle return (nothing captured before the lock, nothing missed) shows nothing.
+        live.pendingAwayReturnSummary = (needsConfirm || !catchUp.missedReminders.isEmpty) ? summary : nil
         return summary
+    }
+
+    /// Neutral banner headline: a question only when there is a resume decision to make.
+    static func awayReturnHeadline(missed: [ReminderItem], needsConfirm: Bool) -> String {
+        let missedLine: String? = switch missed.count {
+        case 0: nil
+        case 1: "\(missed[0].fireAt.formatted(date: .omitted, time: .shortened)) 的提醒「\(missed[0].title)」已错过。"
+        default: "离开期间错过 \(missed.count) 条提醒。"
+        }
+        guard needsConfirm else { return missedLine ?? "" }
+        return (missedLine ?? "屏幕锁定期间已停止聆听。") + "是否继续聆听？"
     }
 
     /// Explicit manual confirmation after a safety hard brake (`L2`: `L3` unplug, lock return, critical protection).

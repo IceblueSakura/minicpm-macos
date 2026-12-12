@@ -40,7 +40,7 @@ public struct ModelReadinessDot: View {
         case .preparing: "正在准备…"
         case .answering: "正在回答"
         case .live: "实时通话中"
-        case .unavailable: "还没有可用的模型"
+        case .unavailable: "暂无可用模型"
         }
     }
 

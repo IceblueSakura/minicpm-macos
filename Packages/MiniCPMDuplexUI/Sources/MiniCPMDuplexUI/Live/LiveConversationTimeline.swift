@@ -150,14 +150,21 @@ struct LiveConversationTimeline: View {
                     .foregroundStyle(theme.ink3)
             }
             switch store.bundleState {
-            case .unloaded, .failed:
-                Text("载入模型").font(.title3.weight(.semibold))
-                if case .failed(let reason) = store.bundleState {
-                    Text(RuntimeCopy.faultReason(reason, technical: store.showsTechInfo))
-                        .font(.callout).foregroundStyle(theme.cinnabar)
+            case .unloaded:
+                // The empty state is the single place that explains a missing model.
+                if savedModelFolderName == nil {
+                    Text("尚未安装模型").font(.title3.weight(.semibold))
+                    Text("安装模型后即可开始对话。").font(.callout).foregroundStyle(theme.ink2)
                 } else {
-                    Text("载入模型后即可开始对话。").font(.callout).foregroundStyle(theme.ink2)
+                    Text("模型未载入").font(.title3.weight(.semibold))
                 }
+                modelLoadButtons
+            case .failed(let reason):
+                Text("\(store.selectedModel.displayName) 载入失败").font(.title3.weight(.semibold))
+                // Amber: a recoverable configuration problem; cinnabar stays reserved for capture (L1).
+                Text(RuntimeCopy.faultReason(reason, technical: store.showsTechInfo))
+                    .font(.callout).foregroundStyle(theme.amber)
+                    .multilineTextAlignment(.center)
                 modelLoadButtons
             case .loading(let stage, let progress):
                 ProgressView(value: progress).frame(maxWidth: 260)
@@ -169,7 +176,7 @@ struct LiveConversationTimeline: View {
                 Text(waiting
                      ? "模型服务正在重启（\(RuntimeCopy.faultReason(reason, technical: store.showsTechInfo))）…"
                      : "模型服务已重启，请重新载入模型。")
-                    .font(.callout).foregroundStyle(theme.cinnabar)
+                    .font(.callout).foregroundStyle(theme.amber)
                 if !waiting { modelLoadButtons }
             case .loaded:
                 Text(

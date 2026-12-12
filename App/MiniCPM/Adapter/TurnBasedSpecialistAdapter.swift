@@ -44,7 +44,7 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
             case .unsupportedProfile(let name):
                 "单工专才引擎不支持加载 \(name)。"
             case .missingSpecialistWeights(let name):
-                "尚未找到 \(name) 的本地权重文件，请在模型设置中导入或下载对应目录。"
+                "未找到 \(name) 的模型文件。可在「设置 › 模型与运行」中下载。"
             case .invalidModelDirectory(let reason):
                 "无法识别专才模型目录：\(reason)"
             case .commandRejected(let reason):

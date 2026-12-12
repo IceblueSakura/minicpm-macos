@@ -87,7 +87,7 @@ struct TurnComposerView: View {
 
             MultilineComposerEditor(
                 text: $store.draftText,
-                placeholder: store.isTemporary ? "临时对话，不会留下记录" : "问点什么，或拖入图片、PDF",
+                placeholder: store.isTemporary ? "临时对话，不会留下记录" : "输入问题，或拖入图片、PDF",
                 isEnabled: !store.isGeneratingTurn,
                 onSubmit: send,
                 onPasteImage: { bytes in
@@ -103,6 +103,7 @@ struct TurnComposerView: View {
                     deepThinkingOverride = !isDeepThinking
                 }
                 .minicpmSecondaryPill(highlighted: isDeepThinking)
+                .disabled(!store.isModelLoaded)
                 .help(isDeepThinking ? "已开启深度思考（关闭后直接回答）" : "开启深度思考（回答更细致）")
 
                 if attachmentTask != nil {
@@ -208,11 +209,12 @@ struct TurnComposerView: View {
             Button {
                 Task { await store.cancelTurnGeneration() }
             } label: {
+                // Stopping is a pause, not an error or capture: neutral ink, never cinnabar.
                 Image(systemName: "stop.fill")
                     .font(.caption2.weight(.bold))
-                    .foregroundStyle(Color.white)
+                    .foregroundStyle(theme.surface)
                     .frame(width: 26, height: 26)
-                    .background(theme.cinnabarFill, in: .circle)
+                    .background(theme.ink, in: .circle)
             }
             .buttonStyle(.plain)
             .help("停止生成")

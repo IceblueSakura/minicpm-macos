@@ -240,7 +240,7 @@ struct LiveControlsBar: View {
     }
 
     private var endLiveButton: some View {
-        Button("结束会话") { Task { await store.endLiveSession() } }
+        Button("结束") { Task { await store.endLiveSession() } }
             .minicpmDangerPill()
     }
 
@@ -349,7 +349,7 @@ struct PushToListenButton: View {
 
     var body: some View {
         Button {} label: {
-            Label(isHolding ? "正在倾听…" : "按住倾听", systemImage: isHolding ? "mic.fill" : "mic")
+            Label(isHolding ? "正在聆听…" : "按住说话", systemImage: isHolding ? "mic.fill" : "mic")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(!isEnabled ? theme.ink3 : (isHolding ? theme.jade : theme.ink))
                 .padding(.horizontal, 10)
@@ -371,7 +371,7 @@ struct PushToListenButton: View {
             onHoldingChanged(pressing)
         })
         .disabled(!isEnabled)
-        .accessibilityLabel(isHolding ? "正在倾听" : "按住倾听")
+        .accessibilityLabel(isHolding ? "正在聆听" : "按住说话")
     }
 }
 

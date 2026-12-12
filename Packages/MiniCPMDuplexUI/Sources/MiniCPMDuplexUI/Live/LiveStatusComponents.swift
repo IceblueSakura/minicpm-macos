@@ -11,15 +11,15 @@ struct LiveTurnBadge: View {
     private var statusWord: String {
         if !store.isLiveNonEnded { return "未在通话" }
         if store.turnState == .listening && !store.micOn && !store.visionChannel.isSendingFrames {
-            return "麦克风已关"
+            return "麦克风已关闭"
         }
         switch store.turnState {
         case .preparing: return "正在准备"
         case .listening: return "聆听中"
-        case .userSpeaking: return "正在听你说"
+        case .userSpeaking: return "正在接收语音"
         case .responding: return "正在回应"
-        case .forceListen: return "先听你说"
-        case .overlap: return "听到你了，先停下"
+        case .forceListen: return "等待说完"
+        case .overlap: return "已打断"
         case .paused: return "已暂停"
         case .restarting: return "正在重启"
         }
@@ -91,14 +91,14 @@ struct LivePresenceStage: View {
 
     private var headline: String {
         if store.lifecycle == .paused { return "已暂停" }
-        if isMicOff { return isPushToListen ? "按住就能说话" : "麦克风已关" }
+        if isMicOff { return isPushToListen ? "按住说话" : "麦克风已关闭" }
         return switch store.turnState {
         case .preparing: "正在准备…"
-        case .listening: "在听，随时开口"
-        case .userSpeaking: "正在听你说…"
+        case .listening: "聆听中"
+        case .userSpeaking: "正在接收语音…"
         case .responding: "正在回应"
-        case .forceListen: "先听你说完"
-        case .overlap: "听到你了，先停下"
+        case .forceListen: "等待说完"
+        case .overlap: "已打断"
         case .paused: "已暂停"
         case .restarting: "正在重新连接…"
         }
@@ -107,12 +107,12 @@ struct LivePresenceStage: View {
     private var hint: String? {
         if store.lifecycle == .paused { return nil } // The pause banner in the control bar explains why.
         if isMicOff {
-            return isPushToListen ? "按住「按住倾听」时它才会听，松开后回应。" : "点麦克风图标继续，也可以用「打字」补充。"
+            return isPushToListen ? "按住按钮或快捷键时聆听，松开后回应。" : "点击麦克风图标恢复，也可用「打字」补充。"
         }
         return switch store.turnState {
-        case .listening: isPushToListen ? "松开后它就会回应。" : "说完它就会接话，也可以随时打断。"
-        case .responding: isPushToListen ? nil : "想插话直接说就行。"
-        case .forceListen: "它会等你说完再回应。"
+        case .listening: isPushToListen ? "松开后自动回应。" : "说完后自动回应，可随时打断。"
+        case .responding: isPushToListen ? nil : "可直接开口打断。"
+        case .forceListen: "说完后再回应。"
         default: nil
         }
     }

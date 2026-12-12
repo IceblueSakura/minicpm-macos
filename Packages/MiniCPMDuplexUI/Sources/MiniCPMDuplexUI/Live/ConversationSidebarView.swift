@@ -552,8 +552,8 @@ public struct ConversationSidebarView: View {
         case .loading: "正在准备…"
         case .unloading: "正在释放内存…"
         case .quarantined: "正在重启…"
-        case .failed: "模型没有启动"
-        case .unloaded: "还没有载入模型"
+        case .failed: "模型载入失败"
+        case .unloaded: "模型未载入"
         }
     }
 
