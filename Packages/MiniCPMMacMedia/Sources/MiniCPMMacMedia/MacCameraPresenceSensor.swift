@@ -146,11 +146,11 @@ public enum CameraPresenceError: LocalizedError, Sendable, Equatable {
     public var errorDescription: String? {
         switch self {
         case .permissionDenied:
-            "无法访问摄像头，请在「系统设置 → 隐私与安全性 → 摄像头」中授权。"
+            MediaL10n.string("无法访问摄像头，请在「系统设置 → 隐私与安全性 → 摄像头」中授权。")
         case .noCameraAvailable:
-            "当前没有检测到可用的摄像头设备。"
+            MediaL10n.string("当前没有检测到可用的摄像头设备。")
         case .sessionConfigurationFailed:
-            "无法启动摄像头桌前感知，请检查摄像头是否被占用或重新选择设备。"
+            MediaL10n.string("无法启动摄像头桌前感知，请检查摄像头是否被占用或重新选择设备。")
         }
     }
 }

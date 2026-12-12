@@ -28,15 +28,15 @@ struct VoiceAndPersonaSettingsPage: View {
 
     private var voiceFooterText: String {
         if store.isLiveNonEnded {
-            return "实时通话进行中，请先结束通话后再切换参考音色。"
+            return AppLS("实时通话进行中，请先结束通话后再切换参考音色。")
         }
         if !store.isModelLoaded {
-            return "请先加载支持音色参考的模型（MiniCPM-o）后再选择参考音色或离线音色包。"
+            return AppLS("请先加载支持音色参考的模型（MiniCPM-o）后再选择参考音色或离线音色包。")
         }
         if store.isTemporary {
-            return "临时对话下无法保存自定义音色，请先切换到普通对话。"
+            return AppLS("临时对话下无法保存自定义音色，请先切换到普通对话。")
         }
-        return "自定义音色只留在这台 Mac 上，不同步云端。请确认已获得声音本人授权。"
+        return AppLS("自定义音色只留在这台 Mac 上，不同步云端。请确认已获得声音本人授权。")
     }
 
     var body: some View {
@@ -44,7 +44,7 @@ struct VoiceAndPersonaSettingsPage: View {
             if store.capabilities.allows(.voiceCloning) {
                 Section {
                     LabeledContent("当前自定义音色") {
-                        Text(store.voiceState?.displayName ?? "未选择（使用默认音色）")
+                        Text(store.voiceState?.displayName ?? AppLS("未选择（使用默认音色）"))
                             .foregroundStyle(.secondary)
                     }
                     if store.isDeveloperMode, let source = store.voiceState?.promptSource {
@@ -214,7 +214,7 @@ struct VoiceAndPersonaSettingsPage: View {
                             newPresetPrompt = ""
                         }
                     }
-                    Button(showsNewPreset ? "保存" : "新建人设…") {
+                    Button(showsNewPreset ? AppLS("保存") : AppLS("新建人设…")) {
                         guard showsNewPreset else {
                             withAnimation(.snappy(duration: 0.2)) { showsNewPreset = true }
                             return
@@ -263,7 +263,7 @@ struct VoiceAndPersonaSettingsPage: View {
                 prefs.personaPresets.append(imported)
                 prefs.applyPersonaByTitle(imported.title)
             } catch {
-                onReportError("无法读取人设文件：\(error.localizedDescription)")
+                onReportError(AppLS("无法读取人设文件：\(error.localizedDescription)"))
             }
         }
     }
@@ -271,9 +271,9 @@ struct VoiceAndPersonaSettingsPage: View {
     private var attentionNotesFooterText: String {
         switch prefs.proactivityLevel {
         case .proactive:
-            "当前为「积极搭话」档，伴侣会按以上说明在合适时机简短开口。关注说明会随人设导出分享；口头说“以后看到我……就……”会在你确认后写入。"
+            AppLS("当前为「积极搭话」档，伴侣会按以上说明在合适时机简短开口。关注说明会随人设导出分享；口头说“以后看到我……就……”会在你确认后写入。")
         case .quietObserver:
-            "当前为「克制观察」档，以上说明只用于理解语境，不会据此主动开口。如需主动提醒，可在「实时与在场」切到「积极搭话」。"
+            AppLS("当前为「克制观察」档，以上说明只用于理解语境，不会据此主动开口。如需主动提醒，可在「实时与在场」切到「积极搭话」。")
         }
     }
 
@@ -301,7 +301,7 @@ struct VoiceAndPersonaSettingsPage: View {
         let sanitized = item.sanitizedForExport()
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "\(item.title)-preset.json"
-        panel.title = "导出场景人设预设（不含个人对话与自定义音色）"
+        panel.title = AppLS("导出场景人设预设（不含个人对话与自定义音色）")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let encoder = JSONEncoder()
@@ -309,7 +309,7 @@ struct VoiceAndPersonaSettingsPage: View {
             let data = try encoder.encode(sanitized)
             try data.write(to: url, options: .atomic)
         } catch {
-            onReportError("导出失败：\(error.localizedDescription)")
+            onReportError(AppLS("导出失败：\(error.localizedDescription)"))
         }
     }
 }

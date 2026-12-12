@@ -88,7 +88,7 @@ struct LiveControlsBar: View {
 
             // Text supplement is revealed on demand (打字 button) or for a pending frame's note.
             if store.capabilities.allows(.duplexTextInject), showsTextInput || pending != nil {
-                TextField(pending == nil ? "输入文字补充，回车发送" : "补充说明（可选），回车发送", text: $liveTextDraft)
+                TextField(pending == nil ? LS("输入文字补充，回车发送") : LS("补充说明（可选），回车发送"), text: $liveTextDraft)
                     .textFieldStyle(.plain).focused($editorFocused)
                     .onSubmit { if pending == nil { sendLiveText() } else { sendPendingFrame() } }
                     .onExitCommand { setTextInput(false) }
@@ -125,7 +125,7 @@ struct LiveControlsBar: View {
         .background {
             WorkspaceImagePaste(composerHasFocus: editorFocused) { bytes in
                 guard canPrepareFrame else { return false }
-                stage(bytes, name: "粘贴图片")
+                stage(bytes, name: LS("粘贴图片"))
                 return true
             }
         }
@@ -146,13 +146,13 @@ struct LiveControlsBar: View {
                 .clipShape(.rect(cornerRadius: 6, style: .continuous)).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(frame.name).font(.caption.weight(.medium)).foregroundStyle(theme.ink).lineLimit(1)
-                Text("待发预览 · 确认后才发送").font(.caption2).foregroundStyle(theme.ink2)
+                Text(L("待发预览 · 确认后才发送")).font(.caption2).foregroundStyle(theme.ink2)
             }
             Spacer(minLength: 6)
-            if frameTask != nil { ProgressView().controlSize(.small).accessibilityLabel("正在处理图片") }
-            Button("发给模型", action: sendPendingFrame).minicpmProminentPill().keyboardShortcut(.defaultAction)
+            if frameTask != nil { ProgressView().controlSize(.small).accessibilityLabel(L("正在处理图片")) }
+            Button(L("发给模型"), action: sendPendingFrame).minicpmProminentPill().keyboardShortcut(.defaultAction)
                 .disabled(!canPrepareFrame)
-            Button("取消待发图片", systemImage: "xmark") { pending = nil }
+            Button(L("取消待发图片"), systemImage: "xmark") { pending = nil }
                 .minicpmIconButton()
                 .controlSize(.small)
                 .disabled(frameTask != nil)
@@ -168,27 +168,27 @@ struct LiveControlsBar: View {
             PushToListenButton(isHolding: $isHoldingPushToListen, isEnabled: store.lifecycle == .active) { holding in
                 store.setMicMuted(!holding)
             }
-            .help("按住按键期间才收听你说话；松开后不听，但它仍会继续说完")
+            .help(L("按住按键期间才收听你说话；松开后不听，但它仍会继续说完"))
         } else {
             // Fixed label so the row does not jump; the highlighted pill and accessibility value carry the state.
-            Button("先听我说") {
+            Button(L("先听我说")) {
                 runLiveAction { try await store.setForceListen(!store.forceListen) }
             }
             .minicpmSecondaryPill(highlighted: store.forceListen)
-            .accessibilityValue(store.forceListen ? "已开启" : "")
-            .help(store.forceListen ? "说完前它不会开口；再点一次恢复" : "让它先等你说完再回应")
+            .accessibilityValue(store.forceListen ? LS("已开启") : "")
+            .help(store.forceListen ? LS("说完前它不会开口；再点一次恢复") : LS("让它先等你说完再回应"))
             .disabled(store.lifecycle != .active)
             Button { store.setMicMuted(store.micOn) } label: {
-                Label(store.micOn ? "静音" : "取消静音", systemImage: store.micOn ? "mic" : "mic.slash.fill")
+                Label(store.micOn ? LS("静音") : LS("取消静音"), systemImage: store.micOn ? "mic" : "mic.slash.fill")
                     .labelStyle(.iconOnly)
                     .foregroundStyle(store.micOn ? theme.ink : theme.amber)
             }
             .minicpmSecondaryPill()
             .disabled(!store.isLiveNonEnded)
-            .help(store.micOn ? "静音麦克风" : "取消静音")
+            .help(store.micOn ? LS("静音麦克风") : LS("取消静音"))
         }
         // Only meaningful while it is speaking; stays in place so the row does not jump.
-        Button("停下回应") { runLiveAction { try await store.interruptResponse() } }
+        Button(L("停下回应")) { runLiveAction { try await store.interruptResponse() } }
             .minicpmSecondaryPill()
             .disabled(store.lifecycle != .active || !isModelResponding)
     }
@@ -202,17 +202,17 @@ struct LiveControlsBar: View {
     /// Mode switch lives behind 更多: the bar itself already changes shape with the mode.
     private var moreMenu: some View {
         Menu {
-            Picker("倾听方式", selection: listenModeBinding) {
+            Picker(L("倾听方式"), selection: listenModeBinding) {
                 Text(RuntimeCopy.liveListenModeTitle(pushToTalk: false)).tag("freeTalk")
                 Text(RuntimeCopy.liveListenModeTitle(pushToTalk: true)).tag("pushToListen")
             }
             .pickerStyle(.inline)
         } label: {
-            Label("更多", systemImage: "ellipsis")
+            Label(L("更多"), systemImage: "ellipsis")
         }
         .menuStyle(.button).menuIndicator(.hidden).minicpmSecondaryPill()
         .fixedSize()
-        .help("更多")
+        .help(L("更多"))
     }
 
     @ViewBuilder private var liveFrameControls: some View {
@@ -220,30 +220,30 @@ struct LiveControlsBar: View {
         if store.capabilities.allows(.visionStillFrame), captureScreen != nil || onChooseHDImageFrame != nil {
             Menu {
                 if let captureScreen {
-                    Button("截取当前屏幕", systemImage: "macwindow") { acquireFrame("屏幕截图.jpg", using: captureScreen) }
+                    Button(L("截取当前屏幕"), systemImage: "macwindow") { acquireFrame(LS("屏幕截图.jpg"), using: captureScreen) }
                 }
                 if let onChooseHDImageFrame {
-                    Button("选取图片", systemImage: "photo") { acquireFrame("高清图片.jpg", using: onChooseHDImageFrame) }
+                    Button(L("选取图片"), systemImage: "photo") { acquireFrame(LS("高清图片.jpg"), using: onChooseHDImageFrame) }
                 }
             } label: {
-                Label("画面", systemImage: "photo.on.rectangle")
+                Label(L("画面"), systemImage: "photo.on.rectangle")
             }
             .menuStyle(.button).menuIndicator(.hidden).minicpmSecondaryPill()
-            .fixedSize().disabled(!canPrepareFrame).help("给它看一张截图或图片；也可按 ⌘V 粘贴")
+            .fixedSize().disabled(!canPrepareFrame).help(L("给它看一张截图或图片；也可按 ⌘V 粘贴"))
         }
         if store.capabilities.allows(.duplexTextInject) {
             Button { setTextInput(!showsTextInput) } label: {
-                Label("打字", systemImage: "keyboard")
+                Label(L("打字"), systemImage: "keyboard")
             }
             .minicpmSecondaryPill(highlighted: showsTextInput)
             .disabled(store.lifecycle != .active)
-            .help("打字补充，回车发送，Esc 收起")
+            .help(L("打字补充，回车发送，Esc 收起"))
         }
         moreMenu
     }
 
     private var endLiveButton: some View {
-        Button("结束") { Task { await store.endLiveSession() } }
+        Button(L("结束")) { Task { await store.endLiveSession() } }
             .minicpmDangerPill()
     }
 
@@ -272,7 +272,7 @@ struct LiveControlsBar: View {
 
     private func stage(_ bytes: Data, name: String) {
         guard bytes.count <= 64 * 1024 * 1024, let image = NSImage(data: bytes) else {
-            onFailure("无法预览此图片，请选择常规图片文件。"); return
+            onFailure(LS("无法预览此图片，请选择常规图片文件。")); return
         }
         onFailure(nil)
         pending = PendingFrame(bytes: bytes, name: name, preview: image, isJPEG: bytes.starts(with: [0xff, 0xd8]))
@@ -339,7 +339,7 @@ struct LiveControlsBar: View {
 
     private enum LiveImageFailure: LocalizedError {
         case preparationUnavailable
-        var errorDescription: String? { "暂时无法直接转换剪贴板图片，请改用「选取图片」。" }
+        var errorDescription: String? { LS("暂时无法直接转换剪贴板图片，请改用「选取图片」。") }
     }
 }
 
@@ -352,7 +352,7 @@ struct PushToListenButton: View {
 
     var body: some View {
         Button {} label: {
-            Label(isHolding ? "正在聆听…" : "按住说话", systemImage: isHolding ? "mic.fill" : "mic")
+            Label(isHolding ? LS("正在聆听…") : LS("按住说话"), systemImage: isHolding ? "mic.fill" : "mic")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(!isEnabled ? theme.ink3 : (isHolding ? theme.jade : theme.ink))
                 .padding(.horizontal, 10)
@@ -374,7 +374,7 @@ struct PushToListenButton: View {
             onHoldingChanged(pressing)
         })
         .disabled(!isEnabled)
-        .accessibilityLabel(isHolding ? "正在聆听" : "按住说话")
+        .accessibilityLabel(isHolding ? LS("正在聆听") : LS("按住说话"))
     }
 }
 

@@ -8,6 +8,12 @@ public struct AnnotateSheetView: View {
         case rectangle = "矩形框选"
         case freehand = "自由画笔"
         var id: String { rawValue }
+        var displayTitle: LocalizedStringResource {
+            switch self {
+            case .rectangle: L("矩形框选")
+            case .freehand: L("自由画笔")
+            }
+        }
     }
 
     private enum StrokeItem {
@@ -29,7 +35,7 @@ public struct AnnotateSheetView: View {
     @State private var activePoints: [CGPoint] = []
 
     public init(
-        title: String = "圈注",
+        title: String = LS("圈注"),
         previewImage: NSImage? = nil,
         onApply: ((Int) -> Void)? = nil
     ) {
@@ -44,9 +50,9 @@ public struct AnnotateSheetView: View {
                 Text(title)
                     .font(.headline)
                 Spacer()
-                Picker("标注工具", selection: $tool) {
+                Picker(L("标注工具"), selection: $tool) {
                     ForEach(Tool.allCases) { item in
-                        Text(item.rawValue).tag(item)
+                        Text(item.displayTitle).tag(item)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -54,14 +60,14 @@ public struct AnnotateSheetView: View {
                 .labelsHidden()
                 .fixedSize()
 
-                Button("撤销") {
+                Button(L("撤销")) {
                     if !strokes.isEmpty { strokes.removeLast() }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(strokes.isEmpty)
 
-                Button("清空") {
+                Button(L("清空")) {
                     strokes.removeAll()
                 }
                 .buttonStyle(.bordered)
@@ -129,15 +135,15 @@ public struct AnnotateSheetView: View {
             )
 
             HStack {
-                Text("圈出局部细节供模型聚焦，未发送前可随时取消。")
+                Text(L("圈出局部细节供模型聚焦，未发送前可随时取消。"))
                     .font(.caption)
                     .foregroundStyle(theme.ink2)
                 Spacer()
-                Button("取消") { dismiss() }
+                Button(L("取消")) { dismiss() }
                     .buttonStyle(.bordered)
                     .controlSize(.regular)
                     .keyboardShortcut(.cancelAction)
-                Button("应用圈注（\(strokes.count) 处）") {
+                Button(L("应用圈注（\(strokes.count) 处）")) {
                     onApply?(strokes.count)
                     dismiss()
                 }
@@ -152,10 +158,10 @@ public struct AnnotateSheetView: View {
 
     private var placeholderBackdrop: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("画面圈注")
+            Text(L("画面圈注"))
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(theme.ink2)
-            Text("拖拽框选或涂画重点区域。")
+            Text(L("拖拽框选或涂画重点区域。"))
                 .font(.caption)
                 .foregroundStyle(theme.ink3)
         }

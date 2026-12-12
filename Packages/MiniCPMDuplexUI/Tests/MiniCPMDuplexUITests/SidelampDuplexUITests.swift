@@ -65,7 +65,7 @@ private final class UIStubMediaHost: MediaHost {
     func reclaimRecording(_ ref: DualTrackRecordingRef) {}
 }
 
-@Suite("Sidelamp MiniCPMDuplexUI Tests")
+@Suite("Sidelamp MiniCPMDuplexUI Tests", .serialized)
 struct SidelampDuplexUITests {
     private static func makeDate(year: Int, month: Int, day: Int, hour: Int, minute: Int, calendar: Calendar) -> Date {
         let components = DateComponents(year: year, month: month, day: day, hour: hour, minute: minute)
@@ -379,5 +379,23 @@ struct SidelampDuplexUITests {
         let overlaySize = overlayHost.fittingSize
         #expect(overlaySize.width > 200)
         #expect(overlaySize.height > 80)
+    }
+
+    @Test("MiniCPMDuplexUI bundle localizes strings live in zh-Hans and en")
+    func uiBundleLocalizationSwitchesLive() {
+        #expect(AmbientTimePeriod.morning.displayTitle == "上午")
+        #expect(DownloadText.remaining(30) == "剩余不到 1 分钟")
+        #expect(DownloadText.line(.finished) == "下载完成")
+
+        CoreL10n.withLocale(Locale(identifier: "en")) {
+            #expect(AmbientTimePeriod.morning.displayTitle == "Morning")
+            #expect(AmbientTimePeriod.evening.displayTitle == "Evening")
+            #expect(DownloadText.remaining(30) == "less than 1 min left")
+            #expect(DownloadText.line(.finished) == "Download complete")
+            #expect(DownloadText.line(.failed(.offline, received: 0, total: 100)) == "Offline mode is on, so downloads are disabled.")
+            #expect(PermissionPrePromptSheet.PermissionKind.camera.displayTitle == "Camera")
+        }
+
+        #expect(AmbientTimePeriod.morning.displayTitle == "上午")
     }
 }

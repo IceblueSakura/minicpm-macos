@@ -79,4 +79,25 @@ struct PreviewFixtureTests {
         #expect(store.lifecycle == .active)
         #expect(store.isLiveNonEnded)
     }
+
+    @Test func previewDownloadMarksInstalledInMemory() async {
+        let manifest = ModelDownloadManifest(
+            profileID: ModelCatalog.ocr10.id,
+            files: [ModelDownloadFile(path: "ocr.gguf", bytes: 100)],
+            sources: [URL(string: "https://models.example/ocr")!]
+        )
+        let center = ModelDownloadCenter(
+            manifests: [manifest],
+            transport: PreviewDownloadTransport(step: 1.0),
+            networkLog: NetworkActivityLog(),
+            isOffline: { false }
+        )
+        #expect(!center.hasInMemoryInstalledModel(manifest.profileID))
+        await center.start(manifest.profileID)
+        for _ in 0..<200 where center.status(for: manifest.profileID)?.isActive != false {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(center.status(for: manifest.profileID) == .finished)
+        #expect(center.hasInMemoryInstalledModel(manifest.profileID))
+    }
 }

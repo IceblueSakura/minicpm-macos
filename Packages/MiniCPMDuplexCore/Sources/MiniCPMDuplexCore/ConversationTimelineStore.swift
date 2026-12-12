@@ -7,6 +7,14 @@ public enum ConversationDateGroup: String, CaseIterable, Identifiable, Sendable 
     case earlier = "更早"
 
     public var id: String { rawValue }
+
+    public var displayTitle: String {
+        switch self {
+        case .today: CoreL10n.string("今天")
+        case .yesterday: CoreL10n.string("昨天")
+        case .earlier: CoreL10n.string("更早")
+        }
+    }
 }
 
 @MainActor

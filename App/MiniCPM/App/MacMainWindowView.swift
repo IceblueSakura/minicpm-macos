@@ -9,6 +9,7 @@ struct MacMainWindowView: View {
     @Environment(\.openSettings) private var openSettings
     @Environment(\.minicpmTheme) private var theme
     @Environment(\.companionHotKey) private var hotKeys
+    @Environment(\.modelDownloads) private var downloads
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var displayMode: WorkspaceDisplayMode = .conversation
     @State private var showsModelSwitcher = false
@@ -27,9 +28,12 @@ struct MacMainWindowView: View {
 
     /// The window title follows the open conversation: 今日, 临时对话 or the topic title.
     private var windowTitle: String {
-        if store.isViewingAmbientStream { return "今日" }
-        if store.isTemporary { return "临时对话" }
-        return store.conversations.first { $0.id == store.activeConversationID }?.title ?? "Sidelamp"
+        if store.isViewingAmbientStream { return AppLS("今日") }
+        if store.isTemporary { return AppLS("临时对话") }
+        let raw = store.conversations.first { $0.id == store.activeConversationID }?.title
+        if raw == "新对话" { return AppLS("新对话") }
+        if raw == "实时对话" { return AppLS("实时对话") }
+        return raw ?? "Sidelamp"
     }
 
     var body: some View {
@@ -52,6 +56,7 @@ struct MacMainWindowView: View {
                 mediaBridge: workspace.mediaBridge,
                 installedModels: modelSwitcherDirectories
             )
+            .id(prefs.appLanguage)
             .navigationSplitViewColumnWidth(min: 208, ideal: 236, max: 280)
         } detail: {
             LiveWorkspaceView(
@@ -100,6 +105,7 @@ struct MacMainWindowView: View {
                 modelSwitcherDirectories: modelSwitcherDirectories,
                 showsContextRing: prefs.showsContextRing
             )
+            .id(prefs.appLanguage)
         }
         .frame(minWidth: 820, minHeight: 540)
         .navigationTitle(windowTitle)
@@ -128,7 +134,7 @@ struct MacMainWindowView: View {
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
-                Button(companion.isVisible ? "隐藏伴侣浮条" : "显示伴侣浮条", systemImage: "capsule", action: toggleCompanion)
+                Button(companion.isVisible ? AppLS("隐藏伴侣浮条") : AppLS("显示伴侣浮条"), systemImage: "capsule", action: toggleCompanion)
                     .help("伴侣浮条 (\(hotKeys?.combo.displayString ?? HotKeyCombo.companionDefault.displayString))")
 
                 // The button icon is the always-on load gauge (no separate hairline or badge).
@@ -199,8 +205,11 @@ struct MacMainWindowView: View {
     private var modelSwitcherDirectories: ModelSwitcherDirectoryAccess {
         ModelSwitcherDirectoryAccess(readFiles: {
             var files: [String: ModelWeightFiles] = [:]
-            for profile in store.availableModels where MacDesktopActions.managedModelDirectory(for: profile) != nil {
-                files[profile.id] = .downloaded
+            for profile in store.availableModels {
+                if MacDesktopActions.managedModelDirectory(for: profile) != nil
+                    || downloads?.hasInMemoryInstalledModel(profile.id) == true {
+                    files[profile.id] = .downloaded
+                }
             }
             if let saved = savedModels.savedInfo {
                 files[ModelCatalog.omni45.id] = .remembered(folderName: saved.folderName, revision: savedModels.associationRevision)
@@ -214,16 +223,16 @@ struct MacMainWindowView: View {
             case .remembered(let folder, let revision):
                 guard !store.residentModelIDs.contains(profile.id),
                       savedModels.associationRevision == revision else {
-                    return "记住的模型目录已变更，请重新选择。"
+                    return AppLS("记住的模型目录已变更，请重新选择。")
                 }
                 if profile.id == ModelCatalog.omni45.id {
                     guard savedModels.savedInfo?.folderName == folder else {
-                        return "记住的模型目录已变更，请重新选择。"
+                        return AppLS("记住的模型目录已变更，请重新选择。")
                     }
                     return await MacDesktopActions.loadSavedDirectory(store: store, savedStore: savedModels)
                 }
                 guard savedModels.savedSpecialists[profile.id]?.folderName == folder else {
-                    return "记住的模型目录已变更，请重新选择。"
+                    return AppLS("记住的模型目录已变更，请重新选择。")
                 }
                 return await MacDesktopActions.loadSavedSpecialist(profile, store: store, savedStore: savedModels)
             case .downloaded:

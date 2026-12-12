@@ -208,7 +208,7 @@ public struct AmbientReturnPrompt: Identifiable, Sendable, Equatable {
         targetMode: PresenceMode = .continuousAmbient,
         stepDownReason: PresenceStepDownReason,
         headline: String,
-        actionLabel: String = "回到持续倾听",
+        actionLabel: String = CoreL10n.string("回到持续倾听"),
         createdAt: Date = .now
     ) {
         self.id = id

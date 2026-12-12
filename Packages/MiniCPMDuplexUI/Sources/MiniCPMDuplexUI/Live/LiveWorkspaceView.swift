@@ -59,7 +59,7 @@ public struct LiveWorkspaceView: View {
         customReplyFontFamily: String? = nil,
         defaultDeepThinking: Bool = false,
         liveListenMode: Binding<String>? = nil,
-        activePersonaTitle: String = "日常伴侣",
+        activePersonaTitle: String = LS("日常伴侣"),
         availablePersonaTitles: [String] = PersonaPresetItem.defaults.map(\.title),
         onSelectPersona: ((String) -> Void)? = nil,
         savedModelFolderName: String? = nil,
@@ -337,12 +337,12 @@ private struct WorkspaceStatusBanner: View {
                 tint: theme.jade,
                 background: theme.jadeSoft,
                 border: theme.jade.opacity(0.35),
-                text: "另一个对话正在实时通话。切换模型前请先结束原通话。"
+                text: LS("另一个对话正在实时通话。切换模型前请先结束原通话。")
             ) {
-                Button("返回通话") { try? store.returnToLiveConversation() }
+                Button(L("返回通话")) { try? store.returnToLiveConversation() }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                Button("结束原通话并切换") {
+                Button(L("结束原通话并切换")) {
                     Task { await store.endLiveSession() }
                 }
                 .minicpmDangerPill()
@@ -356,11 +356,11 @@ private struct WorkspaceStatusBanner: View {
                 background: theme.amberSoft,
                 border: theme.amber.opacity(0.4),
                 text: waiting
-                    ? "模型服务正在重启（\(RuntimeCopy.faultReason(reason, technical: store.isDeveloperMode))）…"
-                    : "模型服务已重启，请重新载入模型。"
+                    ? LS("模型服务正在重启（\(RuntimeCopy.faultReason(reason, technical: store.isDeveloperMode))）…")
+                    : LS("模型服务已重启，请重新载入模型。")
             ) {
                 if !waiting {
-                    Button("重新载入", action: onLoadSavedModel ?? acquisition.openSwitcher)
+                    Button(L("重新载入"), action: onLoadSavedModel ?? acquisition.openSwitcher)
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                 }
@@ -373,7 +373,7 @@ private struct WorkspaceStatusBanner: View {
                 border: theme.amber.opacity(0.4),
                 text: err
             ) {
-                Button("知道了") {
+                Button(L("知道了")) {
                     failure = nil
                     store.dismissRuntimeError()
                 }
@@ -388,7 +388,7 @@ private struct WorkspaceStatusBanner: View {
                 border: theme.amber.opacity(0.4),
                 text: RuntimeCopy.faultReason(reason, technical: store.isDeveloperMode)
             ) {
-                Button("重新载入", action: onLoadSavedModel ?? acquisition.openSwitcher)
+                Button(L("重新载入"), action: onLoadSavedModel ?? acquisition.openSwitcher)
                     .minicpmProminentPill()
                     .controlSize(.small)
             }
@@ -402,7 +402,7 @@ private struct WorkspaceStatusBanner: View {
             .padding(10)
             .sidebandCard()
         } else if case .unloading = store.bundleState, !store.timeline.isEmpty {
-            bannerRow(icon: "arrow.triangle.2.circlepath", tint: theme.ink2, background: theme.raised, border: theme.line, text: "正在释放模型内存…") {
+            bannerRow(icon: "arrow.triangle.2.circlepath", tint: theme.ink2, background: theme.raised, border: theme.line, text: LS("正在释放模型内存…")) {
                 EmptyView()
             }
         } else if let remaining = store.idleCountdownSeconds, store.lifecycle == .active {
@@ -411,16 +411,16 @@ private struct WorkspaceStatusBanner: View {
                 tint: theme.amber,
                 background: theme.amberSoft,
                 border: theme.amber.opacity(0.4),
-                text: "长时间未听到声音，将在 \(remaining) 秒后自动暂停。"
+                text: LS("长时间未听到声音，将在 \(remaining) 秒后自动暂停。")
             ) {
-                Button("继续聊") { store.keepLiveSessionAlive() }
+                Button(L("继续聊")) { store.keepLiveSessionAlive() }
                     .minicpmProminentPill()
                     .controlSize(.small)
             }
         } else if !store.isModelLoaded, store.capabilities.allows(.turnBasedText), !store.timeline.isEmpty, !store.isLiveNonEnded {
-            bannerRow(icon: "cube", tint: theme.ink2, background: theme.raised, border: theme.line, text: "当前未载入模型，草稿已保留。") {
+            bannerRow(icon: "cube", tint: theme.ink2, background: theme.raised, border: theme.line, text: LS("当前未载入模型，草稿已保留。")) {
                 if let folder = savedModelFolderName, let load = onLoadSavedModel {
-                    Button("载入上次模型（\(folder)）", action: load)
+                    Button(L("载入上次模型（\(folder)）"), action: load)
                         .minicpmProminentPill()
                         .controlSize(.small)
                 } else {
@@ -430,9 +430,9 @@ private struct WorkspaceStatusBanner: View {
                 }
             }
         } else if store.pendingReloadRequired, !store.isLiveNonEnded {
-            bannerRow(icon: "arrow.clockwise", tint: theme.amber, background: theme.amberSoft, border: theme.amber.opacity(0.4), text: "参数已改动，将在重新载入模型后生效。") {
+            bannerRow(icon: "arrow.clockwise", tint: theme.amber, background: theme.amberSoft, border: theme.amber.opacity(0.4), text: LS("参数已改动，将在重新载入模型后生效。")) {
                 if let reload = onReloadModel {
-                    Button("立即重载", action: reload)
+                    Button(L("立即重载"), action: reload)
                         .minicpmProminentPill()
                         .controlSize(.small)
                         .disabled(store.isGeneratingTurn)
@@ -496,28 +496,28 @@ private struct LiveLaunchBar: View {
                         catch { onFailure(error.localizedDescription) }
                     }
                 } label: {
-                    Label("开始实时语音", systemImage: "waveform")
+                    Label(L("开始实时语音"), systemImage: "waveform")
                 }
                 .minicpmProminentPill()
                 .disabled(!store.canReloadOrStartModel || store.currentPressure == .critical)
 
                 Spacer(minLength: 8)
                 if showsHint {
-                    Text("语音对话中支持文字补充与看图")
+                    Text(L("语音对话中支持文字补充与看图"))
                         .font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
                 }
             } else if let folder = savedModelFolderName, let loadSaved = onLoadSavedModel {
-                Button("载入模型（\(folder)）", action: loadSaved)
+                Button(L("载入模型（\(folder)）"), action: loadSaved)
                     .minicpmProminentPill()
                     .disabled(!store.canReloadOrStartModel)
                 if let importDirectory = acquisition.importDirectory {
-                    Button("更换目录", action: importDirectory)
+                    Button(L("更换目录"), action: importDirectory)
                         .buttonStyle(.bordered)
                         .disabled(!store.canReloadOrStartModel)
                 }
                 Spacer(minLength: 8)
                 if showsHint {
-                    Text("就绪后即可开始实时对话")
+                    Text(L("就绪后即可开始实时对话"))
                         .font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
                 }
             } else {
@@ -526,7 +526,7 @@ private struct LiveLaunchBar: View {
                     .disabled(!store.canReloadOrStartModel)
                 Spacer(minLength: 8)
                 if showsHint {
-                    Text("载入模型后即可开始实时对话")
+                    Text(L("载入模型后即可开始实时对话"))
                         .font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
                 }
             }
@@ -543,12 +543,12 @@ private struct ReadOnlyOtherLiveBar: View {
         HStack(spacing: 10) {
             LiveTurnBadge(store: store)
             Spacer(minLength: 8)
-            Button("返回实时通话") {
+            Button(L("返回实时通话")) {
                 do { try store.returnToLiveConversation() }
                 catch { onFailure(error.localizedDescription) }
             }
             .minicpmProminentPill()
-            Button("结束") {
+            Button(L("结束")) {
                 Task { await store.endLiveSession() }
             }
             .minicpmDangerPill()
@@ -597,13 +597,13 @@ struct ModelAcquisition {
     @ViewBuilder
     func primaryButton() -> some View {
         if hasInstalledModels {
-            Button("载入…", action: openSwitcher)
+            Button(L("载入…"), action: openSwitcher)
         } else if let download {
-            Button("下载模型", action: download)
+            Button(L("下载模型"), action: download)
         } else if let importDirectory {
-            Button("选择模型目录…", action: importDirectory)
+            Button(L("选择模型目录…"), action: importDirectory)
         } else {
-            Button("选择模型…", action: openSwitcher)
+            Button(L("选择模型…"), action: openSwitcher)
         }
     }
 }

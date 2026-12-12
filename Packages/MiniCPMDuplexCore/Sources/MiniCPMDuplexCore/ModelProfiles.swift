@@ -6,10 +6,10 @@ public enum ModelFamily: String, CaseIterable, Identifiable, Codable, Sendable {
     public var id: String { rawValue }
     public var roleTitle: String {
         switch self {
-        case .textCode: "文字与文档"
-        case .visionDocs: "高清视觉与相册"
-        case .ocrDocs: "文档解析"
-        case .omniDuplex: "全双工语音与看屏"
+        case .textCode: CoreL10n.string("文字与文档")
+        case .visionDocs: CoreL10n.string("高清视觉与相册")
+        case .ocrDocs: CoreL10n.string("文档解析")
+        case .omniDuplex: CoreL10n.string("全双工语音与看屏")
         }
     }
     public var symbolName: String {
@@ -27,14 +27,55 @@ public struct ModelProfile: Identifiable, Codable, Sendable, Equatable {
     public let displayName: String
     public let shortName: String
     public let family: ModelFamily
-    public let summary: String
-    public let parameterLabel: String
+    private let storedSummary: String
+    private let storedParameterLabel: String
     public let quantizationLabel: String
     public let estimatedWeightBytes: UInt64
     public let estimatedVisionEncoderBytes: UInt64
     public let contextLengthMax: Int
     public let capabilities: Set<RuntimeCapability>
-    public let availabilityNote: String?
+    private let storedAvailabilityNote: String?
+
+    /// Dynamically localized summary for built-in catalog profiles so switching interface language updates live.
+    public var summary: String {
+        switch id {
+        case ModelCatalog.omni45.id: CoreL10n.string("能听、能看、能随时插话的实时语音助手。")
+        case ModelCatalog.text15B.id: CoreL10n.string("适合写文案、写代码与阅读长文本。")
+        case ModelCatalog.vision1B.id: CoreL10n.string("轻量快速识图、看截图与文字提取。")
+        case ModelCatalog.vision35B.id: CoreL10n.string("适合复杂图表、文档和细节丰富的图片。")
+        case ModelCatalog.ocr10.id: CoreL10n.string("扫描 PDF、票据、表格与公式转 Markdown。")
+        case ModelCatalog.sala9B.id: CoreL10n.string("百页长文档与超长对话低内存精读。")
+        default: storedSummary
+        }
+    }
+
+    public var parameterLabel: String {
+        switch id {
+        case ModelCatalog.omni45.id: CoreL10n.string("9.4B 全模态")
+        case ModelCatalog.text15B.id: CoreL10n.string("15B MoE · 2.5B 激活")
+        case ModelCatalog.vision1B.id: CoreL10n.string("1.5B 轻量视觉")
+        case ModelCatalog.vision35B.id: CoreL10n.string("35B MoE · 3B 激活")
+        case ModelCatalog.ocr10.id: CoreL10n.string("1.3B 精准 OCR")
+        case ModelCatalog.sala9B.id: CoreL10n.string("9B 混合注意力")
+        default: storedParameterLabel
+        }
+    }
+
+    public var availabilityNote: String? {
+        guard storedAvailabilityNote != nil else { return nil }
+        if id == ModelCatalog.sala9B.id {
+            return CoreL10n.string("后续版本开放")
+        }
+        return storedAvailabilityNote
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, displayName, shortName, family
+        case storedSummary = "summary"
+        case storedParameterLabel = "parameterLabel"
+        case quantizationLabel, estimatedWeightBytes, estimatedVisionEncoderBytes, contextLengthMax, capabilities
+        case storedAvailabilityNote = "availabilityNote"
+    }
 
     public init(
         id: String, displayName: String, shortName: String, family: ModelFamily, summary: String,
@@ -46,14 +87,14 @@ public struct ModelProfile: Identifiable, Codable, Sendable, Equatable {
         self.displayName = displayName
         self.shortName = shortName
         self.family = family
-        self.summary = summary
-        self.parameterLabel = parameterLabel
+        self.storedSummary = summary
+        self.storedParameterLabel = parameterLabel
         self.quantizationLabel = quantizationLabel
         self.estimatedWeightBytes = estimatedWeightBytes
         self.estimatedVisionEncoderBytes = estimatedVisionEncoderBytes
         self.contextLengthMax = contextLengthMax
         self.capabilities = capabilities
-        self.availabilityNote = availabilityNote
+        self.storedAvailabilityNote = availabilityNote
     }
 }
 
@@ -162,18 +203,18 @@ public enum UnifiedMemoryEstimator {
         let tokensWithinBudget = min(max(0, profile.contextLengthMax),
                                      Int(clamping: (memory.safeBudgetBytes - min(memory.baseBytes, memory.safeBudgetBytes)) / kvBytesPerToken(profile)))
         if memory.baseBytes > memory.safeBudgetBytes {
-            (level, summary, badge) = (.modelTooLarge, "模型所需内存已超出当前设备的安全可用空间。", "内存不足")
+            (level, summary, badge) = (.modelTooLarge, CoreL10n.string("模型所需内存已超出当前设备的安全可用空间。"), CoreL10n.string("内存不足"))
             constraint = .fixedMemoryExceedsBudget
         } else if nCtx <= 0 || nCtx > profile.contextLengthMax || memory.workloadBytes > memory.safeBudgetBytes {
-            (level, summary, badge) = (.contextTooLong, "请调短对话记忆范围以适应当前内存。", "记忆偏长")
+            (level, summary, badge) = (.contextTooLong, CoreL10n.string("请调短对话记忆范围以适应当前内存。"), CoreL10n.string("记忆偏长"))
             if nCtx <= 0 { constraint = .invalidContextLength }
             else if nCtx > profile.contextLengthMax { constraint = .modelContextLimit(maxTokens: profile.contextLengthMax) }
             else { constraint = .contextExceedsBudget }
         } else if Double(memory.workloadBytes) >= Double(memory.safeBudgetBytes) * 0.85 {
-            (level, summary, badge) = (.tight, "可以运行，但可用内存余量较少。", "余量较紧")
+            (level, summary, badge) = (.tight, CoreL10n.string("可以运行，但可用内存余量较少。"), CoreL10n.string("余量较紧"))
             constraint = .lowHeadroom
         } else {
-            (level, summary, badge) = (.fits, "可在当前设备上顺畅运行。", "可运行")
+            (level, summary, badge) = (.fits, CoreL10n.string("可在当前设备上顺畅运行。"), CoreL10n.string("可运行"))
             constraint = nil
         }
         return MemoryFitAssessment(level: level, estimatedTotalBytes: memory.workloadBytes,

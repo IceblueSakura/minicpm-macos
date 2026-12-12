@@ -17,7 +17,7 @@ public struct ThemeSwatchGrid: View {
 
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("界面表面")
+                Text(L("界面表面"))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
@@ -52,11 +52,11 @@ public struct ThemeSwatchGrid: View {
                                         .font(.subheadline.weight(isSelected ? .semibold : .regular))
                                         .foregroundStyle(Color.primary)
                                     if surface.id == SurfaceCatalog.defaultID {
-                                        Text("默认")
+                                        Text(L("默认"))
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
                                     } else if surface.id == "xuan" {
-                                        Text("护眼暖纸")
+                                        Text(L("护眼暖纸"))
                                             .font(.caption2)
                                             .foregroundStyle(palette.jade)
                                     }
@@ -76,7 +76,7 @@ public struct ThemeSwatchGrid: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("模型强调色（独立于系统强调色，避开朱砂采集信号）")
+                Text(L("模型强调色（独立于系统强调色，避开朱砂采集信号）"))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {

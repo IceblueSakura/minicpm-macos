@@ -12,7 +12,7 @@ struct LiveConversationTimeline: View {
     let onQuoteText: (String) -> Void
     var replyFont: ReplyFont = .system
     var customReplyFontFamily: String? = nil
-    var activePersonaTitle: String = "日常伴侣"
+    var activePersonaTitle: String = LS("日常伴侣")
     var availablePersonaTitles: [String] = PersonaPresetItem.defaults.map(\.title)
     var onSelectPersona: ((String) -> Void)? = nil
     var savedModelFolderName: String? = nil
@@ -159,11 +159,11 @@ struct LiveConversationTimeline: View {
                 Text(RuntimeCopy.readiness(.unloaded, hasInstalledModels: acquisition.hasInstalledModels))
                     .font(.title3.weight(.semibold))
                 if !acquisition.hasInstalledModels {
-                    Text("安装模型后即可开始对话。").font(.callout).foregroundStyle(theme.ink2)
+                    Text(L("安装模型后即可开始对话。")).font(.callout).foregroundStyle(theme.ink2)
                 }
                 modelLoadButtons
             case .failed(let reason):
-                Text("\(store.selectedModel.displayName) 载入失败").font(.title3.weight(.semibold))
+                Text(L("\(store.selectedModel.displayName) 载入失败")).font(.title3.weight(.semibold))
                 // Amber: a recoverable configuration problem; cinnabar stays reserved for capture (L1).
                 Text(RuntimeCopy.faultReason(reason, technical: store.isDeveloperMode))
                     .font(.callout).foregroundStyle(theme.amber)
@@ -174,27 +174,27 @@ struct LiveConversationTimeline: View {
                 Text("\(RuntimeCopy.loadingStage(stage, technical: store.isDeveloperMode))…")
                     .font(.callout).foregroundStyle(theme.ink2)
             case .unloading:
-                ProgressView("正在释放模型内存…")
+                ProgressView(LS("正在释放模型内存…"))
             case .quarantined(let reason, let waiting):
                 Text(waiting
-                     ? "模型服务正在重启（\(RuntimeCopy.faultReason(reason, technical: store.isDeveloperMode))）…"
-                     : "模型服务已重启，请重新载入模型。")
+                     ? LS("模型服务正在重启（\(RuntimeCopy.faultReason(reason, technical: store.isDeveloperMode))）…")
+                     : LS("模型服务已重启，请重新载入模型。"))
                     .font(.callout).foregroundStyle(theme.amber)
                 if !waiting { modelLoadButtons }
             case .loaded:
                 Text(
                     store.isTemporary
-                        ? "这段对话不会留下记录"
-                        : (store.isViewingAmbientStream ? "今天想一起做点什么？" : "想一起做点什么？")
+                        ? LS("这段对话不会留下记录")
+                        : (store.isViewingAmbientStream ? LS("今天想一起做点什么？") : LS("想一起做点什么？"))
                 )
                 .font(.title2.weight(.semibold))
                 if store.isViewingAmbientStream, !store.isTemporary {
-                    Text("全天候伴随互动、时间提醒与随手提问会按时段自然沉淀在这里")
+                    Text(L("全天候伴随互动、时间提醒与随手提问会按时段自然沉淀在这里"))
                         .font(.callout)
                         .foregroundStyle(theme.ink2)
                 }
                 if store.isDeveloperMode {
-                    Text("\(store.selectedModel.displayName) · 已就绪").font(.footnote).foregroundStyle(theme.ink2)
+                    Text(L("\(store.selectedModel.displayName) · 已就绪")).font(.footnote).foregroundStyle(theme.ink2)
                 }
                 if let onSelectPersona {
                     VStack(spacing: 6) {
@@ -207,14 +207,14 @@ struct LiveConversationTimeline: View {
                             }
                         }
                         if store.isTemporary {
-                            Text("不保存记录和录音，也不使用你的个人偏好")
+                            Text(L("不保存记录和录音，也不使用你的个人偏好"))
                                 .font(.caption2).foregroundStyle(theme.ink3)
                         }
                     }
                     .padding(.top, 2)
                 }
             }
-            Text("你在和 AI 模型对话，它可能出错，重要信息请核实。")
+            Text(L("你在和 AI 模型对话，它可能出错，重要信息请核实。"))
                 .font(.caption)
                 .foregroundStyle(theme.ink3)
                 .padding(.top, 6)
@@ -230,7 +230,7 @@ struct LiveConversationTimeline: View {
         HStack(spacing: 10) {
             if store.selectedModel.id == ModelCatalog.omni45.id,
                let folder = savedModelFolderName, let loadSaved = onLoadSavedModel {
-                Button("载入", action: loadSaved)
+                Button(L("载入"), action: loadSaved)
                     .minicpmProminentPill()
                     .help(folder)
             } else {
@@ -239,7 +239,7 @@ struct LiveConversationTimeline: View {
             }
             // Developer mode: local directory import beside the main path.
             if let importDirectory = acquisition.importDirectory {
-                Button(acquisition.hasInstalledModels ? "更换目录…" : "从本地目录导入…", action: importDirectory)
+                Button(acquisition.hasInstalledModels ? LS("更换目录…") : LS("从本地目录导入…"), action: importDirectory)
                     .buttonStyle(.bordered)
             }
         }
@@ -260,7 +260,7 @@ struct LiveConversationTimeline: View {
     private func modelSwitch(_ event: ModelSwitchEvent) -> some View {
         HStack(spacing: 8) {
             SidebandHairline()
-            Text("已切换至 \(event.toModelName)")
+            Text(L("已切换至 \(event.toModelName)"))
                 .font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
                 .padding(.horizontal, 9).padding(.vertical, 4).background(theme.sunken, in: .capsule)
             SidebandHairline()
@@ -297,12 +297,12 @@ struct LiveConversationTimeline: View {
                     Button {
                         store.draftText = message.text
                     } label: {
-                        Label("编辑重问", systemImage: "pencil")
+                        Label(L("编辑重问"), systemImage: "pencil")
                             .font(.caption2)
                             .foregroundStyle(theme.ink3)
                     }
                     .buttonStyle(.plain)
-                    .help("把原问题放回输入框修改后重发")
+                    .help(L("把原问题放回输入框修改后重发"))
                     .opacity(revealsActions(message) ? 1 : 0)
                     .allowsHitTesting(revealsActions(message))
                 }
@@ -310,7 +310,7 @@ struct LiveConversationTimeline: View {
             .padding(.leading, 48).frame(maxWidth: .infinity, alignment: .trailing)
             .contentShape(.rect)
             .onHover { trackHover(message, $0) }
-            .accessibilityAction(named: "编辑重问") { store.draftText = message.text }
+            .accessibilityAction(named: LS("编辑重问")) { store.draftText = message.text }
         } else {
             let alt = alternateReplies[message.id]
             let shownText = (alt?.showingAlternate == true) ? (alt?.text ?? message.text) : message.text
@@ -326,13 +326,13 @@ struct LiveConversationTimeline: View {
                             .font(.caption.weight(.semibold)).foregroundStyle(theme.jade)
                     }
                     if let alt {
-                        Button(alt.showingAlternate ? "对照 2/2 · 切回原回答" : "对照 1/2 · 看换模重答") {
+                        Button(alt.showingAlternate ? LS("对照 2/2 · 切回原回答") : LS("对照 1/2 · 看换模重答")) {
                             alternateReplies[message.id]?.showingAlternate.toggle()
                         }
                         .minicpmTextAction(theme.jade)
                         .font(.caption2)
                     }
-                    if message.wasCancelled { Text("已停止").font(.caption2).foregroundStyle(theme.ink2) }
+                    if message.wasCancelled { Text(L("已停止")).font(.caption2).foregroundStyle(theme.ink2) }
                     else if message.isStreaming { ProgressView().controlSize(.mini) }
                 } }
                 // Default-visible single-line collapsed specialist dispatch row (I12, decoupled from isDeveloperMode).
@@ -345,7 +345,7 @@ struct LiveConversationTimeline: View {
                     )
                 }
                 if let thinking = message.thinkingText, !thinking.isEmpty {
-                    DisclosureGroup("已思考") {
+                    DisclosureGroup(L("已思考")) {
                         MarkdownView(text: thinking, replyFont: replyFont, customReplyFontFamily: customReplyFontFamily, isStreaming: message.isStreaming)
                             .padding(.leading, 10)
                             .overlay(alignment: .leading) {
@@ -356,7 +356,7 @@ struct LiveConversationTimeline: View {
                     .font(.caption).foregroundStyle(theme.ink2)
                 }
                 MarkdownView(text: shownText, replyFont: replyFont, customReplyFontFamily: customReplyFontFamily, isStreaming: message.isStreaming)
-                    .accessibilityLabel("AI 回答：\(shownText)")
+                    .accessibilityLabel(L("AI 回答：\(shownText)"))
 
                 HStack(spacing: 10) {
                     if !message.isStreaming, !shownText.isEmpty {
@@ -366,17 +366,17 @@ struct LiveConversationTimeline: View {
                             Button {
                                 onQuoteText(String(shownText.prefix(64)))
                             } label: {
-                                Label("引用追问", systemImage: "quote.opening").font(.caption2).foregroundStyle(theme.ink3)
+                                Label(L("引用追问"), systemImage: "quote.opening").font(.caption2).foregroundStyle(theme.ink3)
                             }
                             .buttonStyle(.plain)
 
                             Menu {
-                                Button("换用其他模型重新生成", systemImage: "arrow.triangle.2.circlepath") {
+                                Button(L("换用其他模型重新生成"), systemImage: "arrow.triangle.2.circlepath") {
                                     onOpenModelSwitcher()
                                 }
                                 .disabled(store.isLiveNonEnded)
 
-                                Button("另存为…", systemImage: "square.and.arrow.down") {
+                                Button(L("另存为…"), systemImage: "square.and.arrow.down") {
                                     let panel = NSSavePanel()
                                     panel.nameFieldStringValue = "sidelamp-reply.md"
                                     if panel.runModal() == .OK, let url = panel.url {
@@ -390,19 +390,19 @@ struct LiveConversationTimeline: View {
                             .buttonStyle(.plain)
                             .menuIndicator(.hidden)
                             .fixedSize()
-                            .help("更多操作")
-                            .accessibilityLabel("更多操作")
+                            .help(L("更多操作"))
+                            .accessibilityLabel(L("更多操作"))
                         }
                         .opacity(revealsActions(message) ? 1 : 0)
                         .allowsHitTesting(revealsActions(message))
                     }
                     if store.isDeveloperMode, let metrics = message.metrics {
-                        let values = [metrics.ttftMs.map { "首字 \(InstrumentText.ms($0))" },
+                        let values = [metrics.ttftMs.map { LS("首字 \(InstrumentText.ms($0))") },
                                       metrics.tokensPerSec.map(InstrumentText.rate),
-                                      metrics.visionEncodeMs.map { "视觉 \(InstrumentText.ms($0))" },
-                                      metrics.prefillMs.map { "预填充 \(InstrumentText.ms($0))" },
-                                      metrics.decodeMs.map { "解码 \(InstrumentText.ms($0))" },
-                                      metrics.peakMemoryBytes.map { "峰值 \(InstrumentText.gib($0))" }].compactMap { $0 }
+                                      metrics.visionEncodeMs.map { LS("视觉 \(InstrumentText.ms($0))") },
+                                      metrics.prefillMs.map { LS("预填充 \(InstrumentText.ms($0))") },
+                                      metrics.decodeMs.map { LS("解码 \(InstrumentText.ms($0))") },
+                                      metrics.peakMemoryBytes.map { LS("峰值 \(InstrumentText.gib($0))") }].compactMap { $0 }
                         if !values.isEmpty {
                             let details = values.joined(separator: " · ")
                             Text(details).font(.caption.monospaced()).monospacedDigit().lineLimit(1)
@@ -414,7 +414,7 @@ struct LiveConversationTimeline: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(.rect)
             .onHover { trackHover(message, $0) }
-            .accessibilityAction(named: "引用追问") { onQuoteText(String(shownText.prefix(64))) }
+            .accessibilityAction(named: LS("引用追问")) { onQuoteText(String(shownText.prefix(64))) }
         }
     }
 
@@ -426,8 +426,8 @@ struct LiveConversationTimeline: View {
             let reveal = showsCopy && revealsTranscriptActions(entry)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text("\(RuntimeCopy.brandName) · 实时").font(.caption.weight(.semibold)).foregroundStyle(theme.jade)
-                    if interrupted { Text("被你打断").font(.caption2).foregroundStyle(theme.amber) }
+                    Text(L("\(RuntimeCopy.brandName) · 实时")).font(.caption.weight(.semibold)).foregroundStyle(theme.jade)
+                    if interrupted { Text(L("被你打断")).font(.caption2).foregroundStyle(theme.amber) }
                     timestamp(entry, recording: recording)
                     Spacer(minLength: 0)
                     if showsCopy {
@@ -447,7 +447,7 @@ struct LiveConversationTimeline: View {
             }
             .contentShape(.rect)
             .onHover { trackTranscriptHover(entry, $0) }
-            .accessibilityAction(named: "复制这条消息") {
+            .accessibilityAction(named: LS("复制这条消息")) {
                 guard showsCopy else { return }
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
@@ -455,7 +455,7 @@ struct LiveConversationTimeline: View {
         case .gap(let reason, let seconds):
             HStack(spacing: 8) {
                 SidebandHairline()
-                Text("\(pauseLabel(reason)) · 暂停了 \(seconds) 秒").font(.caption).monospacedDigit()
+                Text(L("\(pauseLabel(reason)) · 暂停了 \(seconds) 秒")).font(.caption).monospacedDigit()
                     .foregroundStyle(theme.ink2).fixedSize()
                 SidebandHairline()
             }
@@ -490,7 +490,7 @@ struct LiveConversationTimeline: View {
 
     private func imageButton(_ asset: MediaAssetRef) -> some View {
         Button { showImage(asset) } label: { WorkspaceThumbnail(asset: asset, media: media) }
-            .buttonStyle(.plain).accessibilityHint("预览原图")
+            .buttonStyle(.plain).accessibilityHint(L("预览原图"))
     }
 
     @ViewBuilder private func timestamp(_ entry: LiveTranscriptEntry, recording: DualTrackRecordingRef?) -> some View {
@@ -500,7 +500,7 @@ struct LiveConversationTimeline: View {
                 Button(time) { seek(recording, seconds, true) }
                     .buttonStyle(.plain).font(.caption2.monospacedDigit()).foregroundStyle(theme.ink2)
                     .padding(.horizontal, 4).padding(.vertical, 2).minicpmHoverHighlight(cornerRadius: 4)
-                    .help("从 \(time) 开始播放")
+                    .help(L("从 \(time) 开始播放"))
             } else {
                 Text(time).font(.caption2.monospacedDigit()).foregroundStyle(theme.ink2)
             }
@@ -533,7 +533,7 @@ struct LiveConversationTimeline: View {
         .padding(4).frame(maxWidth: .infinity, alignment: .trailing)
         .contentShape(.rect)
         .onHover { trackTranscriptHover(entry, $0) }
-        .accessibilityAction(named: "复制这条消息") {
+        .accessibilityAction(named: LS("复制这条消息")) {
             guard showsCopy else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
@@ -542,13 +542,13 @@ struct LiveConversationTimeline: View {
 
     private func pauseLabel(_ reason: LivePauseReason) -> String {
         switch reason {
-        case .headphoneUnplugged: "耳机已拔出"
-        case .thermalCritical: "设备过热"
-        case .lowBattery: "电池电量低"
-        case .idleTimeout: "会话闲置"
-        case .screenLocked: "屏幕已锁定"
-        case .appInterrupted: "会话被中断"
-        case .userPaused: "手动暂停"
+        case .headphoneUnplugged: LS("耳机已拔出")
+        case .thermalCritical: LS("设备过热")
+        case .lowBattery: LS("电池电量低")
+        case .idleTimeout: LS("会话闲置")
+        case .screenLocked: LS("屏幕已锁定")
+        case .appInterrupted: LS("会话被中断")
+        case .userPaused: LS("手动暂停")
         }
     }
 }
@@ -571,7 +571,7 @@ private struct CopyReplyButton: View {
         } label: {
             HStack(spacing: 3) {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                if copied { Text("已复制") }
+                if copied { Text(L("已复制")) }
             }
             .font(.caption2)
             .foregroundStyle(copied ? theme.jade : theme.ink3)
@@ -581,7 +581,7 @@ private struct CopyReplyButton: View {
         .buttonStyle(.plain)
         .opacity(isHovered || copied ? 1 : 0.85)
         .onHover { isHovered = $0 }
-        .accessibilityLabel("复制这条消息")
-        .help("复制这条消息")
+        .accessibilityLabel(L("复制这条消息"))
+        .help(L("复制这条消息"))
     }
 }

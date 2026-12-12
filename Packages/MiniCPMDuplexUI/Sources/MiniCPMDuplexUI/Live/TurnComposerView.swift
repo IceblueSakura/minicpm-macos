@@ -52,7 +52,7 @@ struct TurnComposerView: View {
         let fraction = min(1, max(0, Double(kv.used) / Double(kv.capacity)))
         let pct = Int((fraction * 100).rounded())
         let ratio = "\(InstrumentText.compactTokens(kv.used))/\(InstrumentText.compactTokens(kv.capacity))(\(pct)%)"
-        return (fraction, ratio, "对话容量 \(ratio)")
+        return (fraction, ratio, LS("对话容量 \(ratio)"))
     }
 
     var body: some View {
@@ -60,7 +60,7 @@ struct TurnComposerView: View {
             if let quote = quotedText?.wrappedValue, !quote.isEmpty {
                 HStack(spacing: 8) {
                     Rectangle().fill(theme.jade).frame(width: 2)
-                    Text("引用追问：\(quote)")
+                    Text(L("引用追问：\(quote)"))
                         .font(.caption)
                         .foregroundStyle(theme.ink2)
                         .lineLimit(1)
@@ -87,11 +87,11 @@ struct TurnComposerView: View {
 
             MultilineComposerEditor(
                 text: $store.draftText,
-                placeholder: store.isTemporary ? "临时对话，不会留下记录" : "输入问题，或拖入图片、PDF",
+                placeholder: store.isTemporary ? LS("临时对话，不会留下记录") : LS("输入问题，或拖入图片、PDF"),
                 isEnabled: !store.isGeneratingTurn,
                 onSubmit: send,
                 onPasteImage: { bytes in
-                    _ = attach([.image(bytes, filename: "粘贴图片")])
+                    _ = attach([.image(bytes, filename: LS("粘贴图片"))])
                 }
             )
             .frame(height: editorHeight)
@@ -99,15 +99,15 @@ struct TurnComposerView: View {
             HStack(spacing: 8) {
                 attachButton
 
-                Button("深度思考") {
+                Button(L("深度思考")) {
                     deepThinkingOverride = !isDeepThinking
                 }
                 .minicpmSecondaryPill(highlighted: isDeepThinking)
                 .disabled(!store.isModelLoaded)
-                .help(isDeepThinking ? "已开启深度思考（关闭后直接回答）" : "开启深度思考（回答更细致）")
+                .help(isDeepThinking ? LS("已开启深度思考（关闭后直接回答）") : LS("开启深度思考（回答更细致）"))
 
                 if attachmentTask != nil {
-                    ProgressView().controlSize(.small).accessibilityLabel("正在添加附件")
+                    ProgressView().controlSize(.small).accessibilityLabel(L("正在添加附件"))
                 }
 
                 Spacer(minLength: 6)
@@ -120,11 +120,11 @@ struct TurnComposerView: View {
                     Button {
                         startLive()
                     } label: {
-                        Label("实时", systemImage: "waveform")
+                        Label(L("实时"), systemImage: "waveform")
                     }
                     .minicpmSecondaryPill()
                     .disabled(!canRequestLive)
-                    .help("开始实时语音通话")
+                    .help(L("开始实时语音通话"))
                 }
 
                 sendButton
@@ -160,8 +160,8 @@ struct TurnComposerView: View {
         }
         .buttonStyle(.plain)
         .disabled(attachmentTask != nil || store.isGeneratingTurn)
-        .help("添加图片或 PDF")
-        .accessibilityLabel("添加附件")
+        .help(L("添加图片或 PDF"))
+        .accessibilityLabel(L("添加附件"))
     }
 
     private var attachChrome: CircleChrome { CircleChrome(stroke: theme.line.opacity(0.8), lineWidth: 1 / max(displayScale, 1)) }
@@ -172,12 +172,12 @@ struct TurnComposerView: View {
                 Button { showImage(asset) } label: {
                     WorkspaceThumbnail(asset: asset, media: media, width: 44, height: 36)
                 }
-                .buttonStyle(.plain).accessibilityHint("发出前预览原图")
+                .buttonStyle(.plain).accessibilityHint(L("发出前预览原图"))
                 Text(attachment.filename).font(.caption).foregroundStyle(theme.ink2).lineLimit(1).frame(maxWidth: 110)
             } else {
                 WorkspaceDocumentCard(attachment: attachment)
             }
-            Button("移除 \(attachment.filename)", systemImage: "xmark") {
+            Button(L("移除 \(attachment.filename)"), systemImage: "xmark") {
                 remove(attachment)
             }
             .minicpmIconButton()
@@ -217,8 +217,8 @@ struct TurnComposerView: View {
                     .background(theme.ink, in: .circle)
             }
             .buttonStyle(.plain)
-            .help("停止生成")
-            .accessibilityLabel("停止生成")
+            .help(L("停止生成"))
+            .accessibilityLabel(L("停止生成"))
         } else {
             Button(action: send) {
                 Image(systemName: "arrow.up")
@@ -233,15 +233,15 @@ struct TurnComposerView: View {
             .disabled(!canSend)
             .animation(.snappy(duration: 0.15), value: hasDraftContent)
             .help(sendHelp)
-            .accessibilityLabel("发送")
+            .accessibilityLabel(L("发送"))
         }
     }
 
     private var sendHelp: String {
-        if !hasDraftContent { return "输入内容后发送（↩）" }
-        if !store.isModelLoaded { return "请先载入模型" }
-        if !store.capabilities.allows(.turnBasedText) { return "当前模型不支持文字对话" }
-        return "发送（↩）"
+        if !hasDraftContent { return LS("输入内容后发送（↩）") }
+        if !store.isModelLoaded { return LS("请先载入模型") }
+        if !store.capabilities.allows(.turnBasedText) { return LS("当前模型不支持文字对话") }
+        return LS("发送（↩）")
     }
 
     private func send() {
@@ -339,8 +339,8 @@ struct TurnComposerView: View {
         case invalidFile, mediaUnavailable
         var errorDescription: String? {
             switch self {
-            case .invalidFile: "请选择常规图片或 PDF 文件。"
-            case .mediaUnavailable: "当前未接入图片处理，无法粘贴图片。"
+            case .invalidFile: LS("请选择常规图片或 PDF 文件。")
+            case .mediaUnavailable: LS("当前未接入图片处理，无法粘贴图片。")
             }
         }
     }

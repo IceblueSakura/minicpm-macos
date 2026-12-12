@@ -675,17 +675,19 @@ public final class ReminderStore {
 
     private static func formatAwayCatchUpSummary(elapsedSeconds: Int, missed: [ReminderItem]) -> String {
         let elapsedPhrase: String = if elapsedSeconds >= 3600 {
-            "\(elapsedSeconds / 3600) 小时 \((elapsedSeconds % 3600) / 60) 分钟"
+            CoreL10n.string("\(elapsedSeconds / 3600) 小时 \((elapsedSeconds % 3600) / 60) 分钟")
         } else if elapsedSeconds >= 60 {
-            "\(elapsedSeconds / 60) 分钟"
+            CoreL10n.string("\(elapsedSeconds / 60) 分钟")
         } else {
-            "\(elapsedSeconds) 秒"
+            CoreL10n.string("\(elapsedSeconds) 秒")
         }
         if missed.isEmpty {
-            return "你离开了约 \(elapsedPhrase)，期间没有错过的提醒。"
+            return CoreL10n.string("你离开了约 \(elapsedPhrase)，期间没有错过的提醒。")
         }
-        let titles = missed.prefix(3).map { "「\($0.title)」" }.joined(separator: "、")
-        let extra = missed.count > 3 ? "等 \(missed.count) 项提醒" : ""
-        return "你离开了约 \(elapsedPhrase)，刚才错过了 \(titles)\(extra)。"
+        let titles = missed.prefix(3).map { CoreL10n.string("「\($0.title)」") }.joined(separator: CoreL10n.string("、"))
+        if missed.count > 3 {
+            return CoreL10n.string("你离开了约 \(elapsedPhrase)，刚才错过了 \(titles)等 \(missed.count) 项提醒。")
+        }
+        return CoreL10n.string("你离开了约 \(elapsedPhrase)，刚才错过了 \(titles)。")
     }
 }

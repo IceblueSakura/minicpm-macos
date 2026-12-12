@@ -540,9 +540,9 @@ public final class MacAudioHost: MediaHost {
 
         var errorDescription: String? {
             switch self {
-            case .routeObserver: "无法监听音频输出设备切换，请重新启动应用。"
-            case .routeInterruptedCapture: "音频输出已切换到扬声器，麦克风保持暂停。"
-            case .microphonePermission: "无法访问麦克风，请在「系统设置 → 隐私与安全性 → 麦克风」中授权。"
+            case .routeObserver: MediaL10n.string("无法监听音频输出设备切换，请重新启动应用。")
+            case .routeInterruptedCapture: MediaL10n.string("音频输出已切换到扬声器，麦克风保持暂停。")
+            case .microphonePermission: MediaL10n.string("无法访问麦克风，请在「系统设置 → 隐私与安全性 → 麦克风」中授权。")
             }
         }
     }

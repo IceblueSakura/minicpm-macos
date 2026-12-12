@@ -24,7 +24,7 @@ struct WorkspaceReplayCard: View {
     private var isPlaying: Bool { active?.isPlaying == true }
     private var duration: Double { active?.durationSeconds ?? Double(recording.durationSeconds) }
 
-    private var headerTitle: String { "通话录音 · \(workspaceClock(Double(recording.durationSeconds)))" }
+    private var headerTitle: String { LS("通话录音 · \(workspaceClock(Double(recording.durationSeconds)))") }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -35,7 +35,7 @@ struct WorkspaceReplayCard: View {
                 transcriptionControl
             }
 
-            Text("已保存你和 \(RuntimeCopy.brandName) 的声音")
+            Text(L("已保存你和 \(RuntimeCopy.brandName) 的声音"))
                 .font(.caption)
                 .foregroundStyle(theme.ink2)
 
@@ -50,7 +50,7 @@ struct WorkspaceReplayCard: View {
                     }
                     .minicpmProminentPill()
                     .controlSize(.small)
-                    .accessibilityLabel(isPlaying ? "暂停通话录音" : "播放通话录音")
+                    .accessibilityLabel(isPlaying ? LS("暂停通话录音") : LS("播放通话录音"))
                     .disabled(isLive)
                 }
                 WorkspaceReplayWaveform(
@@ -75,17 +75,17 @@ struct WorkspaceReplayCard: View {
 
     private var technicalBrief: String? {
         guard isDeveloperMode, let summary = recording.summary else { return nil }
-        let latency = summary.unitTotalP50Ms.map { "单元 P50 \(InstrumentText.ms($0))" }
-            ?? summary.decisionP50Ms.map { "决策 P50 \(InstrumentText.ms($0))" }
-        let metrics = [summary.firstAudioMs.map { "首音 \(InstrumentText.ms($0))" }, latency,
-                       summary.kvPeakUsed.map { "KV 峰值 \($0.formatted())" },
-                       summary.unitTotalP95Ms.map { "单元 P95 \(InstrumentText.ms($0))" },
-                       summary.decisionP95Ms.map { "决策 P95 \(InstrumentText.ms($0))" },
-                       summary.totalUnits.map { "实时单元 \($0.formatted())" },
-                       summary.speakUnits.map { "回应单元 \($0.formatted())" },
-                       summary.listenUnits.map { "倾听单元 \($0.formatted())" },
-                       summary.listenWithTailUnits.map { "带尾音倾听 \($0.formatted())" },
-                       summary.droppedTurns.map { "丢弃轮次 \($0.formatted())" }]
+        let latency = summary.unitTotalP50Ms.map { LS("单元 P50 \(InstrumentText.ms($0))") }
+            ?? summary.decisionP50Ms.map { LS("决策 P50 \(InstrumentText.ms($0))") }
+        let metrics = [summary.firstAudioMs.map { LS("首音 \(InstrumentText.ms($0))") }, latency,
+                       summary.kvPeakUsed.map { LS("KV 峰值 \($0.formatted())") },
+                       summary.unitTotalP95Ms.map { LS("单元 P95 \(InstrumentText.ms($0))") },
+                       summary.decisionP95Ms.map { LS("决策 P95 \(InstrumentText.ms($0))") },
+                       summary.totalUnits.map { LS("实时单元 \($0.formatted())") },
+                       summary.speakUnits.map { LS("回应单元 \($0.formatted())") },
+                       summary.listenUnits.map { LS("倾听单元 \($0.formatted())") },
+                       summary.listenWithTailUnits.map { LS("带尾音倾听 \($0.formatted())") },
+                       summary.droppedTurns.map { LS("丢弃轮次 \($0.formatted())") }]
         let fields = Array(metrics.compactMap { $0 }.prefix(3))
         guard !fields.isEmpty else { return nil }
         return fields.joined(separator: " · ")
@@ -98,16 +98,16 @@ struct WorkspaceReplayCard: View {
 
     @ViewBuilder private var transcriptionControl: some View {
         switch recording.transcriptionState {
-        case .idle: transcriptionButton("转写我的语音")
+        case .idle: transcriptionButton(LS("转写我的语音"))
         case .transcribing:
             HStack(spacing: 5) {
                 ProgressView().controlSize(.small)
-                Text("转写中…").font(.caption).foregroundStyle(theme.ink2)
+                Text(L("转写中…")).font(.caption).foregroundStyle(theme.ink2)
             }
         case .completed:
-            Text("已转写").font(.caption).foregroundStyle(theme.ink2)
+            Text(L("已转写")).font(.caption).foregroundStyle(theme.ink2)
         case .unavailable:
-            transcriptionButton("重试转写")
+            transcriptionButton(LS("重试转写"))
         }
     }
 

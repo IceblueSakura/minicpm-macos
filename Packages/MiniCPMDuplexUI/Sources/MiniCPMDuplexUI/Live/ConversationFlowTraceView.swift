@@ -61,15 +61,15 @@ struct ConversationFlowTraceView: View {
         let assets = messages.flatMap(\.attachments).compactMap(\.asset).filter { $0.kind == .image }
         let turns = messages.filter { $0.role == .user }.count
         let firstLine = messages.lazy.map(\.text).flatMap { $0.split(whereSeparator: \.isNewline) }
-            .first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }).map(String.init) ?? "附件对话"
+            .first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }).map(String.init) ?? LS("附件对话")
         let dispatchSummaries = messages.compactMap(\.visibleDispatchSummary)
         return Button { locate(anchor) } label: {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 8) {
-                    Label("文字对话", systemImage: "text.bubble").font(.callout.weight(.medium)).foregroundStyle(theme.ink)
+                    Label(L("文字对话"), systemImage: "text.bubble").font(.callout.weight(.medium)).foregroundStyle(theme.ink)
                     if isDeveloperMode, let model = messages.first?.modelShortName { badge(model) }
                     Spacer(minLength: 8)
-                    Text("\(turns) 轮").font(.caption.monospacedDigit()).foregroundStyle(theme.ink2)
+                    Text(L("\(turns) 轮")).font(.caption.monospacedDigit()).foregroundStyle(theme.ink2)
                 }
                 Text(firstLine).lineLimit(2).font(.caption).foregroundStyle(theme.ink2)
                 if let primaryDispatch = dispatchSummaries.last {
@@ -78,7 +78,7 @@ struct ConversationFlowTraceView: View {
                             .fill(theme.jade)
                             .frame(width: 4.5, height: 4.5)
                             .accessibilityHidden(true)
-                        Text(dispatchSummaries.count > 1 ? "\(primaryDispatch) 等 \(dispatchSummaries.count) 次协作" : primaryDispatch)
+                        Text(dispatchSummaries.count > 1 ? LS("\(primaryDispatch) 等 \(dispatchSummaries.count) 次协作") : primaryDispatch)
                             .font(.caption2)
                             .foregroundStyle(theme.ink3)
                             .lineLimit(1)
@@ -98,8 +98,8 @@ struct ConversationFlowTraceView: View {
             .background(theme.raised, in: .rect(cornerRadius: 9)).contentShape(.rect)
         }
         .buttonStyle(.plain).minicpmHoverHighlight(cornerRadius: 9)
-        .help("回到对话中的这一段")
-        .accessibilityHint("切回对话并定位到这段的开头")
+        .help(L("回到对话中的这一段"))
+        .accessibilityHint(L("切回对话并定位到这段的开头"))
     }
 
     private func modelSwitch(_ event: ModelSwitchEvent) -> some View {
@@ -113,7 +113,7 @@ struct ConversationFlowTraceView: View {
                 .font(.caption).foregroundStyle(theme.ink2).padding(.horizontal, 9).padding(.vertical, 4)
                 .background(theme.sunken, in: .capsule).contentShape(.capsule)
             }
-            .buttonStyle(.plain).accessibilityHint("切回对话并定位到这次模型切换")
+            .buttonStyle(.plain).accessibilityHint(L("切回对话并定位到这次模型切换"))
             InstrumentHairline()
         }
     }
@@ -121,24 +121,24 @@ struct ConversationFlowTraceView: View {
     private func liveBlock(_ recording: DualTrackRecordingRef?, anchor: UUID) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
-                Label("实时通话", systemImage: "waveform").font(.callout.weight(.medium)).foregroundStyle(theme.jade)
+                Label(L("实时通话"), systemImage: "waveform").font(.callout.weight(.medium)).foregroundStyle(theme.jade)
                 if let recording {
                     Text(workspaceClock(Double(recording.durationSeconds))).font(.caption.monospacedDigit()).foregroundStyle(theme.ink)
                     if let transcription = transcriptionLabel(recording.transcriptionState) {
                         Text(transcription).font(.caption).foregroundStyle(theme.ink2)
                     }
                 } else {
-                    Text("无可回放录音").font(.caption).foregroundStyle(theme.ink2)
+                    Text(L("无可回放录音")).font(.caption).foregroundStyle(theme.ink2)
                 }
                 Spacer(minLength: 0)
             }
             if let recording { WorkspaceReplayWaveform(recording: recording, replay: replay) }
             HStack(spacing: 12) {
-                Button("定位对话") { locate(anchor) }
+                Button(L("定位对话")) { locate(anchor) }
                     .buttonStyle(.plain).foregroundStyle(theme.jade)
                     .padding(.horizontal, 4).padding(.vertical, 2).minicpmHoverHighlight(cornerRadius: 5)
                 if let recording, replay.bridge.seekReplay != nil || replay.bridge.toggleReplay != nil {
-                    Button("直接播放", systemImage: "play") {
+                    Button(L("直接播放"), systemImage: "play") {
                         if let seek = replay.bridge.seekReplay { seek(recording, 0, true) }
                         else if replay.progress?.recordingID != recording.id || replay.progress?.isPlaying != true {
                             replay.bridge.toggleReplay?(recording)
@@ -163,9 +163,9 @@ struct ConversationFlowTraceView: View {
     private func transcriptionLabel(_ state: SessionTranscriptionState) -> String? {
         switch state {
         case .idle: nil
-        case .transcribing: "转写中…"
-        case .completed: "已转写"
-        case .unavailable: "转写不可用"
+        case .transcribing: LS("转写中…")
+        case .completed: LS("已转写")
+        case .unavailable: LS("转写不可用")
         }
     }
 }

@@ -156,7 +156,7 @@ nonisolated final class URLSessionModelDownloadTransport: ModelDownloadTransport
         var completed: Int64 = 0
         for file in manifest.files {
             guard let destination = Self.resolve(file.path, in: directory) else {
-                throw ModelDownloadTransportError.interrupted("清单中的文件路径无效。")
+                throw ModelDownloadTransportError.interrupted(AppLS("清单中的文件路径无效。"))
             }
             try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
             var existing = Self.fileSize(destination)
@@ -179,7 +179,7 @@ nonisolated final class URLSessionModelDownloadTransport: ModelDownloadTransport
                 }
                 try await stream.run(request, on: session)
                 guard Self.fileSize(destination) == file.bytes else {
-                    throw ModelDownloadTransportError.interrupted("\(file.path) 长度与清单不一致。")
+                    throw ModelDownloadTransportError.interrupted(AppLS("\(file.path) 长度与清单不一致。"))
                 }
             }
             completed += file.bytes
@@ -258,7 +258,7 @@ private nonisolated final class FileStream: NSObject, URLSessionDataDelegate, @u
                 lock.withLock { existing = 0 }
                 try? FileManager.default.removeItem(at: destination)
             default:
-                lock.withLock { failure = ModelDownloadTransportError.interrupted("来源返回状态 \(http.statusCode)。") }
+                lock.withLock { failure = ModelDownloadTransportError.interrupted(AppLS("来源返回状态 \(http.statusCode)。")) }
                 return .cancel
             }
             if !FileManager.default.fileExists(atPath: destination.path) {

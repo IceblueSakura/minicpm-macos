@@ -179,8 +179,8 @@ final class GlobalHotKeyCenter {
         )
         guard status == noErr, let ref else {
             return status == eventHotKeyExistsErr
-                ? "\(combo.displayString) 已被其他应用占用，请换一个组合。"
-                : "无法注册 \(combo.displayString)（错误 \(status)）。"
+                ? AppLS("\(combo.displayString) 已被其他应用占用，请换一个组合。")
+                : AppLS("无法注册 \(combo.displayString)（错误 \(status)）。")
         }
         hotKeyRef = ref
         return nil
@@ -224,12 +224,12 @@ struct HotKeyRecorderButton: View {
             Button {
                 isRecording ? stopRecording() : startRecording()
             } label: {
-                Text(isRecording ? "请按下新组合…" : center.combo.displayString)
+                Text(isRecording ? AppLS("请按下新组合…") : center.combo.displayString)
                     .font(isRecording ? .body : .body.monospaced())
                     .frame(minWidth: 72)
             }
-            .help(isRecording ? "按 Esc 取消" : "点按后按下新的快捷键组合")
-            .accessibilityLabel(isRecording ? "正在录制快捷键" : "快捷键 \(center.combo.displayString)，点按以更改")
+            .help(isRecording ? AppLS("按 Esc 取消") : AppLS("点按后按下新的快捷键组合"))
+            .accessibilityLabel(isRecording ? AppLS("正在录制快捷键") : AppLS("快捷键 \(center.combo.displayString)，点按以更改"))
 
             if !isRecording && center.combo != .companionDefault {
                 Button("恢复默认") { center.rebind(to: .companionDefault) }

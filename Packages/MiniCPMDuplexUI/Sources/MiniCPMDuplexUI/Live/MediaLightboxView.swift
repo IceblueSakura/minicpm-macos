@@ -46,7 +46,7 @@ struct MediaLightboxView: View {
             toolbar
             imageSurface
             HStack(spacing: 8) {
-                Text("第 \(index + 1) / \(assets.count) 张").monospacedDigit().fixedSize()
+                Text(L("第 \(index + 1) / \(assets.count) 张")).monospacedDigit().fixedSize()
                 Text("·")
                 Text(asset.originalFilename).lineLimit(1).truncationMode(.middle).help(asset.originalFilename)
                 if let width = asset.pixelWidth, let height = asset.pixelHeight {
@@ -72,24 +72,24 @@ struct MediaLightboxView: View {
 
     private var toolbar: some View {
         HStack(spacing: 9) {
-            Button("上一张", systemImage: "chevron.left") { step(-1) }
+            Button(L("上一张"), systemImage: "chevron.left") { step(-1) }
                 .labelStyle(.iconOnly).keyboardShortcut(.leftArrow, modifiers: []).disabled(index == 0)
-            Button("下一张", systemImage: "chevron.right") { step(1) }
+            Button(L("下一张"), systemImage: "chevron.right") { step(1) }
                 .labelStyle(.iconOnly).keyboardShortcut(.rightArrow, modifiers: []).disabled(index == assets.count - 1)
             Spacer()
-            Button("适应窗口") { zoom = nil }.disabled(currentImage == nil || zoom == nil)
-            Button("1:1") { zoom = 1 }.disabled(currentImage == nil || zoom == 1).help("按原始像素显示")
-            Button("缩小", systemImage: "minus.magnifyingglass") { changeZoom(by: 0.8) }
+            Button(L("适应窗口")) { zoom = nil }.disabled(currentImage == nil || zoom == nil)
+            Button("1:1") { zoom = 1 }.disabled(currentImage == nil || zoom == 1).help(L("按原始像素显示"))
+            Button(L("缩小"), systemImage: "minus.magnifyingglass") { changeZoom(by: 0.8) }
                 .labelStyle(.iconOnly).disabled(currentImage == nil)
-            Button("放大", systemImage: "plus.magnifyingglass") { changeZoom(by: 1.25) }
+            Button(L("放大"), systemImage: "plus.magnifyingglass") { changeZoom(by: 1.25) }
                 .labelStyle(.iconOnly).disabled(currentImage == nil)
             Spacer()
-            Button("复制原图", systemImage: "document.on.document", action: copyOriginal)
+            Button(L("复制原图"), systemImage: "document.on.document", action: copyOriginal)
                 .labelStyle(.iconOnly).keyboardShortcut("c").disabled(currentImage == nil)
-            Button("另存为…", action: saveOriginal)
+            Button(L("另存为…"), action: saveOriginal)
                 .disabled(currentImage == nil || !canExport || savePanel != nil)
-                .help(canExport ? "保存原图" : "当前模式不写入文件")
-            Button("关闭", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly).keyboardShortcut(.cancelAction)
+                .help(canExport ? LS("保存原图") : LS("当前模式不写入文件"))
+            Button(L("关闭"), systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly).keyboardShortcut(.cancelAction)
         }
         .buttonStyle(.borderless).font(.callout).foregroundStyle(theme.ink).padding(12)
     }
@@ -113,7 +113,7 @@ struct MediaLightboxView: View {
                 } else if let failure {
                     Text(failure).font(.callout).foregroundStyle(.white).multilineTextAlignment(.center).padding(24)
                 } else {
-                    ProgressView("正在读取原图…").colorScheme(.dark)
+                    ProgressView(LS("正在读取原图…")).colorScheme(.dark)
                 }
             }
             .onChange(of: geometry.size, initial: true) { _, size in viewport = size }
@@ -145,7 +145,7 @@ struct MediaLightboxView: View {
             let bytes = try await media.load(target, thumbnail: false)
             try Task.checkCancellation()
             guard media.isCurrent, target.id == asset.id else { return }
-            guard let bytes, let image = NSImage(data: bytes) else { failure = "无法读取这张原图。"; return }
+            guard let bytes, let image = NSImage(data: bytes) else { failure = LS("无法读取这张原图。"); return }
             let source = CGImageSourceCreateWithData(bytes as CFData, nil)
             let type = source.flatMap(CGImageSourceGetType).flatMap { UTType($0 as String) } ?? .image
             loaded = LoadedImage(assetID: target.id, image: image, bytes: bytes, type: type)
@@ -158,7 +158,7 @@ struct MediaLightboxView: View {
         guard let currentImage else { return }
         NSPasteboard.general.clearContents()
         if !NSPasteboard.general.setData(currentImage.bytes, forType: .init(currentImage.type.identifier)) {
-            failure = "无法复制这张图片。"
+            failure = LS("无法复制这张图片。")
         }
     }
 

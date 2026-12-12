@@ -63,13 +63,13 @@ public struct WelcomeOnboardingSheet: View {
                 BrandMark().frame(width: 42, height: 42)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("欢迎使用 \(RuntimeCopy.brandName)")
+                        Text(L("欢迎使用 \(RuntimeCopy.brandName)"))
                             .font(.title2.weight(.semibold))
                         Text(RuntimeCopy.brandSubtitle)
                             .font(.caption.weight(.medium))
                             .foregroundStyle(theme.ink3)
                     }
-                    Text("你的 Mac 桌面全天候端侧伴侣")
+                    Text(L("你的 Mac 全天候桌面伴侣"))
                         .font(.callout)
                         .foregroundStyle(theme.ink2)
                 }
@@ -78,25 +78,25 @@ public struct WelcomeOnboardingSheet: View {
             VStack(alignment: .leading, spacing: 10) {
                 promiseRow(
                     icon: "lock.shield",
-                    title: "内容只在这台 Mac 上处理",
-                    detail: "语音、画面、屏幕内容和个人文件都在这台设备上处理，不会上传到外部服务器。"
+                    title: LS("内容只在这台 Mac 上处理"),
+                    detail: LS("语音、画面、屏幕内容和个人文件都在这台设备上处理，不会上传到外部服务器。")
                 )
                 promiseRow(
                     icon: "wifi.slash",
-                    title: "断网也能照常使用",
-                    detail: "模型就绪后，对话、实时语音和看屏都不依赖网络；开启离线模式可完全阻断联网。"
+                    title: LS("断网也能照常使用"),
+                    detail: LS("模型就绪后，对话、实时语音和看屏都不依赖网络；开启离线模式可完全阻断联网。")
                 )
                 promiseRow(
                     icon: "slider.horizontal.3",
-                    title: "一切去向由你掌控",
-                    detail: "正在采集什么、参考了什么、是否同步到你的 iCloud，全部清晰可见，随时可撤。"
+                    title: LS("一切去向由你掌控"),
+                    detail: LS("正在采集什么、参考了什么、是否同步到你的 iCloud，全部清晰可见，随时可撤。")
                 )
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .sidebandCard(cornerRadius: 12)
 
-            Text("你在和 AI 模型对话，它可能出错，重要信息请核实。")
+            Text(L("你在和 AI 模型对话，它可能出错，重要信息请核实。"))
                 .font(.caption)
                 .foregroundStyle(theme.ink3)
         }
@@ -115,12 +115,12 @@ public struct WelcomeOnboardingSheet: View {
     private var modelStep: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("选择模型")
+                Text(L("选择模型"))
                     .font(.title3.weight(.semibold))
                 Text(deviceLine)
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(theme.ink2)
-                Text("可以先进入界面，下载会在后台继续。系统权限会在首次使用时再说明并请求。")
+                Text(L("可以先进入界面，下载会在后台继续。系统权限会在首次使用时再说明并请求。"))
                     .font(.caption)
                     .foregroundStyle(theme.ink2)
             }
@@ -144,16 +144,16 @@ public struct WelcomeOnboardingSheet: View {
 
     /// 「这台设备 · 统一内存 32 GB · 可用空间 84.5 GB」
     private var deviceLine: String {
-        var parts = ["这台设备", "统一内存 \(ByteCountFormatter.string(fromByteCount: Int64(clamping: store.hardwareProfile.physicalMemoryBytes), countStyle: .memory))"]
+        var parts = [LS("这台设备"), LS("统一内存 \(ByteCountFormatter.string(fromByteCount: Int64(clamping: store.hardwareProfile.physicalMemoryBytes), countStyle: .memory))")]
         if let free = downloads?.availableDiskBytes {
-            parts.append("可用空间 \(ByteCountFormatter.string(fromByteCount: free, countStyle: .file))")
+            parts.append(LS("可用空间 \(ByteCountFormatter.string(fromByteCount: free, countStyle: .file))"))
         }
         return parts.joined(separator: " · ")
     }
 
     private func starterRow(_ model: ModelProfile) -> some View {
         let fit = store.memoryFit(for: model)
-        let files = localFiles[model.id]
+        let files = localFiles[model.id] ?? (downloads?.hasInMemoryInstalledModel(model.id) == true ? .downloaded : nil)
         let resident = store.residentModelIDs.contains(model.id)
         return HStack(alignment: .top, spacing: 10) {
             Image(systemName: model.family.symbolName)
@@ -172,7 +172,7 @@ public struct WelcomeOnboardingSheet: View {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         ModelDownloadControl(profile: model)
                         if store.isDeveloperMode && store.capabilities.allows(.localDirectoryImport) {
-                            Button("从本地目录导入…", action: onChooseModelDirectory)
+                            Button(L("从本地目录导入…"), action: onChooseModelDirectory)
                                 .minicpmTextAction(theme.ink2)
                                 .font(.caption)
                         }
@@ -182,11 +182,11 @@ public struct WelcomeOnboardingSheet: View {
             }
             Spacer(minLength: 8)
             if resident {
-                Text("运行中").font(.caption).foregroundStyle(theme.jade)
+                Text(L("运行中")).font(.caption).foregroundStyle(theme.jade)
             } else if let files {
                 VStack(alignment: .trailing, spacing: 4) {
-                    Text("已在这台设备上").font(.caption).foregroundStyle(theme.ink2)
-                    Button(usingID == model.id ? "正在载入…" : "直接使用") { use(model, files: files) }
+                    Text(L("已在这台设备上")).font(.caption).foregroundStyle(theme.ink2)
+                    Button(usingID == model.id ? LS("正在载入…") : LS("直接使用")) { use(model, files: files) }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                         .disabled(usingID != nil || directoryAccess.load == nil
@@ -217,23 +217,23 @@ public struct WelcomeOnboardingSheet: View {
     private var footer: some View {
         HStack(spacing: 10) {
             HStack(spacing: 6) {
-                Link("隐私政策", destination: AppLinks.privacyURL)
+                Link(L("隐私政策"), destination: AppLinks.privacyURL)
                 Text("·").foregroundStyle(theme.ink3)
-                Link("使用条款", destination: AppLinks.termsURL)
+                Link(L("使用条款"), destination: AppLinks.termsURL)
             }
             .font(.caption)
             .foregroundStyle(theme.ink3)
             Spacer()
             if step == 0 {
-                Button("下一步：选择模型") { step = 1 }
+                Button(L("下一步：选择模型")) { step = 1 }
                     .minicpmProminentPill()
                     .controlSize(.regular)
             } else {
-                Button("上一步") { step = 0 }
+                Button(L("上一步")) { step = 0 }
                     .buttonStyle(.bordered)
                     .controlSize(.regular)
                 // Never blocks on a download: 先不下载 always enters; once one runs, entering keeps it going.
-                Button(hasActiveDownload ? "进入主窗口" : "先不下载") {
+                Button(hasActiveDownload ? LS("进入主窗口") : LS("先不下载")) {
                     onComplete()
                     dismiss()
                 }
@@ -274,9 +274,9 @@ public struct AppLockOverlayView: View {
                     .font(.caption)
                     .foregroundStyle(theme.ink3)
             }
-            Text("\(RuntimeCopy.brandName) 已锁定")
+            Text(L("\(RuntimeCopy.brandName) 已锁定"))
                 .font(.title2.weight(.semibold))
-            Text("对话内容和附件已隐藏，隐私脱敏对照表也已清空。")
+            Text(L("对话内容和附件已隐藏，隐私脱敏对照表也已清空。"))
                 .font(.callout)
                 .foregroundStyle(theme.ink2)
                 .multilineTextAlignment(.center)
@@ -286,12 +286,12 @@ public struct AppLockOverlayView: View {
                 Button {
                     onUnlock()
                 } label: {
-                    Label("使用触控 ID / Apple Watch 解锁", systemImage: "touchid")
+                    Label(L("使用触控 ID / Apple Watch 解锁"), systemImage: "touchid")
                 }
                 .minicpmProminentPill()
                 .controlSize(.large)
 
-                Button("密码解锁") {
+                Button(L("密码解锁")) {
                     onUnlock()
                 }
                 .buttonStyle(.bordered)
@@ -299,7 +299,7 @@ public struct AppLockOverlayView: View {
             }
             .padding(.top, 4)
 
-            Text("锁定期间已暂停正在进行的回复。")
+            Text(L("锁定期间已暂停正在进行的回复。"))
                 .font(.caption)
                 .foregroundStyle(theme.ink3)
         }
@@ -308,7 +308,7 @@ public struct AppLockOverlayView: View {
         .background(theme.usesThemePaper ? theme.surface : Color(nsColor: .windowBackgroundColor))
         .foregroundStyle(theme.ink)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(RuntimeCopy.brandName) 已锁定")
+        .accessibilityLabel(L("\(RuntimeCopy.brandName) 已锁定"))
     }
 }
 
@@ -323,6 +323,16 @@ public struct PermissionPrePromptSheet: View {
 
         public var id: String { rawValue }
 
+        public var displayTitle: String {
+            switch self {
+            case .camera: LS("摄像头")
+            case .accessibility: LS("辅助功能")
+            case .screenRecording: LS("屏幕录制")
+            case .photos: LS("照片图库")
+            case .calendarReminders: LS("日历与提醒事项")
+            }
+        }
+
         var icon: String {
             switch self {
             case .camera: "camera.fill"
@@ -336,15 +346,15 @@ public struct PermissionPrePromptSheet: View {
         var explanation: String {
             switch self {
             case .camera:
-                "开启后，它会通过摄像头判断你是否在桌前，并在持续倾听时看到画面。画面只在这台 Mac 上处理，不保存；开启期间会显示摄像头采集提示。"
+                LS("开启后，它会通过摄像头判断你是否在桌前，并在持续倾听时看到画面。画面只在这台 Mac 上处理，不保存；开启期间会显示摄像头采集提示。")
             case .accessibility:
-                "开启后，它可以在你需要时读取当前窗口的文字，并自动跳过密码框。内容只在这台 Mac 上处理。"
+                LS("开启后，它可以在你需要时读取当前窗口的文字，并自动跳过密码框。内容只在这台 Mac 上处理。")
             case .screenRecording:
-                "开启后，它可以查看你指定的窗口或屏幕区域，采集中界面会持续亮起红点提示。"
+                LS("开启后，它可以查看你指定的窗口或屏幕区域，采集中界面会持续亮起红点提示。")
             case .photos:
-                "开启后，它可以帮你找图、分拣截屏或从连拍中选出最清晰的一张。照片不会离开这台 Mac，清理仅移入“最近删除”。"
+                LS("开启后，它可以帮你找图、分拣截屏或从连拍中选出最清晰的一张。照片不会离开这台 Mac，清理仅移入“最近删除”。")
             case .calendarReminders:
-                "开启后，它可以帮你查看日程或起草待办，任何改动前都会先让你确认。"
+                LS("开启后，它可以帮你查看日程或起草待办，任何改动前都会先让你确认。")
             }
         }
 
@@ -375,18 +385,18 @@ public struct PermissionPrePromptSheet: View {
                     .font(.title3)
                     .foregroundStyle(theme.jade)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("首次使用前说明 · \(kind.rawValue)")
+                    Text(L("首次使用前说明 · \(kind.displayTitle)"))
                         .font(.headline)
-                    Text("只在这台 Mac 上处理，暂不开启不影响其他功能")
+                    Text(L("只在这台 Mac 上处理，暂不开启不影响其他功能"))
                         .font(.caption)
                         .foregroundStyle(theme.ink2)
                 }
                 Spacer()
             }
 
-            Picker("权限类型", selection: $kind) {
+            Picker(L("权限类型"), selection: $kind) {
                 ForEach(PermissionKind.allCases) { item in
-                    Text(item.rawValue).tag(item)
+                    Text(item.displayTitle).tag(item)
                 }
             }
             .pickerStyle(.segmented)
@@ -402,11 +412,11 @@ public struct PermissionPrePromptSheet: View {
 
             HStack(spacing: 10) {
                 Spacer()
-                Button("暂不开启") { dismiss() }
+                Button(L("暂不开启")) { dismiss() }
                     .buttonStyle(.bordered)
                     .controlSize(.regular)
                     .keyboardShortcut(.cancelAction)
-                Button("前往系统设置授权") {
+                Button(L("前往系统设置授权")) {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(kind.settingsAnchor)") {
                         NSWorkspace.shared.open(url)
                     }

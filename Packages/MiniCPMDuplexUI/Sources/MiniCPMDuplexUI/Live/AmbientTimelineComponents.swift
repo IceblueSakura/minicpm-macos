@@ -13,6 +13,15 @@ enum AmbientTimePeriod: String, CaseIterable, Hashable, Sendable {
     case afternoon = "下午"
     case evening = "晚间"
 
+    public var displayTitle: String {
+        switch self {
+        case .morning: LS("上午")
+        case .noon: LS("中午")
+        case .afternoon: LS("下午")
+        case .evening: LS("晚间")
+        }
+    }
+
     static func forHour(_ hour: Int) -> AmbientTimePeriod {
         switch hour {
         case 5..<11: .morning
@@ -79,15 +88,15 @@ enum AmbientRhythmTimelineBuilder {
         calendar: Calendar
     ) -> String {
         if calendar.isDate(date, inSameDayAs: now) {
-            return period.rawValue
+            return period.displayTitle
         }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
            calendar.isDate(date, inSameDayAs: yesterday) {
-            return "昨天 · \(period.rawValue)"
+            return LS("昨天 · \(period.displayTitle)")
         }
         let month = calendar.component(.month, from: date)
         let day = calendar.component(.day, from: date)
-        return "\(month)月\(day)日 · \(period.rawValue)"
+        return LS("\(month)月\(day)日 · \(period.displayTitle)")
     }
 }
 
@@ -118,7 +127,7 @@ struct AmbientRhythmDividerView: View {
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("时段：\(model.label) \(model.timeTick)")
+        .accessibilityLabel(L("时段：\(model.label) \(model.timeTick)"))
     }
 }
 
@@ -195,20 +204,20 @@ public struct InlineReminderCardView: View {
     private var statusBadgeText: String {
         switch item.status {
         case .triggered:
-            return "已到点"
+            return LS("已到点")
         case .missedWhileAway:
             if let elapsed = item.missedElapsedSeconds, elapsed > 0 {
-                return "离开时错过 · \(Self.compactDuration(elapsed))前"
+                return LS("离开时错过 · \(Self.compactDuration(elapsed))前")
             }
-            return "离开时错过"
+            return LS("离开时错过")
         case .snoozed:
-            return "已延后 · \(Self.formattedFireTime(item.fireAt))"
+            return LS("已延后 · \(Self.formattedFireTime(item.fireAt))")
         case .pending:
             return Self.formattedFireTime(item.fireAt)
         case .completed:
-            return "已完成"
+            return LS("已完成")
         case .cancelled:
-            return "已取消"
+            return LS("已取消")
         }
     }
 
@@ -216,19 +225,19 @@ public struct InlineReminderCardView: View {
         var parts: [String] = []
         switch item.recurrence {
         case .once: break
-        case .daily: parts.append("每天")
-        case .weekly: parts.append("每周")
-        case .interval: parts.append("周期提醒")
+        case .daily: parts.append(LS("每天"))
+        case .weekly: parts.append(LS("每周"))
+        case .interval: parts.append(LS("周期提醒"))
         }
         switch item.tier {
         case .shortContextual:
-            parts.append("仅本机提醒")
+            parts.append(LS("仅本机提醒"))
         case .durableRecurring:
             switch item.syncState {
-            case .synced: parts.append("已同步 Apple 提醒事项")
-            case .pendingSync: parts.append("同步中")
-            case .syncFailed: parts.append("仅本机（同步未完成）")
-            case .localOnly: parts.append("长期提醒")
+            case .synced: parts.append(LS("已同步 Apple 提醒事项"))
+            case .pendingSync: parts.append(LS("同步中"))
+            case .syncFailed: parts.append(LS("仅本机（同步未完成）"))
+            case .localOnly: parts.append(LS("长期提醒"))
             }
         }
         return parts.joined(separator: " · ")
@@ -296,7 +305,7 @@ public struct InlineReminderCardView: View {
                 .allowsHitTesting(false)
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("提醒：\(item.title)，\(statusBadgeText)")
+        .accessibilityLabel(L("提醒：\(item.title)，\(statusBadgeText)"))
     }
 
     private var metaLabel: some View {
@@ -308,16 +317,16 @@ public struct InlineReminderCardView: View {
 
     private var actionButtons: some View {
         HStack(spacing: 6) {
-            Button("延后 10 分钟", action: onSnoozeTenMinutes)
+            Button(L("延后 10 分钟"), action: onSnoozeTenMinutes)
                 .minicpmSecondaryPill()
             if isUrgent {
-                Button("完成", action: onComplete)
+                Button(L("完成"), action: onComplete)
                     .minicpmProminentPill()
             } else {
-                Button("完成", action: onComplete)
+                Button(L("完成"), action: onComplete)
                     .minicpmSecondaryPill()
             }
-            Button("取消提醒", action: onCancel)
+            Button(L("取消提醒"), action: onCancel)
                 .minicpmTextAction(theme.ink3)
         }
         .controlSize(.small)
@@ -329,27 +338,27 @@ public struct InlineReminderCardView: View {
         let minute = calendar.component(.minute, from: date)
         let clock = String(format: "%02d:%02d", hour, minute)
         if calendar.isDate(date, inSameDayAs: now) {
-            return "今天 \(clock)"
+            return LS("今天 \(clock)")
         }
         if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
            calendar.isDate(date, inSameDayAs: tomorrow) {
-            return "明天 \(clock)"
+            return LS("明天 \(clock)")
         }
         let month = calendar.component(.month, from: date)
         let day = calendar.component(.day, from: date)
-        return "\(month)月\(day)日 \(clock)"
+        return LS("\(month)月\(day)日 \(clock)")
     }
 
     private static func compactDuration(_ seconds: Int) -> String {
         if seconds >= 3600 {
             let hours = seconds / 3600
             let mins = (seconds % 3600) / 60
-            return mins > 0 ? "\(hours) 小时 \(mins) 分钟" : "\(hours) 小时"
+            return mins > 0 ? LS("\(hours) 小时 \(mins) 分钟") : LS("\(hours) 小时")
         }
         if seconds >= 60 {
-            return "\(seconds / 60) 分钟"
+            return LS("\(seconds / 60) 分钟")
         }
-        return "\(seconds) 秒"
+        return LS("\(seconds) 秒")
     }
 }
 
@@ -377,9 +386,9 @@ struct PresenceTimelineBannerStrip: View {
         let needsResume = summary.requiresManualResume || store.requiresManualPresenceResume
         // Temporary chats never echo reminder titles (`I5`); they only state what needs attention.
         let headline = store.isTemporary
-            ? (needsResume ? "当前为临时对话，需手动确认后再恢复聆听。" : "离开期间有错过的提醒，可在「今日」中查看。")
+            ? (needsResume ? LS("当前为临时对话，需手动确认后再恢复聆听。") : LS("离开期间有错过的提醒，可在「今日」中查看。"))
             : summary.headline
-        let resumeLabel = store.stepDownReason == .headphoneUnplugged ? "外放继续" : "继续聆听"
+        let resumeLabel = store.stepDownReason == .headphoneUnplugged ? LS("外放继续") : LS("继续聆听")
 
         return HStack(alignment: .center, spacing: 10) {
             Image(systemName: needsResume ? "hand.raised.circle.fill" : "bell.badge.fill")
@@ -393,7 +402,7 @@ struct PresenceTimelineBannerStrip: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if !store.isTemporary, summary.missedReminders.count > 1 {
                     let titles = summary.missedReminders.prefix(3).map { "「\($0.title)」" }.joined(separator: "、")
-                    Text("错过的提醒：\(titles)")
+                    Text(L("错过的提醒：\(titles)"))
                         .font(.caption2)
                         .foregroundStyle(theme.ink2)
                         .lineLimit(2)
@@ -405,19 +414,19 @@ struct PresenceTimelineBannerStrip: View {
 
             HStack(spacing: 6) {
                 if needsResume {
-                    Button("暂不恢复") {
+                    Button(L("暂不恢复")) {
                         store.dismissAwayReturnSummary()
                     }
                     .minicpmSecondaryPill()
                     .disabled(isResuming)
 
-                    Button(isResuming ? "恢复中…" : resumeLabel) {
+                    Button(isResuming ? LS("恢复中…") : resumeLabel) {
                         confirmHardBrakeResume()
                     }
                     .minicpmProminentPill()
                     .disabled(isResuming || store.currentPressure == .critical)
                 } else {
-                    Button("知道了") {
+                    Button(L("知道了")) {
                         store.dismissAwayReturnSummary()
                     }
                     .minicpmSecondaryPill()
@@ -436,8 +445,8 @@ struct PresenceTimelineBannerStrip: View {
 
     private var manualHardBrakeBanner: some View {
         let message = store.stepDownReason.map(RuntimeCopy.stepDownMessage)
-            ?? "监听已因安全保护暂停，请由你手动确认后再继续。"
-        let actionTitle = store.stepDownReason == .headphoneUnplugged ? "外放继续" : "继续倾听"
+            ?? LS("监听已因安全保护暂停，请由你手动确认后再继续。")
+        let actionTitle = store.stepDownReason == .headphoneUnplugged ? LS("外放继续") : LS("继续倾听")
 
         return HStack(spacing: 10) {
             Image(systemName: "pause.circle.fill")
@@ -449,7 +458,7 @@ struct PresenceTimelineBannerStrip: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .layoutPriority(1)
             Spacer(minLength: 6)
-            Button(isResuming ? "恢复中…" : actionTitle) {
+            Button(isResuming ? LS("恢复中…") : actionTitle) {
                 confirmHardBrakeResume()
             }
             .minicpmProminentPill()
@@ -477,7 +486,7 @@ struct PresenceTimelineBannerStrip: View {
                 .layoutPriority(1)
             Spacer(minLength: 6)
             HStack(spacing: 6) {
-                Button("先不了") {
+                Button(L("先不了")) {
                     store.dismissAmbientReturnPrompt()
                 }
                 .minicpmTextAction(theme.ink2)

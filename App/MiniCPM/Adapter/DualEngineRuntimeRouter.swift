@@ -360,7 +360,7 @@ public final class DualEngineRuntimeRouter: ModelImportRuntime {
                 request = resolved
             } else {
                 throw OmniDuplexAdapter.AdapterError.invalidModelDirectory(
-                    "尚未安装 MiniCPM-o 4.5。可在「设置 › 模型与运行」中下载。"
+                    AppLS("尚未安装 MiniCPM-o 4.5。可在「设置 › 模型与运行」中下载。")
                 )
             }
 

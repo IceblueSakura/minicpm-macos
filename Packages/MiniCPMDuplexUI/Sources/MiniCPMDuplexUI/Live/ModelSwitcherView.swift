@@ -40,8 +40,8 @@ public struct ModelReadinessDot: View {
 
     private var statusText: String {
         switch readiness {
-        case .answering: return "正在回答"
-        case .live: return "实时通话中"
+        case .answering: return LS("正在回答")
+        case .live: return LS("实时通话中")
         case .ready, .preparing, .unavailable:
             _ = downloads?.installRevision
             let installed = installedModels.map { !$0.readFiles().isEmpty } ?? true
@@ -52,10 +52,10 @@ public struct ModelReadinessDot: View {
     private var helpText: String {
         let model = store.selectedModel.displayName
         switch readiness {
-        case .ready, .answering: return "\(statusText) · \(model)\n点击可手动选择模型 (⌘K)"
+        case .ready, .answering: return LS("\(statusText) · \(model)\n点击可手动选择模型 (⌘K)")
         case .preparing: return "\(statusText) · \(model)"
-        case .live: return "\(statusText) · \(model)\n结束实时通话后才能更换模型"
-        case .unavailable: return "\(statusText)\n点击选择模型 (⌘K)"
+        case .live: return LS("\(statusText) · \(model)\n结束实时通话后才能更换模型")
+        case .unavailable: return LS("\(statusText)\n点击选择模型 (⌘K)")
         }
     }
 
@@ -64,9 +64,9 @@ public struct ModelReadinessDot: View {
             StatusDot(color).padding(.horizontal, 4)
         }
         .disabled(store.isLiveNonEnded)
-        .accessibilityLabel("模型状态")
+        .accessibilityLabel(L("模型状态"))
         .accessibilityValue(statusText)
-        .accessibilityHint("打开模型选择")
+        .accessibilityHint(L("打开模型选择"))
         .help(helpText)
     }
 }
@@ -92,6 +92,7 @@ public struct ModelSwitcherSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.minicpmTheme) private var theme
     @Environment(\.minicpmMetrics) private var metrics
+    @Environment(\.modelDownloads) private var downloads
     @FocusState private var listFocused: Bool
     @State private var keyboardID: String?
     @State private var hoveredID: String?
@@ -138,7 +139,9 @@ public struct ModelSwitcherSheet: View {
 
     /// Files are on this Mac (managed download or remembered import), or the model is already resident.
     private func hasFiles(_ profile: ModelProfile) -> Bool {
-        store.residentModelIDs.contains(profile.id) || localFiles[profile.id] != nil
+        store.residentModelIDs.contains(profile.id)
+            || localFiles[profile.id] != nil
+            || downloads?.hasInMemoryInstalledModel(profile.id) == true
     }
 
     private func isEngineSupported(_ profile: ModelProfile) -> Bool {
@@ -170,8 +173,8 @@ public struct ModelSwitcherSheet: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("选择模型").font(.title3.weight(.semibold))
-            Text("切换时保留当前对话与草稿。方向键选择，回车确认。")
+            Text(L("选择模型")).font(.title3.weight(.semibold))
+            Text(L("切换时保留当前对话与草稿。方向键选择，回车确认。"))
                 .font(.callout).foregroundStyle(theme.ink2)
             // Memory readings are technical small print; the plain list keeps the fit badge only.
             if store.isDeveloperMode { ModelBudgetRuler(store: store, profile: preview) }
@@ -193,6 +196,9 @@ public struct ModelSwitcherSheet: View {
             localFiles = directoryAccess.readFiles()
             listFocused = true
         }
+        .onChange(of: downloads?.installRevision) {
+            localFiles = directoryAccess.readFiles()
+        }
         .onChange(of: keyboardTargets.map(\.id), initial: true) { _, ids in
             if let keyboardID, ids.contains(keyboardID) { return }
             keyboardID = ids.first { $0 == store.selectedModel.id } ?? ids.first
@@ -209,7 +215,7 @@ public struct ModelSwitcherSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if !supportedModels.isEmpty {
-                        sectionHeader("可用模型")
+                        sectionHeader(LS("可用模型"))
                         ForEach(supportedModels) { profile in
                             InstrumentHairline()
                             modelRow(profile, available: true).id(profile.id)
@@ -217,7 +223,7 @@ public struct ModelSwitcherSheet: View {
                         InstrumentHairline()
                     }
                     if !unavailableModels.isEmpty {
-                        sectionHeader("暂不可用")
+                        sectionHeader(LS("暂不可用"))
                             .padding(.top, supportedModels.isEmpty ? 0 : 14)
                         ForEach(unavailableModels) { profile in
                             InstrumentHairline()
@@ -226,9 +232,12 @@ public struct ModelSwitcherSheet: View {
                         InstrumentHairline()
                     }
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
                 // The model contents, not the scroll view, own the keyboard focus.
                 .focusable(interactions: .edit)
                 .focused($listFocused)
+                .padding(3)
                 .onMoveCommand { direction in
                     guard listFocused, canActivate else { return }
                     switch direction {
@@ -263,13 +272,13 @@ public struct ModelSwitcherSheet: View {
         HStack(spacing: 12) {
             if let profile = supportedModels.first(where: { $0.id == ModelCatalog.omni45.id }),
                case .remembered(let folder, _) = localFiles[profile.id], !store.residentModelIDs.contains(profile.id) {
-                Button("载入上次目录（\(folder)）") { activate(profile) }
+                Button(L("载入上次目录（\(folder)）")) { activate(profile) }
                     .lineLimit(1).help(folder)
                     .disabled(!canActivate || activation(for: profile) == nil)
             }
             Spacer(minLength: 0)
             if let onOpenModelLibrary {
-                Button("模型库管理") {
+                Button(L("模型库管理")) {
                     dismiss()
                     onOpenModelLibrary()
                 }
@@ -277,11 +286,11 @@ public struct ModelSwitcherSheet: View {
                 .disabled(isBusy)
             }
             if store.isModelLoaded || operation == .release {
-                Button(operation == .release ? "释放中…" : "释放内存", action: releaseModel)
+                Button(operation == .release ? LS("释放中…") : LS("释放内存"), action: releaseModel)
                     .minicpmTextAction(theme.ink2)
                     .disabled(isBusy || !store.canModifyLoadedModel)
             }
-            Button("完成") { dismiss() }
+            Button(L("完成")) { dismiss() }
                 .keyboardShortcut(.cancelAction)
                 .disabled(operation != nil)
         }
@@ -292,12 +301,12 @@ public struct ModelSwitcherSheet: View {
     }
 
     private func slotStatus(_ profile: ModelProfile, resident: Bool) -> String {
-        if operation == .load(profile.id) { return "载入中" }
+        if operation == .load(profile.id) { return LS("载入中") }
         if store.selectedModel.id == profile.id {
-            if case .loading = store.bundleState { return "载入中" }
-            if case .unloading = store.bundleState { return "释放中" }
+            if case .loading = store.bundleState { return LS("载入中") }
+            if case .unloading = store.bundleState { return LS("释放中") }
         }
-        return resident ? "运行中" : "未加载"
+        return resident ? LS("运行中") : LS("未加载")
     }
 
     @ViewBuilder private func modelRow(_ profile: ModelProfile, available: Bool) -> some View {
@@ -320,7 +329,7 @@ public struct ModelSwitcherSheet: View {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         ModelDownloadControl(profile: profile)
                         if canChooseDirectory {
-                            Button("从本地目录导入…", action: chooseDirectory)
+                            Button(L("从本地目录导入…"), action: chooseDirectory)
                                 .minicpmTextAction(theme.ink2)
                                 .font(.caption)
                                 .disabled(!canActivate)
@@ -364,7 +373,7 @@ public struct ModelSwitcherSheet: View {
                 rowContent
             } else {
                 rowContent.opacity(0.66).accessibilityElement(children: .combine)
-                    .accessibilityHint(profile.availabilityNote ?? "当前暂不可用")
+                    .accessibilityHint(profile.availabilityNote ?? LS("当前暂不可用"))
             }
         }
         .onHover { hovering in
@@ -428,11 +437,11 @@ private struct ModelBudgetRuler: View {
         let fit = store.memoryFit(for: profile)
         let resident = InstrumentText.residentHelperBytes(for: store.selectedModel, in: store)
         let measured = InstrumentText.residentHelperBytes(for: profile, in: store)
-        let previewLabel = measured.map { "实测 \(InstrumentText.memory($0))" }
-            ?? "预计 \(InstrumentText.memory(fit.estimatedTotalBytes))"
+        let previewLabel = measured.map { LS("实测 \(InstrumentText.memory($0))") }
+            ?? LS("预计 \(InstrumentText.memory(fit.estimatedTotalBytes))")
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
-                Text("\(InstrumentText.gib(fit.deviceMemoryBytes)) · 安全上限 \(InstrumentText.gib(fit.safeBudgetBytes))")
+                Text(L("\(InstrumentText.gib(fit.deviceMemoryBytes)) · 安全上限 \(InstrumentText.gib(fit.safeBudgetBytes))"))
                     .foregroundStyle(theme.ink2)
                 Spacer(minLength: 8)
                 Text(previewLabel).foregroundStyle(waterColor(fit.level))
@@ -465,7 +474,7 @@ private struct ModelBudgetRuler: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .help("\(profile.displayName) · \(previewLabel) · \(fit.badgeLabel)\n细线表示建议上限，浅色底条表示当前已占用的内存。")
+        .help(L("\(profile.displayName) · \(previewLabel) · \(fit.badgeLabel)\n细线表示建议上限，浅色底条表示当前已占用的内存。"))
     }
 
     private func waterColor(_ level: MemoryFitLevel) -> Color {
@@ -484,17 +493,17 @@ private struct ModelBudgetRuler: View {
         let budget = InstrumentText.memory(fit.safeBudgetBytes)
         switch constraint {
         case .lowHeadroom:
-            let advice = store.params.nCtx > 1 ? "；可调低 n_ctx 留出余量" : ""
-            return "n_ctx \(length) · KV 预估 \(kv) · 预计 \(estimated) 接近 \(budget) 上限\(advice)"
+            let advice = store.params.nCtx > 1 ? LS("；可调低 n_ctx 留出余量") : ""
+            return LS("n_ctx \(length) · KV 预估 \(kv) · 预计 \(estimated) 接近 \(budget) 上限\(advice)")
         case .contextExceedsBudget, .modelContextLimit:
-            let reason = if case .modelContextLimit(let maxTokens) = constraint { "超过模型上限 \(maxTokens.formatted())" }
-                         else { "预计 \(estimated) 超过安全上限 \(budget)" }
-            let advice = fit.contextTokensWithinBudget > 0 ? "可调低 n_ctx" : "调低 n_ctx 也无法适配"
-            return "n_ctx \(length) · KV 预估 \(kv) · \(reason)；\(advice)"
+            let reason = if case .modelContextLimit(let maxTokens) = constraint { LS("超过模型上限 \(maxTokens.formatted())") }
+                         else { LS("预计 \(estimated) 超过安全上限 \(budget)") }
+            let advice = fit.contextTokensWithinBudget > 0 ? LS("可调低 n_ctx") : LS("调低 n_ctx 也无法适配")
+            return LS("n_ctx \(length) · KV 预估 \(kv) · \(reason)；\(advice)")
         case .fixedMemoryExceedsBudget:
-            return "预计 \(estimated) · 不含 KV 的基础占用已超 \(budget)；调低 n_ctx 无法适配"
+            return LS("预计 \(estimated) · 不含 KV 的基础占用已超 \(budget)；调低 n_ctx 无法适配")
         case .invalidContextLength:
-            return "n_ctx \(length) 无效；请改用有效的对话记忆长度。"
+            return LS("n_ctx \(length) 无效；请改用有效的对话记忆长度。")
         }
     }
 }

@@ -13,6 +13,14 @@ public enum PersonalProposalKind: String, CaseIterable, Identifiable, Sendable {
     case folderArchive = "文件夹归档"
     case calendarDraft = "日程与邮件草稿"
     public var id: String { rawValue }
+
+    public var displayTitle: String {
+        switch self {
+        case .photosTriage: LS("相册整理")
+        case .folderArchive: LS("文件夹归档")
+        case .calendarDraft: LS("日程与邮件草稿")
+        }
+    }
 }
 
 /// Carrier 1 (Borderless Hairline Stream): ultra-light default-visible specialist dispatch & ActionTrace row
@@ -87,7 +95,7 @@ public struct ActionTraceGroupView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(summary)
-            .accessibilityHint(steps.isEmpty ? "" : (expanded ? "收起专才协作详情" : "展开查看专才协作详情"))
+            .accessibilityHint(steps.isEmpty ? "" : (expanded ? LS("收起专才协作详情") : LS("展开查看专才协作详情")))
 
             if !expanded, let failed = failedStep, !failed.detail.isEmpty {
                 HStack(spacing: 8) {
@@ -96,7 +104,7 @@ public struct ActionTraceGroupView: View {
                         .foregroundStyle(theme.ink2)
                         .fixedSize(horizontal: false, vertical: true)
                     if let onOpenModelSwitcher {
-                        Button("换用其他模型", action: onOpenModelSwitcher)
+                        Button(L("换用其他模型"), action: onOpenModelSwitcher)
                             .minicpmTextAction(theme.jade)
                             .font(.caption2)
                     }
@@ -123,7 +131,7 @@ public struct ActionTraceGroupView: View {
                         }
                     }
                     if failedStep != nil, let onOpenModelSwitcher {
-                        Button("换用其他模型", action: onOpenModelSwitcher)
+                        Button(L("换用其他模型"), action: onOpenModelSwitcher)
                             .minicpmTextAction(theme.jade)
                             .font(.caption2)
                             .padding(.top, 2)
@@ -160,12 +168,12 @@ public struct PreferenceInlineStrip: View {
                 Image(systemName: "checkmark.circle")
                     .font(.caption)
                     .foregroundStyle(theme.ink3)
-                Text("已删除，不再记住")
+                Text(L("已删除，不再记住"))
                     .font(.caption)
                     .foregroundStyle(theme.ink3)
                 Spacer()
-                Button("恢复示例") {
-                    preferenceText = "日常讨论优先给结论，使用简体中文"
+                Button(L("恢复示例")) {
+                    preferenceText = LS("日常讨论优先给结论，使用简体中文")
                     isForgotten = false
                 }
                 .minicpmTextAction(theme.jade)
@@ -181,32 +189,32 @@ public struct PreferenceInlineStrip: View {
                         .font(.caption2)
                         .foregroundStyle(theme.jade)
                     if isEditing {
-                        TextField("编辑个人偏好…", text: $draft)
+                        TextField(L("编辑个人偏好…"), text: $draft)
                             .textFieldStyle(.plain)
                             .font(.caption)
                             .onSubmit(commitEdit)
                     } else {
-                        Text("已记住：\(text)")
+                        Text(L("已记住：\(text)"))
                             .font(.caption)
                             .foregroundStyle(theme.ink)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 6)
                     if isEditing {
-                        Button("保存", action: commitEdit)
+                        Button(L("保存"), action: commitEdit)
                             .minicpmTextAction(theme.jade)
                             .font(.caption)
-                        Button("取消") { isEditing = false }
+                        Button(L("取消")) { isEditing = false }
                             .minicpmTextAction(theme.ink2)
                             .font(.caption)
                     } else {
-                        Button("编辑") {
+                        Button(L("编辑")) {
                             draft = text
                             isEditing = true
                         }
                         .minicpmTextAction(theme.jade)
                         .font(.caption)
-                        Button("撤销") {
+                        Button(L("撤销")) {
                             preferenceText = nil
                             isForgotten = true
                         }
@@ -240,11 +248,11 @@ public struct OCRConfidenceCallout: View {
                 Image(systemName: "doc.text.viewfinder")
                     .font(.caption)
                     .foregroundStyle(theme.jade)
-                Text("MiniCPM-OCR · 已提取体检单与表格")
+                Text(L("MiniCPM-OCR · 已提取体检单与表格"))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(theme.ink)
                 Spacer()
-                Text("2 处需核对")
+                Text(L("2 处需核对"))
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(theme.amber)
                     .padding(.horizontal, 7)
@@ -254,31 +262,31 @@ public struct OCRConfidenceCallout: View {
 
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 5) {
                 GridRow {
-                    Text("项目").foregroundStyle(theme.ink2)
-                    Text("识别结果").foregroundStyle(theme.ink2)
-                    Text("参考范围").foregroundStyle(theme.ink2)
+                    Text(L("项目")).foregroundStyle(theme.ink2)
+                    Text(L("识别结果")).foregroundStyle(theme.ink2)
+                    Text(L("参考范围")).foregroundStyle(theme.ink2)
                 }
                 .font(.caption2.weight(.medium))
                 SidebandHairline().gridCellUnsizedAxes(.horizontal)
                 GridRow {
-                    Text("空腹血糖")
-                    amberHighlight("6.4 mmol/L", hint: "原图反光，建议对照原图确认小数点")
+                    Text(L("空腹血糖"))
+                    amberHighlight("6.4 mmol/L", hint: LS("原图反光，建议对照原图确认小数点"))
                     Text("3.9–6.1").foregroundStyle(theme.ink2)
                 }
                 GridRow {
-                    Text("总胆固醇")
+                    Text(L("总胆固醇"))
                     Text("5.3 mmol/L")
                     Text("< 5.2").foregroundStyle(theme.ink2)
                 }
                 GridRow {
-                    Text("检验日期印章")
-                    amberHighlight("2026-11-28", hint: "印章压字，建议核对日期")
-                    Text("手写/印章区").foregroundStyle(theme.ink2)
+                    Text(L("检验日期印章"))
+                    amberHighlight("2026-11-28", hint: LS("印章压字，建议核对日期"))
+                    Text(L("手写/印章区")).foregroundStyle(theme.ink2)
                 }
             }
             .font(.caption.monospacedDigit())
 
-            Text("标黄的 2 处把握较低，建议对照原图核对。仅帮助理解，不能替代医生。")
+            Text(L("标黄的 2 处把握较低，建议对照原图核对。仅帮助理解，不能替代医生。"))
                 .font(.caption2)
                 .foregroundStyle(theme.ink3)
         }
@@ -317,16 +325,16 @@ public struct LiveHandoffSuggestionBar: View {
             Image(systemName: "arrow.triangle.branch")
                 .font(.caption)
                 .foregroundStyle(theme.jade)
-            Text("这段内容适合\(reason)，要结束当前通话并转交吗？")
+            Text(L("这段内容适合\(reason)，要结束当前通话并转交吗？"))
                 .font(.caption)
                 .foregroundStyle(theme.ink)
                 .lineLimit(1)
-                .help("将交给 \(targetModelName) 处理")
+                .help(L("将交给 \(targetModelName) 处理"))
             Spacer(minLength: 6)
-            Button("继续聊", action: onDismiss)
+            Button(L("继续聊"), action: onDismiss)
                 .minicpmSecondaryPill()
                 .controlSize(.small)
-            Button("转交处理", action: onHandoff)
+            Button(L("转交处理"), action: onHandoff)
                 .minicpmProminentPill()
                 .controlSize(.small)
         }
@@ -413,10 +421,10 @@ public struct ConversationOverlayStrip: View {
                 Spacer(minLength: 6)
                 HStack(spacing: 6) {
                     if let onOpenModelSwitcher, !store.isLiveNonEnded {
-                        Button("换用其他模型", action: onOpenModelSwitcher)
+                        Button(L("换用其他模型"), action: onOpenModelSwitcher)
                             .minicpmSecondaryPill()
                     }
-                    Button("知道了") {
+                    Button(L("知道了")) {
                         store.dismissOverlay(id: card.id)
                     }
                     .minicpmProminentPill()
@@ -452,22 +460,22 @@ public struct ConversationOverlayStrip: View {
                 Image(systemName: "bell.badge.fill")
                     .font(.callout)
                     .foregroundStyle(theme.amber)
-                Text("提醒到点：\(title)")
+                Text(L("提醒到点：\(title)"))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(theme.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .layoutPriority(1)
                 Spacer(minLength: 6)
                 HStack(spacing: 6) {
-                    Button("延后 10 分钟") {
+                    Button(L("延后 10 分钟")) {
                         runAsync(card.id) { try await store.snoozeDueReminderOverlay(id: card.id) }
                     }
                     .minicpmSecondaryPill()
-                    Button("完成") {
+                    Button(L("完成")) {
                         runAsync(card.id) { try await store.confirmOverlay(id: card.id) }
                     }
                     .minicpmProminentPill()
-                    Button("取消提醒") {
+                    Button(L("取消提醒")) {
                         runAsync(card.id) {
                             if case .dueReminder(let reminderID, _) = card.kind {
                                 await store.reminders.cancelReminder(id: reminderID)
@@ -490,7 +498,7 @@ public struct ConversationOverlayStrip: View {
                 tint: theme.amber,
                 headline: card.kind.headline,
                 detail: snippet,
-                primaryTitle: card.kind.primaryActionTitle ?? "确认",
+                primaryTitle: card.kind.primaryActionTitle ?? LS("确认"),
                 secondaryTitle: card.kind.secondaryActionTitle,
                 isBusy: isBusy,
                 onConfirm: { runAsync(card.id) { try await store.confirmOverlay(id: card.id) } },
@@ -502,8 +510,8 @@ public struct ConversationOverlayStrip: View {
                 icon: "sparkles",
                 tint: theme.jade,
                 headline: card.kind.headline,
-                detail: "确认后会写入当前场景人设的「可以主动开口的情况」。",
-                primaryTitle: card.kind.primaryActionTitle ?? "添加",
+                detail: LS("确认后会写入当前场景人设的「可以主动开口的情况」。"),
+                primaryTitle: card.kind.primaryActionTitle ?? LS("添加"),
                 secondaryTitle: card.kind.secondaryActionTitle,
                 isBusy: isBusy,
                 onConfirm: { runAsync(card.id) { try await store.confirmOverlay(id: card.id) } },
@@ -515,8 +523,8 @@ public struct ConversationOverlayStrip: View {
                 icon: "bookmark.fill",
                 tint: theme.jade,
                 headline: card.kind.headline,
-                detail: "确认后会记入个人偏好，随时可在「数据与同步」中修改或删除。",
-                primaryTitle: card.kind.primaryActionTitle ?? "记住",
+                detail: LS("确认后会记入个人偏好，随时可在「数据与同步」中修改或删除。"),
+                primaryTitle: card.kind.primaryActionTitle ?? LS("记住"),
                 secondaryTitle: card.kind.secondaryActionTitle,
                 isBusy: isBusy,
                 onConfirm: { runAsync(card.id) { try await store.confirmOverlay(id: card.id) } },
@@ -542,7 +550,7 @@ public struct ConversationOverlayStrip: View {
                 }
                 .layoutPriority(1)
                 Spacer(minLength: 6)
-                Button("知道了") {
+                Button(L("知道了")) {
                     store.dismissOverlay(id: card.id)
                 }
                 .minicpmSecondaryPill()
@@ -598,7 +606,7 @@ public struct ConversationOverlayStrip: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
         .sidebandCard(cornerRadius: 11, fill: theme.raised, borderColor: tint.opacity(0.4))
-        .accessibilityHint("也可以直接口头说“好”或“不用”")
+        .accessibilityHint(L("也可以直接口头说“好”或“不用”"))
     }
 
     private func runAsync(_ id: UUID, _ operation: @escaping () async throws -> Void) {
@@ -635,7 +643,7 @@ struct RetrievableCollapsedOverlaysStrip: View {
                                 .lineLimit(2)
                                 .layoutPriority(1)
                             Spacer(minLength: 6)
-                            Button("重新打开") {
+                            Button(L("重新打开")) {
                                 store.reopenCollapsedOverlay(id: card.id)
                             }
                             .minicpmSecondaryPill()
@@ -649,7 +657,7 @@ struct RetrievableCollapsedOverlaysStrip: View {
                     Image(systemName: "tray")
                         .font(.caption)
                         .foregroundStyle(theme.amber)
-                    Text("已收起 \(collapsed.count) 条未处理的确认卡片")
+                    Text(L("已收起 \(collapsed.count) 条未处理的确认卡片"))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(theme.ink2)
                 }
@@ -676,32 +684,32 @@ public struct PersonalActionProposalCard: View {
 
     private var summaryTitle: String {
         switch selectedKind {
-        case .photosTriage: "建议将 18 张票据截图归入「票据」相簿，并将 3 张重复/闭眼连拍移入“最近删除”"
-        case .folderArchive: "建议重命名并归档「下载」中的 12 个文件，不覆盖同名文件，执行后可撤回"
-        case .calendarDraft: "已起草「周四项目复盘」日程与会后邮件草稿，确认后在对应应用中打开，绝不自动发送"
+        case .photosTriage: LS("建议将 18 张票据截图归入「票据」相簿，并将 3 张重复/闭眼连拍移入“最近删除”")
+        case .folderArchive: LS("建议重命名并归档「下载」中的 12 个文件，不覆盖同名文件，执行后可撤回")
+        case .calendarDraft: LS("已起草「周四项目复盘」日程与会后邮件草稿，确认后在对应应用中打开，绝不自动发送")
         }
     }
 
     private var previewItems: [(badge: String, text: String)] {
         switch selectedKind {
         case .photosTriage:
-            [("归入票据", "IMG_4821.PNG · 电子发票 ¥1,280.00"),
-             ("连拍择优", "保留 IMG_4903（清晰），将 2 张闭眼移入最近删除"),
-             ("过期截屏", "IMG_4790.PNG · 快递取件码（已过期 14 天）")]
+            [(LS("归入票据"), LS("IMG_4821.PNG · 电子发票 ¥1,280.00")),
+             (LS("连拍择优"), LS("保留 IMG_4903（清晰），将 2 张闭眼移入最近删除")),
+             (LS("过期截屏"), LS("IMG_4790.PNG · 快递取件码（已过期 14 天）"))]
         case .folderArchive:
-            [("归档", "invoice_03.pdf → 财务票据/2026-12-差旅发票.pdf"),
-             ("归档", "report_v2_final.pdf → 工作文档/2026-12-体检对照.pdf"),
-             ("清理", "installer_old.dmg → 移入系统废纸篓")]
+            [(LS("归档"), LS("invoice_03.pdf → 财务票据/2026-12-差旅发票.pdf")),
+             (LS("归档"), LS("report_v2_final.pdf → 工作文档/2026-12-体检对照.pdf")),
+             (LS("清理"), LS("installer_old.dmg → 移入系统废纸篓"))]
         case .calendarDraft:
-            [("日历", "本周四 14:30–15:15 · Sidelamp UI 评审"),
-             ("邮件草稿", "收件人：团队列表 · 仅在邮件应用打开草稿，不自动发信")]
+            [(LS("日历"), LS("本周四 14:30–15:15 · Sidelamp UI 评审")),
+             (LS("邮件草稿"), LS("收件人：团队列表 · 仅在邮件应用打开草稿，不自动发信"))]
         }
     }
 
     private var primaryActionTitle: String {
         switch selectedKind {
-        case .photosTriage, .folderArchive: "确认整理"
-        case .calendarDraft: "打开草稿与确认"
+        case .photosTriage, .folderArchive: LS("确认整理")
+        case .calendarDraft: LS("打开草稿与确认")
         }
     }
 
@@ -718,13 +726,13 @@ public struct PersonalActionProposalCard: View {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.circle.fill")
                     .foregroundStyle(theme.amber)
-                Text("待你确认 · 整理建议")
+                Text(L("待你确认 · 整理建议"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(theme.amber)
                 Spacer()
-                Picker("提案示例", selection: $selectedKind) {
+                Picker(L("提案示例"), selection: $selectedKind) {
                     ForEach(PersonalProposalKind.allCases) { kind in
-                        Text(kind.rawValue).tag(kind)
+                        Text(kind.displayTitle).tag(kind)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -763,9 +771,9 @@ public struct PersonalActionProposalCard: View {
                         .foregroundStyle(theme.jade)
                     Spacer()
                     if appliedUndoable {
-                        Button("撤回上一步") {
+                        Button(L("撤回上一步")) {
                             appliedUndoable = false
-                            statusMessage = "已撤回这次整理。"
+                            statusMessage = LS("已撤回这次整理。")
                         }
                         .minicpmTextAction(theme.ink2)
                         .font(.caption)
@@ -774,7 +782,7 @@ public struct PersonalActionProposalCard: View {
             }
 
             HStack(spacing: 8) {
-                Button("查看全部 \(itemCount) 项与微调") {
+                Button(L("查看全部 \(itemCount) 项与微调")) {
                     showsBatchSheet = true
                 }
                 .buttonStyle(.bordered)
@@ -782,9 +790,9 @@ public struct PersonalActionProposalCard: View {
 
                 Spacer()
 
-                Button("取消") {
+                Button(L("取消")) {
                     appliedUndoable = false
-                    statusMessage = "已取消，未做任何改动。"
+                    statusMessage = LS("已取消，未做任何改动。")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -792,8 +800,8 @@ public struct PersonalActionProposalCard: View {
                 Button(primaryActionTitle) {
                     appliedUndoable = true
                     statusMessage = selectedKind == .calendarDraft
-                        ? "已在邮件中打开草稿，不会自动发送。"
-                        : "已整理完成，清理项仅移入废纸篓或最近删除，可随时撤回。"
+                        ? LS("已在邮件中打开草稿，不会自动发送。")
+                        : LS("已整理完成，清理项仅移入废纸篓或最近删除，可随时撤回。")
                 }
                 .minicpmProminentPill()
                 .controlSize(.small)
@@ -804,7 +812,7 @@ public struct PersonalActionProposalCard: View {
         .sheet(isPresented: $showsBatchSheet) {
             BatchProposalReviewSheet(kind: selectedKind) { count in
                 appliedUndoable = true
-                statusMessage = "已按你的勾选整理 \(count) 项，可随时撤回。"
+                statusMessage = LS("已按你的勾选整理 \(count) 项，可随时撤回。")
             }
         }
     }
@@ -834,23 +842,23 @@ public struct BatchProposalReviewSheet: View {
         switch kind {
         case .photosTriage:
             _items = State(initialValue: [
-                Item(included: true, category: "归入「票据」", beforeText: "IMG_4821.PNG · 差旅电子发票", afterText: "相簿：票据"),
-                Item(included: true, category: "归入「票据」", beforeText: "IMG_4835.PNG · 体检收费单", afterText: "相簿：票据"),
-                Item(included: true, category: "连拍择优", beforeText: "IMG_4901/4902（闭眼/虚焦）", afterText: "保留 IMG_4903，其余移入最近删除"),
-                Item(included: true, category: "截屏大扫除", beforeText: "IMG_4790.PNG · 过期取件码", afterText: "移入系统“最近删除”"),
-                Item(included: false, category: "截屏大扫除", beforeText: "IMG_4812.PNG · Wi-Fi 密码便签", afterText: "默认不勾选，供你复核")
+                Item(included: true, category: LS("归入「票据」"), beforeText: LS("IMG_4821.PNG · 差旅电子发票"), afterText: LS("相簿：票据")),
+                Item(included: true, category: LS("归入「票据」"), beforeText: LS("IMG_4835.PNG · 体检收费单"), afterText: LS("相簿：票据")),
+                Item(included: true, category: LS("连拍择优"), beforeText: LS("IMG_4901/4902（闭眼/虚焦）"), afterText: LS("保留 IMG_4903，其余移入最近删除")),
+                Item(included: true, category: LS("截屏大扫除"), beforeText: LS("IMG_4790.PNG · 过期取件码"), afterText: LS("移入系统“最近删除”")),
+                Item(included: false, category: LS("截屏大扫除"), beforeText: LS("IMG_4812.PNG · Wi-Fi 密码便签"), afterText: LS("默认不勾选，供你复核"))
             ])
         case .folderArchive:
             _items = State(initialValue: [
-                Item(included: true, category: "重命名归档", beforeText: "下载/invoice_03.pdf", afterText: "财务票据/2026-12-差旅发票.pdf"),
-                Item(included: true, category: "重命名归档", beforeText: "下载/report_v2_final.pdf", afterText: "工作文档/2026-12-体检对照.pdf"),
-                Item(included: true, category: "重命名归档", beforeText: "下载/scan_0091.pdf", afterText: "合同扫描/2026-11-租房协议.pdf"),
-                Item(included: true, category: "移入废纸篓", beforeText: "下载/installer_old.dmg", afterText: "系统废纸篓（可恢复）")
+                Item(included: true, category: LS("重命名归档"), beforeText: LS("下载/invoice_03.pdf"), afterText: LS("财务票据/2026-12-差旅发票.pdf")),
+                Item(included: true, category: LS("重命名归档"), beforeText: LS("下载/report_v2_final.pdf"), afterText: LS("工作文档/2026-12-体检对照.pdf")),
+                Item(included: true, category: LS("重命名归档"), beforeText: LS("下载/scan_0091.pdf"), afterText: LS("合同扫描/2026-11-租房协议.pdf")),
+                Item(included: true, category: LS("移入废纸篓"), beforeText: LS("下载/installer_old.dmg"), afterText: LS("系统废纸篓（可恢复）"))
             ])
         case .calendarDraft:
             _items = State(initialValue: [
-                Item(included: true, category: "新建日程", beforeText: "周四 14:30–15:15", afterText: "Sidelamp UI 评审（工作历）"),
-                Item(included: true, category: "邮件草稿", beforeText: "收件人：团队列表", afterText: "在邮件 App 打开草稿（绝不自动发信）")
+                Item(included: true, category: LS("新建日程"), beforeText: LS("周四 14:30–15:15"), afterText: LS("Sidelamp UI 评审（工作历）")),
+                Item(included: true, category: LS("邮件草稿"), beforeText: LS("收件人：团队列表"), afterText: LS("在邮件 App 打开草稿（绝不自动发信）"))
             ])
         }
     }
@@ -861,14 +869,14 @@ public struct BatchProposalReviewSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(kind.rawValue) · 逐项核对与微调")
+                    Text(L("\(kind.displayTitle) · 逐项核对与微调"))
                         .font(.headline)
-                    Text("所有清理仅移入系统废纸篓或照片“最近删除”，绝不静默硬删或自动发信。")
+                    Text(L("所有清理仅移入系统废纸篓或照片“最近删除”，绝不静默硬删或自动发信。"))
                         .font(.caption)
                         .foregroundStyle(theme.ink2)
                 }
                 Spacer()
-                Button("关闭") { dismiss() }
+                Button(L("关闭")) { dismiss() }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .keyboardShortcut(.cancelAction)
@@ -899,14 +907,14 @@ public struct BatchProposalReviewSheet: View {
             .clipShape(.rect(cornerRadius: 8, style: .continuous))
 
             HStack {
-                Text("已勾选 \(selectedCount) / \(items.count) 项")
+                Text(L("已勾选 \(selectedCount) / \(items.count) 项"))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(theme.ink2)
                 Spacer()
-                Button("取消") { dismiss() }
+                Button(L("取消")) { dismiss() }
                     .buttonStyle(.bordered)
                     .controlSize(.regular)
-                Button("执行已选 \(selectedCount) 项") {
+                Button(L("执行已选 \(selectedCount) 项")) {
                     onApply(selectedCount)
                     dismiss()
                 }
@@ -941,47 +949,47 @@ public struct WebSearchConfirmationCard: View {
             HStack(spacing: 8) {
                 Image(systemName: isOffline ? "wifi.slash" : "globe")
                     .foregroundStyle(isOffline ? theme.cinnabar : theme.amber)
-                Text(isOffline ? "离线模式已暂停联网搜索" : "待你确认 · 联网搜索")
+                Text(isOffline ? LS("离线模式已暂停联网搜索") : LS("待你确认 · 联网搜索"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(isOffline ? theme.cinnabar : theme.amber)
                 Spacer()
                 if state != .pending {
-                    Button("重置") { state = .pending }
+                    Button(L("重置")) { state = .pending }
                         .minicpmTextAction(theme.ink3)
                         .font(.caption2)
                 }
             }
 
             if isOffline {
-                Text("当前处于离线模式，已取消联网搜索，将直接根据已有知识回答。")
+                Text(L("当前处于离线模式，已取消联网搜索，将直接根据已有知识回答。"))
                     .font(.caption)
                     .foregroundStyle(theme.ink)
             } else {
                 switch state {
                 case .pending:
-                    Text("这个问题需要联网查询最新信息，只会发送搜索词“\(query)”，不会附带对话内容和其他文件。")
+                    Text(L("这个问题需要联网查询最新信息，只会发送搜索词“\(query)”，不会附带对话内容和其他文件。"))
                         .font(.callout)
                         .foregroundStyle(theme.ink)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 8) {
                         Spacer()
-                        Button("不联网，直接回答") { state = .fallbackLocal }
+                        Button(L("不联网，直接回答")) { state = .fallbackLocal }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
-                        Button("允许这次搜索") { state = .allowed }
+                        Button(L("允许这次搜索")) { state = .allowed }
                             .minicpmProminentPill()
                             .controlSize(.small)
                     }
                 case .allowed:
-                    Label("已按你的确认搜索“\(query)”，本次查询已记入最近 7 天联网记录。", systemImage: "checkmark.circle")
+                    Label(L("已按你的确认搜索“\(query)”，本次查询已记入最近 7 天联网记录。"), systemImage: "checkmark.circle")
                         .font(.caption)
                         .foregroundStyle(theme.jade)
                 case .fallbackLocal:
-                    Label("未联网，直接根据已有知识继续回答。", systemImage: "shield")
+                    Label(L("未联网，直接根据已有知识继续回答。"), systemImage: "shield")
                         .font(.caption)
                         .foregroundStyle(theme.ink2)
                 case .offlineBlocked:
-                    Label("当前处于离线模式，已取消联网搜索，直接根据已有知识回答。", systemImage: "wifi.slash")
+                    Label(L("当前处于离线模式，已取消联网搜索，直接根据已有知识回答。"), systemImage: "wifi.slash")
                         .font(.caption)
                         .foregroundStyle(theme.cinnabar)
                 }

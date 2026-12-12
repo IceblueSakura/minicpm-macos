@@ -18,7 +18,7 @@ public enum InstrumentText {
     }
     public static func inGiB(_ bytes: UInt64) -> Double { Double(bytes) / Double(UnifiedMemoryEstimator.bytesPerGiB) }
     public static func disk(_ bytes: UInt64) -> String {
-        "磁盘 \(ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file))"
+        LS("磁盘 \(ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file))")
     }
 
     public static func compactTokens(_ count: Int) -> String {
@@ -55,10 +55,10 @@ public enum InstrumentText {
     public static func loadSummary(in store: DuplexSessionStore) -> LoadSummary {
         if case .loading(_, let progress) = store.bundleState {
             return LoadSummary(fraction: progress.map { min(1, max(0, $0)) }, severity: .nominal,
-                               plainStatus: "正在载入模型…", technicalDetail: nil)
+                               plainStatus: LS("正在载入模型…"), technicalDetail: nil)
         }
         guard store.isModelLoaded else {
-            return LoadSummary(fraction: nil, severity: .nominal, plainStatus: "模型未载入", technicalDetail: nil)
+            return LoadSummary(fraction: nil, severity: .nominal, plainStatus: LS("模型未载入"), technicalDetail: nil)
         }
         let fit = store.memoryFit(for: store.selectedModel)
         let measured = residentHelperBytes(for: store.selectedModel, in: store)
@@ -71,14 +71,14 @@ public enum InstrumentText {
         case .nominal: ratio > 1 ? .critical : (ratio >= 0.85 ? .elevated : .nominal)
         }
         let plain = switch severity {
-        case .nominal: "负载正常"
-        case .elevated: "负载偏高，回答可能变慢"
-        case .critical: "内存紧张，可以释放内存或换用更小的模型"
+        case .nominal: LS("负载正常")
+        case .elevated: LS("负载偏高，回答可能变慢")
+        case .critical: LS("内存紧张，可以释放内存或换用更小的模型")
         }
-        let usedLabel = "\(measured == nil ? "预估" : "实测") \(memory(used))"
-        let budgetLabel = budget > 0 ? " / 安全上限 \(memory(budget))（\(Int((min(1, ratio) * 100).rounded()))%）" : ""
+        let usedLabel = "\(measured == nil ? LS("预估") : LS("实测")) \(memory(used))"
+        let budgetLabel = budget > 0 ? LS(" / 安全上限 \(memory(budget))（\(Int((min(1, ratio) * 100).rounded()))%）") : ""
         return LoadSummary(fraction: budget > 0 ? min(1, ratio) : nil, severity: severity, plainStatus: plain,
-                           technicalDetail: "\(usedLabel)\(budgetLabel) · 负载\(store.currentPressure.instrumentLabel)")
+                           technicalDetail: LS("\(usedLabel)\(budgetLabel) · 负载\(store.currentPressure.instrumentLabel)"))
     }
 
     @MainActor
@@ -89,12 +89,12 @@ public enum InstrumentText {
 
     @MainActor
     public static func modelMemoryLabel(for profile: ModelProfile, fit: MemoryFitAssessment, in store: DuplexSessionStore) -> String {
-        guard let bytes = residentHelperBytes(for: profile, in: store) else { return "预估 \(memory(fit.estimatedTotalBytes))" }
-        return "实测 \(memory(bytes))"
+        guard let bytes = residentHelperBytes(for: profile, in: store) else { return LS("预估 \(memory(fit.estimatedTotalBytes))") }
+        return LS("实测 \(memory(bytes))")
     }
 
     static func processFootprintTitle(isDeveloperMode: Bool) -> String {
-        isDeveloperMode ? "实测进程占用 · phys_footprint" : "实测进程占用"
+        isDeveloperMode ? LS("实测进程占用 · phys_footprint") : LS("实测进程占用")
     }
 }
 
@@ -147,10 +147,10 @@ public struct MemoryFitBadge: View {
 extension PressureLevel {
     var instrumentLabel: String {
         switch self {
-        case .nominal: "正常"
-        case .fair: "升高"
-        case .serious: "严重"
-        case .critical: "临界"
+        case .nominal: LS("正常")
+        case .fair: LS("升高")
+        case .serious: LS("严重")
+        case .critical: LS("临界")
         }
     }
 

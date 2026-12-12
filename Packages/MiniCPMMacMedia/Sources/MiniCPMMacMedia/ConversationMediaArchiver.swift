@@ -12,10 +12,10 @@ public final class ConversationMediaArchiver {
 
         public var errorDescription: String? {
             switch self {
-            case .invalidImage: "无法读取或规范化这张图片。"
-            case .invalidPDF: "无法读取这个 PDF 文件。"
-            case .exceedsSizeLimit: "附件超过本机归档的 64 MiB 上限。"
-            case .notArchived: "此附件没有可读取的本机归档。"
+            case .invalidImage: MediaL10n.string("无法读取或规范化这张图片。")
+            case .invalidPDF: MediaL10n.string("无法读取这个 PDF 文件。")
+            case .exceedsSizeLimit: MediaL10n.string("附件超过本机归档的 64 MiB 上限。")
+            case .notArchived: MediaL10n.string("此附件没有可读取的本机归档。")
             }
         }
     }

@@ -53,7 +53,7 @@ package final class AudioEngineGraph: AudioCaptureGraphHandle {
     private enum StartFailure: LocalizedError {
         case noInputFormat, voiceProcessing
 
-        var errorDescription: String? { "无法启动麦克风，请检查输入设备与访问权限。" }
+        var errorDescription: String? { MediaL10n.string("无法启动麦克风，请检查输入设备与访问权限。") }
     }
 
     private init(muted: Bool, recordsMicrophone: Bool, recordsPlayback: Bool, tryAEC: Bool) throws {

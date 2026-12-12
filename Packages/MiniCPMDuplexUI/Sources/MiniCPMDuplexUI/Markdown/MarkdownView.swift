@@ -137,7 +137,7 @@ private struct CodeBlockView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                                if copied { Text("已复制").font(.caption2) }
+                                if copied { Text(L("已复制")).font(.caption2) }
                             }
                             .foregroundStyle(copied ? theme.jade : theme.ink3)
                             .padding(.horizontal, 8)

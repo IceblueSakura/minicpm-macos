@@ -41,23 +41,23 @@ struct InstrumentStackChart: View {
         VStack(alignment: .leading, spacing: 8) {
             Chart {
                 ForEach(bands) { band in
-                    BarMark(xStart: .value(unit, band.start), xEnd: .value(unit, band.end), y: .value("区间", title))
+                    BarMark(xStart: .value(unit, band.start), xEnd: .value(unit, band.end), y: .value(LS("区间"), title))
                         .foregroundStyle(band.segment.color)
                         .accessibilityLabel(band.segment.label)
                         .accessibilityValue(readout(band.segment.value))
                 }
                 if let safeBudget {
-                    RuleMark(x: .value("安全预算", safeBudget))
+                    RuleMark(x: .value(LS("安全预算"), safeBudget))
                         .foregroundStyle(theme.ink)
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                        .accessibilityLabel("安全预算")
+                        .accessibilityLabel(L("安全预算"))
                         .accessibilityValue(readout(safeBudget))
                 }
                 if let physicalLimit {
-                    RuleMark(x: .value("物理上限", physicalLimit))
+                    RuleMark(x: .value(LS("物理上限"), physicalLimit))
                         .foregroundStyle(theme.cinnabar)
                         .lineStyle(StrokeStyle(lineWidth: 1.25))
-                        .accessibilityLabel("物理内存上限")
+                        .accessibilityLabel(L("物理内存上限"))
                         .accessibilityValue(readout(physicalLimit))
                 }
             }

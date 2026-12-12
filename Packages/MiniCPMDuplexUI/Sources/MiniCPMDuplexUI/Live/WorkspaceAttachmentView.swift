@@ -42,7 +42,7 @@ struct WorkspaceDocumentCard: View {
     var body: some View {
         if let open {
             Button(action: open) { label }.buttonStyle(.plain).minicpmHoverHighlight(cornerRadius: 7)
-                .help("在预览中打开 \(attachment.filename)")
+                .help(L("在预览中打开 \(attachment.filename)"))
         } else {
             label.help(attachment.filename)
         }

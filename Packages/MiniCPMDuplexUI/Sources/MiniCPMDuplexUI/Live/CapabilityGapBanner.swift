@@ -18,13 +18,13 @@ public struct CapabilityGapBanner: View {
         if let prompt = store.capabilityGapPrompt {
             VStack(alignment: .leading, spacing: 8) {
                 Text(prompt.headline).font(.callout.weight(.medium)).foregroundStyle(theme.ink)
-                Text("建议切换到 \(prompt.suggestedModel.displayName) · 草稿和附件会保留")
+                Text(L("建议切换到 \(prompt.suggestedModel.displayName) · 草稿和附件会保留"))
                     .foregroundStyle(theme.ink2)
                 if let failure { Text(failure).foregroundStyle(theme.ink) }
                 HStack(spacing: 10) {
                     Button(prompt.actionLabel, action: confirm).minicpmProminentPill()
                         .disabled(!store.canReloadOrStartModel)
-                    Button("取消") {
+                    Button(L("取消")) {
                         failure = nil
                         store.dismissCapabilityGapPrompt()
                     }

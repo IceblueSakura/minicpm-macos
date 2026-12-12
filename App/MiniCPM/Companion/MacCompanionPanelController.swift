@@ -365,7 +365,7 @@ final class MacCompanionPanelController {
         created.hasShadow = true
         created.isMovableByWindowBackground = true
         created.hidesOnDeactivate = false
-        created.title = "Sidelamp 伴侣浮条"
+        created.title = AppLS("Sidelamp 伴侣浮条")
         created.titleVisibility = .hidden
         created.titlebarAppearsTransparent = true
         created.appearance = appearance.nsAppearance
@@ -452,11 +452,13 @@ private struct CompanionPanelRootView: View {
                 onConfirmAmbientReturn: { try controller.invokeConfirmAmbientReturn() }
             )
             .padding(12)
+            .id(prefs?.appLanguage ?? .zhHans)
             .minicpmTheme(
                 surfaceID: controller.currentSurfaceID,
                 accentID: controller.currentAccentID,
                 appearance: controller.currentAppearance
             )
+            .environment(\.locale, prefs?.effectiveLocale ?? CoreL10n.effectiveLocale)
             .onChange(of: store.isActivelyCapturing) { _, _ in
                 controller.syncSpaceBehavior()
             }

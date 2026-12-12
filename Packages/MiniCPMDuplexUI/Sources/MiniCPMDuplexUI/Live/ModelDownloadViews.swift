@@ -23,11 +23,11 @@ enum DownloadText {
     static func remaining(_ seconds: TimeInterval) -> String {
         let minutes = Int((seconds / 60).rounded(.up))
         switch minutes {
-        case ...1: return "剩余不到 1 分钟"
-        case ..<60: return "剩余约 \(minutes) 分钟"
+        case ...1: return LS("剩余不到 1 分钟")
+        case ..<60: return LS("剩余约 \(minutes) 分钟")
         default:
             let hours = minutes / 60, rest = minutes % 60
-            return rest == 0 ? "剩余约 \(hours) 小时" : "剩余约 \(hours) 小时 \(rest) 分钟"
+            return rest == 0 ? LS("剩余约 \(hours) 小时") : LS("剩余约 \(hours) 小时 \(rest) 分钟")
         }
     }
 
@@ -35,16 +35,16 @@ enum DownloadText {
     static func line(_ status: ModelDownloadStatus, rate: ModelDownloadRate? = nil) -> String? {
         switch status {
         case .running(let received, let total):
-            ["正在下载 · \(size(received)) / \(size(total))", rate.map(Self.rate)].compactMap(\.self).joined(separator: " · ")
-        case .paused(let received, _): "已暂停 · 已下载 \(size(received))"
-        case .failed(.offline, _, _): "离线模式已开启，无法下载。"
-        case .failed(.noSource, _, _): "暂时无法连接下载来源，请稍后重试。"
-        case .failed(.interrupted, _, _): "下载中断。已下载的部分会保留，可以继续下载。"
-        case .failed(.insufficientSpace(let short), _, _): "磁盘空间不足，还需 \(size(short))。清理后可继续，或改选较小的模型。"
-        case .verifying: "正在校验文件…"
-        case .badFile(1, _): "文件校验未通过。可以重新校验，或重新下载。"
-        case .badFile: "文件校验未通过，需要重新下载。"
-        case .finished: "下载完成"
+            [LS("正在下载 · \(size(received)) / \(size(total))"), rate.map(Self.rate)].compactMap(\.self).joined(separator: " · ")
+        case .paused(let received, _): LS("已暂停 · 已下载 \(size(received))")
+        case .failed(.offline, _, _): LS("离线模式已开启，无法下载。")
+        case .failed(.noSource, _, _): LS("暂时无法连接下载来源，请稍后重试。")
+        case .failed(.interrupted, _, _): LS("下载中断。已下载的部分会保留，可以继续下载。")
+        case .failed(.insufficientSpace(let short), _, _): LS("磁盘空间不足，还需 \(size(short))。清理后可继续，或改选较小的模型。")
+        case .verifying: LS("正在校验文件…")
+        case .badFile(1, _): LS("文件校验未通过。可以重新校验，或重新下载。")
+        case .badFile: LS("文件校验未通过，需要重新下载。")
+        case .finished: LS("下载完成")
         }
     }
 
@@ -102,35 +102,35 @@ public struct ModelDownloadControl: View {
             switch status {
             case nil:
                 if let short = center.diskShortfall(for: id) {
-                    Text("磁盘空间不足，还需 \(DownloadText.size(short))。")
+                    Text(L("磁盘空间不足，还需 \(DownloadText.size(short))。"))
                         .font(.caption)
                         .foregroundStyle(theme.amber)
                 } else if manifest.hasSources {
-                    Button("下载 \(DownloadText.size(manifest.totalBytes))") { Task { await center.start(id) } }
+                    Button(L("下载 \(DownloadText.size(manifest.totalBytes))")) { Task { await center.start(id) } }
                         .buttonStyle(.bordered)
                 } else {
-                    Text("下载暂未开放 · \(DownloadText.size(manifest.totalBytes))")
+                    Text(L("下载暂未开放 · \(DownloadText.size(manifest.totalBytes))"))
                         .font(.caption)
                         .foregroundStyle(theme.ink3)
                 }
             case .running:
-                Button("暂停") { center.pause(id) }
+                Button(L("暂停")) { center.pause(id) }
             case .paused, .failed(.interrupted, _, _):
-                Button("继续下载") { Task { await center.start(id) } }
+                Button(L("继续下载")) { Task { await center.start(id) } }
                     .buttonStyle(.bordered)
-                Button("清理") { Task { await center.discard(id) } }
+                Button(L("清理")) { Task { await center.discard(id) } }
             case .failed(_, let received, _):
-                Button("重试") { Task { await center.start(id) } }
+                Button(L("重试")) { Task { await center.start(id) } }
                 if received > 0 {
-                    Button("清理") { Task { await center.discard(id) } }
+                    Button(L("清理")) { Task { await center.discard(id) } }
                 }
             case .verifying, .finished:
                 EmptyView()
             case .badFile(1, _):
-                Button("重新校验") { Task { await center.reverify(id) } }
-                Button("重新下载") { Task { await center.restart(id) } }
+                Button(L("重新校验")) { Task { await center.reverify(id) } }
+                Button(L("重新下载")) { Task { await center.restart(id) } }
             case .badFile:
-                Button("重新下载") { Task { await center.restart(id) } }
+                Button(L("重新下载")) { Task { await center.restart(id) } }
                     .buttonStyle(.bordered)
             }
         }

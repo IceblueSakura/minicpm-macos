@@ -26,22 +26,22 @@ struct ModelSettingsPage: View {
 
         var label: String {
             switch self {
-            case .estimating: "正在估算磁盘体积…"
+            case .estimating: AppLS("正在估算磁盘体积…")
             case .available(let bytes): InstrumentText.disk(bytes)
-            case .unavailable: "无法估算磁盘体积"
+            case .unavailable: AppLS("无法估算磁盘体积")
             }
         }
     }
 
     private static let auditedCapabilities: [(capability: RuntimeCapability, label: String)] = [
-        (.liveVoice, "实时语音通话"),
-        (.visionStillFrame, "实时视觉画面与高清图片"),
-        (.screenSharing, "看屏幕"),
-        (.duplexTextInject, "通话中插入文字"),
-        (.voiceCloning, "参考音色"),
-        (.localDirectoryImport, "导入模型文件夹"),
-        (.turnBasedText, "文字与长文处理"),
-        (.turnBasedVisionDocs, "图片与文档理解")
+        (.liveVoice, AppLS("实时语音通话")),
+        (.visionStillFrame, AppLS("实时视觉画面与高清图片")),
+        (.screenSharing, AppLS("看屏幕")),
+        (.duplexTextInject, AppLS("通话中插入文字")),
+        (.voiceCloning, AppLS("参考音色")),
+        (.localDirectoryImport, AppLS("导入模型文件夹")),
+        (.turnBasedText, AppLS("文字与长文处理")),
+        (.turnBasedVisionDocs, AppLS("图片与文档理解"))
     ]
 
     var body: some View {
@@ -84,7 +84,7 @@ struct ModelSettingsPage: View {
             if canImportDirectories || showsLoadedOmniAction || store.isModelLoaded || store.pendingReloadRequired {
             HStack(spacing: 10) {
                 if canImportDirectories {
-                    Button(savedModels.savedInfo == nil ? "导入本地模型…" : "导入其他模型…", action: onChooseModelDirectory)
+                    Button(savedModels.savedInfo == nil ? AppLS("导入本地模型…") : AppLS("导入其他模型…"), action: onChooseModelDirectory)
                         .disabled(store.isLiveNonEnded || store.isGeneratingTurn || !store.canReloadOrStartModel)
                 }
                 if showsLoadedOmniAction {
@@ -113,10 +113,10 @@ struct ModelSettingsPage: View {
     }
 
     private static let idleAutoUnloadOptions: [(label: String, minutes: Int)] = [
-        ("15 分钟", 15),
-        ("30 分钟（默认）", 30),
-        ("60 分钟", 60),
-        ("从不自动释放", 0)
+        (AppLS("15 分钟"), 15),
+        (AppLS("30 分钟（默认）"), 30),
+        (AppLS("60 分钟"), 60),
+        (AppLS("从不自动释放"), 0)
     ]
 
     private var launchSection: some View {
@@ -212,6 +212,7 @@ struct ModelSettingsPage: View {
     private func hasFiles(_ profile: ModelProfile) -> Bool {
         _ = downloads?.installRevision
         if store.residentModelIDs.contains(profile.id) { return true }
+        if downloads?.hasInMemoryInstalledModel(profile.id) == true { return true }
         if MacDesktopActions.managedModelDirectory(for: profile) != nil { return true }
         if profile.id == ModelCatalog.omni45.id { return savedModels.savedInfo != nil }
         return savedModels.savedSpecialists[profile.id] != nil
@@ -243,10 +244,10 @@ struct ModelSettingsPage: View {
     }
 
     private var bundleStatusText: String {
-        if store.pendingReloadRequired { return "需重载" }
+        if store.pendingReloadRequired { return AppLS("需重载") }
         switch store.bundleState {
         case .loading(let stage, _): return RuntimeCopy.loadingStage(stage, technical: store.isDeveloperMode)
-        case .quarantined(_, let waiting): return waiting ? "正在重置服务" : "服务已重置"
+        case .quarantined(_, let waiting): return waiting ? AppLS("正在重置服务") : AppLS("服务已重置")
         case .unloaded, .loaded, .unloading, .failed: return RuntimeCopy.readiness(store.bundleState)
         }
     }
@@ -411,7 +412,7 @@ struct ModelSettingsPage: View {
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            Text(tech ? "实时生效 · 开口倾向 (listen_prob_scale)" : "实时生效 · 开口倾向")
+                            Text(tech ? AppLS("实时生效 · 开口倾向 (listen_prob_scale)") : AppLS("实时生效 · 开口倾向"))
                             Spacer()
                             Text(InstrumentText.number(store.params.listenProbScale))
                                 .monospacedDigit()
@@ -432,7 +433,7 @@ struct ModelSettingsPage: View {
 
                     Divider()
 
-                    LabeledContent(tech ? "下次会话 · 单段上限 (max_speak_tokens)" : "下次会话 · 单次发言长度") {
+                    LabeledContent(tech ? AppLS("下次会话 · 单段上限 (max_speak_tokens)") : AppLS("下次会话 · 单次发言长度")) {
                         HStack(spacing: 8) {
                             Text("\(store.params.maxSpeakTokensPerChunk) token")
                                 .monospacedDigit().foregroundStyle(.secondary)
@@ -446,7 +447,7 @@ struct ModelSettingsPage: View {
 
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            Text(tech ? "下次会话 · 语言温度 (llm_temperature)" : "下次会话 · 回答随机度")
+                            Text(tech ? AppLS("下次会话 · 语言温度 (llm_temperature)") : AppLS("下次会话 · 回答随机度"))
                             Spacer()
                             Text(InstrumentText.number(store.params.llmTemperature)).monospacedDigit().foregroundStyle(.secondary)
                         }
@@ -458,7 +459,7 @@ struct ModelSettingsPage: View {
 
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            Text(tech ? "下次会话 · 语音温度 (tts_temperature)" : "下次会话 · 语气变化度")
+                            Text(tech ? AppLS("下次会话 · 语音温度 (tts_temperature)") : AppLS("下次会话 · 语气变化度"))
                             Spacer()
                             Text(InstrumentText.number(store.params.ttsTemperature)).monospacedDigit().foregroundStyle(.secondary)
                         }
@@ -468,19 +469,19 @@ struct ModelSettingsPage: View {
                         ), in: 0.0...1.5, step: 0.1)
                     }
 
-                    Toggle(tech ? "下次会话 · 流水线重叠编码 (overlap_encode)" : "下次会话 · 并行预处理", isOn: Binding(
+                    Toggle(tech ? AppLS("下次会话 · 流水线重叠编码 (overlap_encode)") : AppLS("下次会话 · 并行预处理"), isOn: Binding(
                         get: { store.params.overlapEncode },
                         set: { next in store.updateTuningParams { $0.overlapEncode = next } }
                     ))
 
                     Divider()
 
-                    Picker(tech ? "需重新载入 · 对话记忆长度 (n_ctx)" : "需重新载入 · 对话记忆长度", selection: Binding(
+                    Picker(tech ? AppLS("需重新载入 · 对话记忆长度 (n_ctx)") : AppLS("需重新载入 · 对话记忆长度"), selection: Binding(
                         get: { store.params.nCtx },
                         set: { store.updateContextLength($0) }
                     )) {
                         ForEach(contextLengths, id: \.self) { length in
-                            Text(tech ? "\(length.formatted()) token" : "\(length.formatted()) 字容量").tag(length)
+                            Text(tech ? "\(length.formatted()) token" : AppLS("\(length.formatted()) 字容量")).tag(length)
                         }
                     }
 
@@ -489,7 +490,7 @@ struct ModelSettingsPage: View {
                         Text(fit.summaryText).font(.caption).foregroundStyle(.secondary)
                     }
 
-                    LabeledContent(tech ? "需重新载入 · GPU 加速层数 (n_gpu_layers)" : "需重新载入 · GPU 加速层数") {
+                    LabeledContent(tech ? AppLS("需重新载入 · GPU 加速层数 (n_gpu_layers)") : AppLS("需重新载入 · GPU 加速层数")) {
                         HStack(spacing: 8) {
                             Text("\(store.params.nGpuLayers)").monospacedDigit().foregroundStyle(.secondary)
                             Stepper("", value: Binding(
@@ -516,7 +517,7 @@ struct ModelSettingsPage: View {
                         ForEach(Self.auditedCapabilities, id: \.capability) { item in
                             let ready = store.capabilities.allows(item.capability)
                             LabeledContent(item.label) {
-                                Text(ready ? "已就绪" : "暂未开放")
+                                Text(ready ? AppLS("已就绪") : AppLS("暂未开放"))
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(ready ? theme.jade : theme.ink3)
                             }
@@ -532,9 +533,9 @@ struct ModelSettingsPage: View {
 
     private var presetFooterText: String {
         switch store.preset {
-        case .powerSave: "省电模式：更短的对话记忆窗口与更克制的开口倾向。"
-        case .balanced: "均衡模式：面向大多数日常任务的推荐默认配置。"
-        case .detailed: "细致模式：更长上下文记忆与更完整的表达。"
+        case .powerSave: AppLS("省电模式：更短的对话记忆窗口与更克制的开口倾向。")
+        case .balanced: AppLS("均衡模式：面向大多数日常任务的推荐默认配置。")
+        case .detailed: AppLS("细致模式：更长上下文记忆与更完整的表达。")
         }
     }
 

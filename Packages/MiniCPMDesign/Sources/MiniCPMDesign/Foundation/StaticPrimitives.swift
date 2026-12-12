@@ -187,20 +187,28 @@ public enum CaptureChannel: Sendable, Hashable {
         }
     }
 
-    public var spokenName: String {
-        switch self {
-        case .microphone: "麦克风"
-        case .camera: "摄像头"
-        case .screen: "屏幕"
-        case .systemAudio: "系统声音"
+    public func spokenName(locale: Locale) -> String {
+        var resource: LocalizedStringResource = switch self {
+        case .microphone: L("麦克风")
+        case .camera: L("摄像头")
+        case .screen: L("屏幕")
+        case .systemAudio: L("系统声音")
         }
+        resource.locale = locale
+        return String(localized: resource)
     }
 
-    /// "麦克风"、"麦克风和屏幕"、"麦克风、屏幕和系统声音"
-    public static func spokenList(_ channels: [CaptureChannel]) -> String {
-        let names = channels.map(\.spokenName)
-        guard names.count > 1, let last = names.last else { return names.first ?? "" }
-        return names.dropLast().joined(separator: "、") + "和" + last
+    public var spokenName: String {
+        spokenName(locale: Locale(identifier: "zh-Hans"))
+    }
+
+    /// "麦克风"、"麦克风和屏幕"、"麦克风、屏幕和系统声音" (locale-aware via `ListFormatter`).
+    public static func spokenList(_ channels: [CaptureChannel], locale: Locale = Locale(identifier: "zh-Hans")) -> String {
+        let names = channels.map { $0.spokenName(locale: locale) }
+        guard !names.isEmpty else { return "" }
+        let formatter = ListFormatter()
+        formatter.locale = locale
+        return formatter.string(from: names) ?? names.joined(separator: ", ")
     }
 }
 
@@ -208,6 +216,7 @@ public enum CaptureChannel: Sendable, Hashable {
 /// a cinnabar dot plus one SF Symbol per active channel.
 public struct L1CapturePill: View {
     @Environment(\.minicpmTheme) private var theme
+    @Environment(\.locale) private var locale
     let channels: [CaptureChannel]
 
     public init(channels: [CaptureChannel]) {
@@ -216,7 +225,12 @@ public struct L1CapturePill: View {
 
     public var body: some View {
         if !channels.isEmpty {
-            let description = "正在使用\(CaptureChannel.spokenList(channels))"
+            let list = CaptureChannel.spokenList(channels, locale: locale)
+            let description: String = {
+                var resource = L("正在使用\(list)")
+                resource.locale = locale
+                return String(localized: resource)
+            }()
             HStack(spacing: 5) {
                 StatusDot(theme.cinnabar)
                 ForEach(channels, id: \.self) { channel in

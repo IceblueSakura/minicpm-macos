@@ -17,6 +17,32 @@ struct MacSettingsView: View {
 
         var id: String { rawValue }
 
+        var displayTitle: LocalizedStringResource {
+            switch self {
+            case .general: "通用"
+            case .appearance: "外观"
+            case .voicePersona: "声音与人设"
+            case .liveSession: "实时与在场"
+            case .models: "模型与运行"
+            case .privacySecurity: "隐私与安全"
+            case .dataSync: "数据与同步"
+            case .about: "关于"
+            }
+        }
+
+        var localizedTitle: String {
+            switch self {
+            case .general: AppLS("通用")
+            case .appearance: AppLS("外观")
+            case .voicePersona: AppLS("声音与人设")
+            case .liveSession: AppLS("实时与在场")
+            case .models: AppLS("模型与运行")
+            case .privacySecurity: AppLS("隐私与安全")
+            case .dataSync: AppLS("数据与同步")
+            case .about: AppLS("关于")
+            }
+        }
+
         var symbolName: String {
             switch self {
             case .general: "gearshape"
@@ -32,7 +58,6 @@ struct MacSettingsView: View {
     }
 
     @Environment(\.openWindow) private var openWindow
-    @State private var page: Page = .general
     @State private var actionErrorMessage: String?
     @State private var isPerformingVoiceAction = false
 
@@ -46,19 +71,21 @@ struct MacSettingsView: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: .constant(.all)) {
-            List(Page.allCases, selection: $page) { item in
-                Label(item.rawValue, systemImage: item.symbolName)
+            List(Page.allCases, selection: $settingsRouter.selectedPage) { item in
+                Label(item.displayTitle, systemImage: item.symbolName)
                     .tag(item)
             }
             .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 184, ideal: 196, max: 216)
+            .frame(minWidth: 200)
+            .navigationSplitViewColumnWidth(min: 204, ideal: 218, max: 244)
             .toolbar(removing: .sidebarToggle)
         } detail: {
             detailContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .navigationTitle(page.rawValue)
+                .navigationTitle(settingsRouter.selectedPage.localizedTitle)
         }
-        .frame(minWidth: 740, idealWidth: 800, maxWidth: 940, minHeight: 620, idealHeight: 660)
+        .id(prefs.appLanguage)
+        .frame(minWidth: 760, idealWidth: 824, maxWidth: 960, minHeight: 620, idealHeight: 660)
         .alert("操作未完成", isPresented: Binding(
             get: { actionErrorMessage != nil },
             set: { if !$0 { actionErrorMessage = nil } }
@@ -124,14 +151,14 @@ struct MacSettingsView: View {
 
     private func applyRequestedPageIfNeeded() {
         if let target = settingsRouter.requestedPage {
-            page = target
+            settingsRouter.selectedPage = target
             settingsRouter.requestedPage = nil
         }
     }
 
     @ViewBuilder
     private var detailContent: some View {
-        switch page {
+        switch settingsRouter.selectedPage {
         case .general:
             GeneralSettingsPage(prefs: prefs, store: store)
         case .appearance:

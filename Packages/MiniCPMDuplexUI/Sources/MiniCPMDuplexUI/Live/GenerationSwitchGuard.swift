@@ -76,20 +76,20 @@ private struct GenerationSwitchConfirmation: ViewModifier {
         content
             .environment(\.generationSwitchGuard, switchGuard)
             .confirmationDialog(
-                "停止生成并切换？",
+                L("停止生成并切换？"),
                 isPresented: Binding(
                     get: { switchGuard.isConfirming },
                     set: { presented in if !presented { switchGuard.cancel() } }
                 )
             ) {
-                Button("停止并切换") {
+                Button(L("停止并切换")) {
                     switchGuard.confirm(suppressFutureConfirmations: suppress)
                     suppress = false
                 }
-                Button("继续生成", role: .cancel) { switchGuard.cancel() }
+                Button(L("继续生成"), role: .cancel) { switchGuard.cancel() }
             } message: {
-                Text("已生成的内容会保留。")
+                Text(L("已生成的内容会保留。"))
             }
-            .dialogSuppressionToggle("不再询问", isSuppressed: $suppress)
+            .dialogSuppressionToggle(LS("不再询问"), isSuppressed: $suppress)
     }
 }

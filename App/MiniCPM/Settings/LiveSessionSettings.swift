@@ -12,32 +12,32 @@ struct LiveSessionSettingsPage: View {
     let workspace: MacWorkspaceController
 
     @State private var cameraDevices: [MediaDeviceDescriptor] = []
-    @State private var defaultInputName = "跟随系统默认"
-    @State private var defaultOutputName = "跟随系统默认"
+    @State private var defaultInputName = AppLS("跟随系统默认")
+    @State private var defaultOutputName = AppLS("跟随系统默认")
     @State private var presenceSensingError: String?
 
     private static let idleOptions: [(label: String, seconds: Int)] = [
-        ("5 分钟", 300),
-        ("10 分钟（默认）", 600),
-        ("30 分钟", 1800),
-        ("不自动暂停", 0)
+        (AppLS("5 分钟"), 300),
+        (AppLS("10 分钟（默认）"), 600),
+        (AppLS("30 分钟"), 1800),
+        (AppLS("不自动暂停"), 0)
     ]
 
     private var powerSourceSummary: String {
         switch store.hardwareProfile.powerSource {
-        case .acPower: "已接通电源"
-        case .battery(let percent?): "电池供电（\(percent)%）"
-        case .battery(nil): "电池供电"
-        case .unknown: "桌面供电 / 未检测电池"
+        case .acPower: AppLS("已接通电源")
+        case .battery(let percent?): AppLS("电池供电（\(percent)%）")
+        case .battery(nil): AppLS("电池供电")
+        case .unknown: AppLS("桌面供电 / 未检测电池")
         }
     }
 
     private var thermalSummary: String {
         switch store.currentPressure {
-        case .nominal: "温度正常"
-        case .fair: "略微发热"
-        case .serious: "明显发热"
-        case .critical: "温度过高"
+        case .nominal: AppLS("温度正常")
+        case .fair: AppLS("略微发热")
+        case .serious: AppLS("明显发热")
+        case .critical: AppLS("温度过高")
         }
     }
 
@@ -67,8 +67,8 @@ struct LiveSessionSettingsPage: View {
                 }
 
                 Text(prefs.proactivityLevel == .proactive
-                     ? "会按「声音与人设」中的「可以主动开口的情况」寻找时机简短开口，并遵守冷却与专注模式。"
-                     : "只在你明确对它说话、到点提醒或对话窗口内开口；关注说明仅用于理解语境。")
+                     ? AppLS("会按「声音与人设」中的「可以主动开口的情况」寻找时机简短开口，并遵守冷却与专注模式。")
+                     : AppLS("只在你明确对它说话、到点提醒或对话窗口内开口；关注说明仅用于理解语境。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -182,7 +182,7 @@ struct LiveSessionSettingsPage: View {
                 )) {
                     Text("跟随系统默认").tag("")
                     ForEach(cameraDevices) { device in
-                        Text(device.isDefault ? "\(device.name)（默认）" : device.name).tag(device.id)
+                        Text(device.isDefault ? AppLS("\(device.name)（默认）") : device.name).tag(device.id)
                     }
                 }
 
@@ -209,7 +209,7 @@ struct LiveSessionSettingsPage: View {
                     Text(RuntimeCopy.liveListenModeTitle(pushToTalk: true)).tag("pushToListen")
                 }
 
-                let unitLabel = store.isDeveloperMode ? "单元" : "秒"
+                let unitLabel = store.isDeveloperMode ? AppLS("单元") : AppLS("秒")
                 LabeledContent("开局先听") {
                     HStack(spacing: 8) {
                         Text("\(store.params.startupListenUnits) \(unitLabel)")
@@ -226,7 +226,7 @@ struct LiveSessionSettingsPage: View {
             } header: {
                 Text("实时会话")
             } footer: {
-                Text("通话中也可以在「更多」里切换。麦克风和扬声器跟随系统默认设备；耳机拔出、锁屏或温度过高时会立即硬暂停并需手动恢复（L2/L3）。")
+                Text("通话中也可以在「更多」里切换。麦克风和扬声器跟随系统默认设备；耳机拔出、锁屏或设备过热时会立即暂停并需要手动恢复。")
             }
 
             Section {
@@ -263,20 +263,20 @@ struct LiveSessionSettingsPage: View {
 
     private var deskStatusSummary: String {
         if store.deskPresence.isAway {
-            return "离开桌前（回到桌前自动恢复）"
+            return AppLS("离开桌前（回到桌前自动恢复）")
         }
         switch store.faceOrientation {
-        case .facingScreen: return "在桌前 · 面向屏幕"
-        case .turnedAway: return "在桌前 · 未面向屏幕"
-        case .unknown: return store.hardwareCapture.cameraSending ? "在桌前 · 感知中" : "已暂停感知"
+        case .facingScreen: return AppLS("在桌前 · 面向屏幕")
+        case .turnedAway: return AppLS("在桌前 · 未面向屏幕")
+        case .unknown: return store.hardwareCapture.cameraSending ? AppLS("在桌前 · 感知中") : AppLS("已暂停感知")
         }
     }
 
     private func refreshDevices() {
         cameraDevices = MediaDeviceCatalog.cameraDevices()
-        defaultInputName = MediaDeviceCatalog.audioInputDevices().first(where: \.isDefault)?.name ?? "系统默认"
+        defaultInputName = MediaDeviceCatalog.audioInputDevices().first(where: \.isDefault)?.name ?? AppLS("系统默认")
         let output = CoreAudioRouteInspector.currentDefaultOutput()
-        defaultOutputName = output.name == "Unknown" ? "系统默认" : output.name
+        defaultOutputName = output.name == "Unknown" ? AppLS("系统默认") : output.name
     }
 
     private func applyPresenceMode(_ mode: PresenceMode) {

@@ -182,12 +182,12 @@ public final class TurnBasedHelperHost {
 
         public var errorDescription: String? {
             switch self {
-            case .busy: "单工专才模型服务已在运行中。"
-            case .notRunning: "单工专才模型服务尚未启动。"
-            case .invalidState: "当前状态无法执行该模型服务操作。"
-            case .invalidPayload: "模型服务命令内容无效。"
-            case .backpressure: "模型服务命令发送过快，请稍后重试。"
-            case .pipeError(let code): "模型服务通信管道错误（\(code)）。"
+            case .busy: AppLS("单工专才模型服务已在运行中。")
+            case .notRunning: AppLS("单工专才模型服务尚未启动。")
+            case .invalidState: AppLS("当前状态无法执行该模型服务操作。")
+            case .invalidPayload: AppLS("模型服务命令内容无效。")
+            case .backpressure: AppLS("模型服务命令发送过快，请稍后重试。")
+            case .pipeError(let code): AppLS("模型服务通信管道错误（\(code)）。")
             }
         }
     }

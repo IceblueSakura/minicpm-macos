@@ -30,24 +30,24 @@ public enum SpokenOverlayIntent: String, Sendable, Equatable {
     private static let confirmPhrases: Set<String> = [
         "好", "好的", "好呀", "好啊", "可以", "行", "行啊", "嗯好", "确认",
         "设好", "设好提醒", "添加", "加上", "加上吧", "转交", "转交处理", "完成",
-        "ok", "yes", "sure", "confirm", "done", "add"
+        "ok", "okay", "yes", "sure", "confirm", "done", "add", "handoff"
     ]
 
     private static let dismissPhrases: Set<String> = [
         "不用", "不用了", "不需要", "算了", "取消", "先不了", "不要", "不添加", "不用提醒",
         "继续聊", "先不转交", "不转交",
-        "no", "cancel", "dismiss", "skip", "never mind"
+        "no", "nothanks", "cancel", "dismiss", "skip", "nevermind", "keeptalking"
     ]
 
     private static let acknowledgePhrases: Set<String> = [
         "知道了", "知道", "明白", "明白了", "收到", "好的知道了", "嗯知道了",
-        "got it", "understood", "noted"
+        "gotit", "understood", "noted"
     ]
 
     private static let snoozePhrases: Set<String> = [
         "延后", "稍后", "稍后提醒", "等会", "等会儿", "过会", "过会儿", "晚点", "晚点再说",
         "延后10分钟", "延后十分钟", "过十分钟", "过10分钟",
-        "snooze", "later", "remind me later"
+        "snooze", "later", "remindmelater", "snooze10min"
     ]
 
     /// Matches concise, unambiguous spoken replies so voice and clicks share one deterministic contract.
@@ -172,20 +172,20 @@ public enum ConversationOverlayKind: Codable, Sendable, Equatable {
         }
     }
 
-    /// Plain-Chinese headline shown on the card (`copy-i18n.md` examples).
+    /// Plain-language headline shown on the card (`copy-i18n.md` examples).
     public var headline: String {
         switch self {
         case .liveHandoff(_, _, let reason):
-            return "这段内容适合\(reason)，要结束当前通话并转交吗？"
+            return CoreL10n.string("这段内容适合\(reason)，要结束当前通话并转交吗？")
         case .reminderProposal(let title, let fireAt, _, _):
             let clock = fireAt.formatted(date: .omitted, time: .shortened)
-            return "是否在 \(clock) 提醒：\(title)？"
+            return CoreL10n.string("是否在 \(clock) 提醒：\(title)？")
         case .attentionNoteProposal(let note):
-            return "新增主动开口条件：“\(note)”"
+            return CoreL10n.string("新增主动开口条件：“\(note)”")
         case .preferenceProposal(let text):
-            return "是否记住这条偏好：“\(text)”？"
+            return CoreL10n.string("是否记住这条偏好：“\(text)”？")
         case .dueReminder(_, let title):
-            return "提醒到点：\(title)"
+            return CoreL10n.string("提醒到点：\(title)")
         case .waitingTask(let title, _):
             return title
         case .informationalNotice(let headline, _):
@@ -195,22 +195,22 @@ public enum ConversationOverlayKind: Codable, Sendable, Equatable {
 
     public var primaryActionTitle: String? {
         switch self {
-        case .liveHandoff: "转交处理"
-        case .reminderProposal: "设好提醒"
-        case .attentionNoteProposal: "添加"
-        case .preferenceProposal: "记住"
-        case .dueReminder: "完成"
+        case .liveHandoff: CoreL10n.string("转交处理")
+        case .reminderProposal: CoreL10n.string("设好提醒")
+        case .attentionNoteProposal: CoreL10n.string("添加")
+        case .preferenceProposal: CoreL10n.string("记住")
+        case .dueReminder: CoreL10n.string("完成")
         case .waitingTask, .informationalNotice: nil
         }
     }
 
     public var secondaryActionTitle: String {
         switch self {
-        case .liveHandoff: "继续聊"
-        case .reminderProposal, .attentionNoteProposal, .preferenceProposal: "不用"
-        case .dueReminder: "取消提醒"
-        case .waitingTask: "停止等待"
-        case .informationalNotice: "知道了"
+        case .liveHandoff: CoreL10n.string("继续聊")
+        case .reminderProposal, .attentionNoteProposal, .preferenceProposal: CoreL10n.string("不用")
+        case .dueReminder: CoreL10n.string("取消提醒")
+        case .waitingTask: CoreL10n.string("停止等待")
+        case .informationalNotice: CoreL10n.string("知道了")
         }
     }
 
@@ -381,7 +381,7 @@ public final class ConversationOverlayController {
         let fallbackHint: String = if case .waitingTask(_, let hint) = cards[index].kind {
             hint
         } else {
-            "可以重试，或改用其他方式。"
+            CoreL10n.string("可以重试，或改用其他方式。")
         }
         cards[index].state = .failed(reason: reason, nextStepHint: nextStepHint ?? fallbackHint)
         cards[index].updatedAt = now
@@ -412,9 +412,9 @@ public final class ConversationOverlayController {
                     let hint: String = if case .waitingTask(_, let nextStep) = cards[index].kind {
                         nextStep
                     } else {
-                        "可以重试，或改用其他方式。"
+                        CoreL10n.string("可以重试，或改用其他方式。")
                     }
-                    cards[index].state = .failed(reason: "等待超时，已停止等待。", nextStepHint: hint)
+                    cards[index].state = .failed(reason: CoreL10n.string("等待超时，已停止等待。"), nextStepHint: hint)
                     cards[index].updatedAt = now
                     changed += 1
                 }

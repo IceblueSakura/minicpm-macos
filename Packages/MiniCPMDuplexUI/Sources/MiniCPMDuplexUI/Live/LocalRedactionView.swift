@@ -13,6 +13,12 @@ public struct LocalRedactionView: View {
         case text = "文本 / 日志脱敏"
         case image = "图片 / 截屏遮罩"
         public var id: String { rawValue }
+        public var displayTitle: LocalizedStringResource {
+            switch self {
+            case .text: L("文本 / 日志脱敏")
+            case .image: L("图片 / 截屏遮罩")
+            }
+        }
     }
 
     private struct MappingEntry: Identifiable, Hashable {
@@ -67,9 +73,9 @@ public struct LocalRedactionView: View {
         VStack(alignment: .leading, spacing: 14) {
             headerBar
             cautionBanner
-            Picker("脱敏类型", selection: $mode) {
+            Picker(L("脱敏类型"), selection: $mode) {
                 ForEach(Mode.allCases) { item in
-                    Text(item.rawValue).tag(item)
+                    Text(item.displayTitle).tag(item)
                 }
             }
             .pickerStyle(.segmented)
@@ -123,7 +129,7 @@ public struct LocalRedactionView: View {
         .background {
             WorkspaceImagePaste(composerHasFocus: mode == .image) { bytes in
                 guard mode == .image else { return false }
-                return loadImageData(bytes, banner: "已从剪贴板载入图片，导出前不会改动原图。")
+                return loadImageData(bytes, banner: LS("已从剪贴板载入图片，导出前不会改动原图。"))
             }
         }
     }
@@ -134,9 +140,9 @@ public struct LocalRedactionView: View {
                 .font(.title3)
                 .foregroundStyle(theme.jade)
             VStack(alignment: .leading, spacing: 2) {
-                Text("隐私脱敏")
+                Text(L("隐私脱敏"))
                     .font(.headline)
-                Text("内容只保存在内存里，关闭窗口或锁屏后清空，不会改动原文件")
+                Text(L("内容只保存在内存里，关闭窗口或锁屏后清空，不会改动原文件"))
                     .font(.caption)
                     .foregroundStyle(theme.ink2)
             }
@@ -145,12 +151,12 @@ public struct LocalRedactionView: View {
                 Button {
                     isPinned.wrappedValue.toggle()
                 } label: {
-                    Label(isPinned.wrappedValue ? "已置顶" : "置顶",
+                    Label(isPinned.wrappedValue ? LS("已置顶") : LS("置顶"),
                           systemImage: isPinned.wrappedValue ? "pin.fill" : "pin")
                 }
                 .minicpmSecondaryPill(highlighted: isPinned.wrappedValue)
                 .controlSize(.small)
-                .help("始终置顶以提醒当前处于纯内存脱敏工作态，关闭或锁屏即清空")
+                .help(L("始终置顶以提醒当前处于纯内存脱敏工作态，关闭或锁屏即清空"))
             }
         }
     }
@@ -159,7 +165,7 @@ public struct LocalRedactionView: View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(theme.amber)
-            Text("自动识别可能有遗漏，分享前请核对。这里只生成脱敏副本，不会代发外部请求。")
+            Text(L("自动识别可能有遗漏，分享前请核对。这里只生成脱敏副本，不会代发外部请求。"))
                 .font(.caption.weight(.medium))
                 .foregroundStyle(theme.ink)
             Spacer()
@@ -172,11 +178,11 @@ public struct LocalRedactionView: View {
     private var textRedactionBody: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text("自动识别手机号、邮箱、证件号、IP、路径用户名和密钥")
+                Text(L("自动识别手机号、邮箱、证件号、IP、路径用户名和密钥"))
                     .font(.caption)
                     .foregroundStyle(theme.ink2)
                 Spacer()
-                Button("执行脱敏") {
+                Button(L("执行脱敏")) {
                     applyLocalTextRedaction()
                 }
                 .minicpmProminentPill()
@@ -186,7 +192,7 @@ public struct LocalRedactionView: View {
 
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("原始文本")
+                    Text(L("原始文本"))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(theme.ink2)
                     TextEditor(text: $sourceText)
@@ -198,12 +204,12 @@ public struct LocalRedactionView: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("脱敏结果")
+                        Text(L("脱敏结果"))
                             .font(.caption.weight(.medium))
                             .foregroundStyle(theme.ink2)
                         Spacer()
                         if !mappings.isEmpty {
-                            Text("已识别 \(mappings.count) 处")
+                            Text(L("已识别 \(mappings.count) 处"))
                                 .font(.caption2)
                                 .foregroundStyle(theme.jade)
                         }
@@ -216,10 +222,10 @@ public struct LocalRedactionView: View {
                 }
             }
 
-            DisclosureGroup("对照表与还原（关闭窗口即清空，不保存到硬盘）", isExpanded: $showMappingTable) {
+            DisclosureGroup(L("对照表与还原（关闭窗口即清空，不保存到硬盘）"), isExpanded: $showMappingTable) {
                 VStack(alignment: .leading, spacing: 8) {
                     if mappings.isEmpty {
-                        Text("脱敏后会在这里生成临时对照表，关闭窗口自动清空。")
+                        Text(L("脱敏后会在这里生成临时对照表，关闭窗口自动清空。"))
                             .font(.caption)
                             .foregroundStyle(theme.ink3)
                     } else {
@@ -243,10 +249,10 @@ public struct LocalRedactionView: View {
                         }
 
                         HStack(spacing: 8) {
-                            TextField("粘贴含 [手机号1] 等脱敏标签的外部回复…", text: $externalReplyToRestore)
+                            TextField(L("粘贴含 [手机号1] 等脱敏标签的外部回复…"), text: $externalReplyToRestore)
                                 .textFieldStyle(.roundedBorder)
                                 .font(.caption)
-                            Button("粘贴并还原") {
+                            Button(L("粘贴并还原")) {
                                 if externalReplyToRestore.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                                    let clip = NSPasteboard.general.string(forType: .string), !clip.isEmpty {
                                     externalReplyToRestore = clip
@@ -255,18 +261,18 @@ public struct LocalRedactionView: View {
                                 restoredPreview = restoreText(target)
                             }
                             .minicpmProminentPill()
-                            Button("清空对照") {
+                            Button(L("清空对照")) {
                                 mappings.removeAll()
                                 externalReplyToRestore = ""
                                 restoredPreview = nil
-                                statusBanner = "已清空还原对照表。"
+                                statusBanner = LS("已清空还原对照表。")
                             }
                             .minicpmSecondaryPill()
                         }
                         .controlSize(.small)
 
                         if let restoredPreview {
-                            Text("还原结果：\(restoredPreview)")
+                            Text(L("还原结果：\(restoredPreview)"))
                                 .font(.caption)
                                 .foregroundStyle(theme.ink)
                                 .textSelection(.enabled)
@@ -286,15 +292,15 @@ public struct LocalRedactionView: View {
     private var imageRedactionBody: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Button("选取图片") { showsImagePicker = true }
+                Button(L("选取图片")) { showsImagePicker = true }
                     .buttonStyle(.bordered)
-                Button("撤销") {
+                Button(L("撤销")) {
                     if !masks.isEmpty { masks.removeLast() }
                 }
                 .buttonStyle(.bordered)
                 .disabled(masks.isEmpty)
                 Spacer()
-                Toggle("导出时剥离 EXIF / GPS", isOn: $stripEXIF)
+                Toggle(L("导出时剥离 EXIF / GPS"), isOn: $stripEXIF)
                     .font(.caption)
             }
             .controlSize(.small)
@@ -378,7 +384,7 @@ public struct LocalRedactionView: View {
                 )
             }
 
-            Text("选取、拖入或按 ⌘V 粘贴图片后，拖拽矩形可增删实心遮罩；导出时自动合成遮罩并剥离 EXIF / GPS 元数据。")
+            Text(L("选取、拖入或按 ⌘V 粘贴图片后，拖拽矩形可增删实心遮罩；导出时自动合成遮罩并剥离 EXIF / GPS 元数据。"))
                 .font(.caption2)
                 .foregroundStyle(theme.ink3)
         }
@@ -389,10 +395,10 @@ public struct LocalRedactionView: View {
             Image(systemName: "photo.badge.plus")
                 .font(.title2)
                 .foregroundStyle(theme.ink3)
-            Text("选取、拖入图片，或按 ⌘V 粘贴剪贴板图片")
+            Text(L("选取、拖入图片，或按 ⌘V 粘贴剪贴板图片"))
                 .font(.callout)
                 .foregroundStyle(theme.ink2)
-            Button("选取图片") { showsImagePicker = true }
+            Button(L("选取图片")) { showsImagePicker = true }
                 .minicpmSecondaryPill()
                 .controlSize(.small)
         }
@@ -404,15 +410,15 @@ public struct LocalRedactionView: View {
         let canExport = (mode == .text && !redactedText.isEmpty) || (mode == .image && selectedImage != nil)
         return HStack(spacing: 10) {
             Spacer()
-            Button("关闭") { closeWindow() }
+            Button(L("关闭")) { closeWindow() }
                 .minicpmSecondaryPill()
                 .keyboardShortcut(.cancelAction)
 
-            Button(mode == .text ? "复制脱敏内容" : "复制脱敏图片") { copyRedacted() }
+            Button(mode == .text ? LS("复制脱敏内容") : LS("复制脱敏图片")) { copyRedacted() }
                 .minicpmSecondaryPill()
                 .disabled(!canExport)
 
-            Button("另存脱敏副本") { saveRedactedCopy() }
+            Button(L("另存脱敏副本")) { saveRedactedCopy() }
                 .minicpmProminentPill()
                 .disabled(!canExport)
         }
@@ -433,12 +439,12 @@ public struct LocalRedactionView: View {
 
     private func applyLocalTextRedaction() {
         let patterns: [(regex: String, category: String, label: String)] = [
-            (#"(?<!\d)1[3-9]\d{9}(?!\d)"#, "手机号", "手机号"),
-            (#"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#, "邮箱", "邮箱"),
-            (#"(?<!\d)\d{17}[\dXx](?!\d)"#, "证件号", "证件号"),
+            (#"(?<!\d)1[3-9]\d{9}(?!\d)"#, LS("手机号"), LS("手机号")),
+            (#"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#, LS("邮箱"), LS("邮箱")),
+            (#"(?<!\d)\d{17}[\dXx](?!\d)"#, LS("证件号"), LS("证件号")),
             (#"\b(?:\d{1,3}\.){3}\d{1,3}\b"#, "IP", "IP"),
-            (#"(?<=/Users/)[A-Za-z0-9._-]+"#, "路径用户", "路径用户"),
-            (#"\b(?:sk-[A-Za-z0-9]{8,}|ghp_[A-Za-z0-9]{12,}|AKIA[0-9A-Z]{16})\b"#, "密钥", "密钥")
+            (#"(?<=/Users/)[A-Za-z0-9._-]+"#, LS("路径用户"), LS("路径用户")),
+            (#"\b(?:sk-[A-Za-z0-9]{8,}|ghp_[A-Za-z0-9]{12,}|AKIA[0-9A-Z]{16})\b"#, LS("密钥"), LS("密钥"))
         ]
 
         var working = sourceText
@@ -469,7 +475,7 @@ public struct LocalRedactionView: View {
         mappings = generated
         redactedText = working
         restoredPreview = nil
-        statusBanner = generated.isEmpty ? "未识别到敏感项，请继续人工核对。" : "已替换 \(generated.count) 处敏感信息，对照表关闭即清。"
+        statusBanner = generated.isEmpty ? LS("未识别到敏感项，请继续人工核对。") : LS("已替换 \(generated.count) 处敏感信息，对照表关闭即清。")
     }
 
     private func restoreText(_ text: String) -> String {
@@ -527,10 +533,10 @@ public struct LocalRedactionView: View {
         NSPasteboard.general.clearContents()
         if mode == .text {
             NSPasteboard.general.setString(redactedText, forType: .string)
-            statusBanner = "已复制脱敏文本到剪贴板。"
+            statusBanner = LS("已复制脱敏文本到剪贴板。")
         } else if let png = renderRedactedPNGData() {
             NSPasteboard.general.setData(png, forType: .png)
-            statusBanner = "已复制实心遮罩 PNG 到剪贴板（已剥离 EXIF / GPS）。"
+            statusBanner = LS("已复制实心遮罩 PNG 到剪贴板（已剥离 EXIF / GPS）。")
         }
     }
 
@@ -538,7 +544,7 @@ public struct LocalRedactionView: View {
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         panel.nameFieldStringValue = mode == .text ? "redacted-copy.txt" : "redacted-copy.png"
-        panel.title = "另存已脱敏副本（不记录路径历史）"
+        panel.title = LS("另存已脱敏副本（不记录路径历史）")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             if mode == .text {
@@ -546,9 +552,9 @@ public struct LocalRedactionView: View {
             } else if let png = renderRedactedPNGData() {
                 try png.write(to: url, options: .atomic)
             }
-            statusBanner = "已按用户显式选择保存脱敏副本（应用未记录导出路径）。"
+            statusBanner = LS("已按用户显式选择保存脱敏副本（应用未记录导出路径）。")
         } catch {
-            statusBanner = "保存失败：\(error.localizedDescription)"
+            statusBanner = LS("保存失败：\(error.localizedDescription)")
         }
     }
 
@@ -561,16 +567,16 @@ public struct LocalRedactionView: View {
               values.isRegularFile == true, values.isSymbolicLink != true,
               values.contentType?.conforms(to: .image) == true,
               let data = try? Data(contentsOf: url) else {
-            statusBanner = "无法读取该图片文件，请选择常规图片。"
+            statusBanner = LS("无法读取该图片文件，请选择常规图片。")
             return false
         }
-        return loadImageData(data, banner: "已载入图片，导出前不会改动原图。")
+        return loadImageData(data, banner: LS("已载入图片，导出前不会改动原图。"))
     }
 
     @discardableResult
     private func loadImageData(_ data: Data, banner: String) -> Bool {
         guard let img = NSImage(data: data) else {
-            statusBanner = "无法解析图片内容，请重试。"
+            statusBanner = LS("无法解析图片内容，请重试。")
             return false
         }
         selectedImage = img

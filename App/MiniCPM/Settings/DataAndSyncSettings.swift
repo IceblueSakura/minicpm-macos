@@ -38,23 +38,23 @@ struct DataAndSyncSettingsPage: View {
 
         var title: String {
             switch self {
-            case .model(let name): "移除模型「\(name)」？"
-            case .conversation(let summary): "移除对话「\(summary.title)」？"
-            case .clearAmbientStream: "清空「今日伴随流」？"
-            case .unreferencedRecordings: "清理未关联历史录音？"
-            case .clearAll: "一键清空全部隐私数据？"
-            case .reset: "恢复全部默认设置？"
+            case .model(let name): AppLS("移除模型「\(name)」？")
+            case .conversation(let summary): AppLS("移除对话「\(summary.title)」？")
+            case .clearAmbientStream: AppLS("清空「今日伴随流」？")
+            case .unreferencedRecordings: AppLS("清理未关联历史录音？")
+            case .clearAll: AppLS("一键清空全部隐私数据？")
+            case .reset: AppLS("恢复全部默认设置？")
             }
         }
 
         var detail: String {
             switch self {
-            case .model: "只删除应用内的模型副本，不会删除你电脑上的原文件。此操作不可撤销。"
-            case .conversation: "立即删除这条对话的记录、录音和附件，并取消相关提醒。"
-            case .clearAmbientStream: "清空「今日伴随流」内的全部消息与附件，同时保留置顶入口本身。此操作不可撤销。"
-            case .unreferencedRecordings: "将清理确认不再关联任何对话的旧录音文件。此操作不可撤销。"
-            case .clearAll: "将不可撤销地清空全部对话、录音、附件、自定义音色、24 小时纯文本回顾、相关提醒和访问记录。"
-            case .reset: "外观、主题、人设、运行参数及已记住的模型文件夹都将重置，不删除模型文件。"
+            case .model: AppLS("只删除应用内的模型副本，不会删除你电脑上的原文件。此操作不可撤销。")
+            case .conversation: AppLS("立即删除这条对话的记录、录音和附件，并取消相关提醒。")
+            case .clearAmbientStream: AppLS("清空「今日伴随流」内的全部消息与附件，同时保留置顶入口本身。此操作不可撤销。")
+            case .unreferencedRecordings: AppLS("将清理确认不再关联任何对话的旧录音文件。此操作不可撤销。")
+            case .clearAll: AppLS("将不可撤销地清空全部对话、录音、附件、自定义音色、24 小时纯文本回顾、相关提醒和访问记录。")
+            case .reset: AppLS("外观、主题、人设、运行参数及已记住的模型文件夹都将重置，不删除模型文件。")
             }
         }
     }
@@ -202,16 +202,16 @@ struct DataAndSyncSettingsPage: View {
     private func reminderSubtitle(for item: ReminderItem) -> String {
         let timeString = item.fireAt.formatted(date: .abbreviated, time: .shortened)
         let recurrenceLabel: String = switch item.recurrence {
-        case .once: "一次性"
-        case .daily: "每天"
-        case .weekly: "每周"
-        case .interval: "周期"
+        case .once: AppLS("一次性")
+        case .daily: AppLS("每天")
+        case .weekly: AppLS("每周")
+        case .interval: AppLS("周期")
         }
         let syncLabel: String = switch item.syncState {
-        case .localOnly: item.tier == .shortContextual ? "短时本机" : "仅本机"
-        case .pendingSync: "待同步"
-        case .synced: "已同步 Apple 提醒"
-        case .syncFailed: "同步失败"
+        case .localOnly: item.tier == .shortContextual ? AppLS("短时本机") : AppLS("仅本机")
+        case .pendingSync: AppLS("待同步")
+        case .synced: AppLS("已同步 Apple 提醒")
+        case .syncFailed: AppLS("同步失败")
         }
         return "\(timeString) · \(recurrenceLabel) · \(syncLabel)"
     }
@@ -230,9 +230,11 @@ struct DataAndSyncSettingsPage: View {
         }
     }
 
-    private func unavailableRow(_ title: String) -> some View {
-        LabeledContent(title) {
+    private func unavailableRow(_ title: LocalizedStringResource) -> some View {
+        LabeledContent {
             Text("暂未开放").font(.caption).foregroundStyle(.secondary)
+        } label: {
+            Text(title)
         }
     }
 
@@ -311,7 +313,7 @@ struct DataAndSyncSettingsPage: View {
                 }
             }
             if let snapshot, rows.isEmpty {
-                Text(snapshot.conversations.isEmpty ? "暂无已保存的对话记录。" : "暂无可管理的对话记录。")
+                Text(snapshot.conversations.isEmpty ? AppLS("暂无已保存的对话记录。") : AppLS("暂无可管理的对话记录。"))
                     .font(.callout).foregroundStyle(.secondary)
             }
             if let snapshot {
@@ -336,7 +338,7 @@ struct DataAndSyncSettingsPage: View {
     }
 
     private var pendingInventory: some View {
-        Text(scanning ? "正在统计占用空间…" : "暂无存储统计，可在总览中刷新。")
+        Text(scanning ? AppLS("正在统计占用空间…") : AppLS("暂无存储统计，可在总览中刷新。"))
             .font(.callout).foregroundStyle(.secondary)
     }
 
@@ -351,11 +353,11 @@ struct DataAndSyncSettingsPage: View {
     }
 
     private func detail(for summary: ConversationSummary) -> String {
-        if summary.id == store.liveConversationID { return "正在实时通话" }
-        let values = [summary.callCount > 0 ? "\(summary.callCount) 段通话" : nil,
-                      summary.imageCount > 0 ? "\(summary.imageCount) 张图" : nil,
-                      summary.documentCount > 0 ? "\(summary.documentCount) 份文档" : nil].compactMap { $0 }
-        return values.isEmpty ? (summary.messageCount == 0 ? "新对话" : "\(summary.messageCount) 条记录") : values.joined(separator: " · ")
+        if summary.id == store.liveConversationID { return AppLS("正在实时通话") }
+        let values = [summary.callCount > 0 ? AppLS("\(summary.callCount) 段通话") : nil,
+                      summary.imageCount > 0 ? AppLS("\(summary.imageCount) 张图") : nil,
+                      summary.documentCount > 0 ? AppLS("\(summary.documentCount) 份文档") : nil].compactMap { $0 }
+        return values.isEmpty ? (summary.messageCount == 0 ? AppLS("新对话") : AppLS("\(summary.messageCount) 条记录")) : values.joined(separator: " · ")
     }
 
     private func canRemoveModel(_ name: String) -> Bool {
@@ -426,7 +428,7 @@ struct DataAndSyncSettingsPage: View {
 
     private func revealAppSupportDirectory() {
         guard NSWorkspace.shared.open(MacDesktopActions.appSupportDirectory()) else {
-            actionError = "数据文件夹尚未创建或无法访问。"
+            actionError = AppLS("数据文件夹尚未创建或无法访问。")
             return
         }
     }

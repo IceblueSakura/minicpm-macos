@@ -21,15 +21,15 @@ final class EventKitReminderSync: SystemReminderSyncing {
         var errorDescription: String? {
             switch self {
             case .shortContextualNotSynced:
-                "短时语境提醒仅保留在本机，不会同步到 Apple 提醒事项。"
+                AppLS("短时语境提醒仅保留在本机，不会同步到 Apple 提醒事项。")
             case .syncDisabled:
-                "已关闭 Apple 提醒事项同步。"
+                AppLS("已关闭 Apple 提醒事项同步。")
             case .missingUsageDescription:
-                "当前运行环境缺少提醒事项权限说明，已保留本机提醒。"
+                AppLS("当前运行环境缺少提醒事项权限说明，已保留本机提醒。")
             case .authorizationDenied:
-                "未获得 Apple 提醒事项访问权限，提醒将仅在本机生效。"
+                AppLS("未获得 Apple 提醒事项访问权限，提醒将仅在本机生效。")
             case .noDefaultReminderCalendar:
-                "未找到可用的默认提醒事项列表，请先在「提醒事项」应用中配置列表。"
+                AppLS("未找到可用的默认提醒事项列表，请先在「提醒事项」应用中配置列表。")
             }
         }
     }
@@ -125,7 +125,7 @@ final class EventKitReminderSync: SystemReminderSyncing {
 
         reminder.title = item.title
         // Keep Apple Reminders notes concise and avoid copying arbitrary sensitive snippets.
-        reminder.notes = item.recurrence.isRecurring ? "由 Sidelamp 同步的周期提醒" : "由 Sidelamp 同步的提醒"
+        reminder.notes = item.recurrence.isRecurring ? AppLS("由 Sidelamp 同步的周期提醒") : AppLS("由 Sidelamp 同步的提醒")
 
         let calendar = Calendar.current
         reminder.dueDateComponents = calendar.dateComponents(
@@ -369,8 +369,8 @@ final class EventKitReminderSync: SystemReminderSyncing {
     private static func makeLocalNotificationRequest(reminderID: UUID, delaySeconds: TimeInterval) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
         // I8: Strictly non-sensitive body so locked screens never leak conversation or reminder details.
-        content.title = "Sidelamp 提醒"
-        content.body = "有一条预约提醒已到点，点击查看或处理。"
+        content.title = AppLS("Sidelamp 提醒")
+        content.body = AppLS("有一条预约提醒已到点，点击查看或处理。")
         content.sound = .default
         content.interruptionLevel = .active
         content.userInfo = [reminderIDUserInfoKey: reminderID.uuidString]

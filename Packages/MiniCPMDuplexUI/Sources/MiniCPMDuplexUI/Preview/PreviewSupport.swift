@@ -227,13 +227,24 @@ public final class PreviewDownloadTransport: ModelDownloadTransport, @unchecked 
     private let lock = NSLock()
     private var partial: [String: Int64]
     private var failingVerifications: [String: Int]
+    private var installed: Set<String>
     /// Fraction of the file streamed per 100 ms tick.
     private let step: Double
 
-    public init(partial: [String: Int64] = [:], failingVerifications: [String: Int] = [:], step: Double = 0.01) {
+    public init(
+        partial: [String: Int64] = [:],
+        failingVerifications: [String: Int] = [:],
+        installed: Set<String> = [],
+        step: Double = 0.01
+    ) {
         self.partial = partial
         self.failingVerifications = failingVerifications
+        self.installed = installed
         self.step = step
+    }
+
+    public var inMemoryInstalledProfileIDs: Set<String> {
+        lock.withLock { installed }
     }
 
     public func partialBytes(for manifest: ModelDownloadManifest) async -> Int64 {
@@ -277,7 +288,10 @@ public final class PreviewDownloadTransport: ModelDownloadTransport, @unchecked 
     }
 
     public func install(_ manifest: ModelDownloadManifest) async throws {
-        lock.withLock { partial[manifest.profileID] = nil }
+        lock.withLock {
+            partial[manifest.profileID] = nil
+            installed.insert(manifest.profileID)
+        }
     }
 
     public func removePartial(_ manifest: ModelDownloadManifest) async {

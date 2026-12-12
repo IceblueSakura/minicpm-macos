@@ -14,10 +14,10 @@ public final class OfflineSpeechTranscriber {
 
         public var errorDescription: String? {
             switch self {
-            case .localeUnsupported: "本机不支持此语言的离线语音转写。"
+            case .localeUnsupported: MediaL10n.string("本机不支持此语言的离线语音转写。")
             case .offlineAssetNotInstalled(let locale):
-                "本机的 \(locale) 离线语音资源尚未就绪。请先在 macOS 中安装相应语言的语音资源；MiniCPM 不会联网转写。"
-            case .incompatibleAudioFormat: "无法将录音转换为离线转写所需的音频格式。"
+                MediaL10n.string("本机的 \(locale) 离线语音资源尚未就绪。请先在 macOS 中安装相应语言的语音资源；Sidelamp 不会联网转写。")
+            case .incompatibleAudioFormat: MediaL10n.string("无法将录音转换为离线转写所需的音频格式。")
             }
         }
     }

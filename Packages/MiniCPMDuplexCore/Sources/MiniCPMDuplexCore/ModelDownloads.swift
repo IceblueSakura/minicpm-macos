@@ -108,8 +108,8 @@ public enum NetworkRequestPurpose: String, Codable, Sendable {
 
     public var label: String {
         switch self {
-        case .modelDownload: "模型下载"
-        case .sourceProbe: "来源探测"
+        case .modelDownload: CoreL10n.string("模型下载")
+        case .sourceProbe: CoreL10n.string("来源探测")
         }
     }
 }
@@ -139,6 +139,30 @@ public struct NetworkLogEntry: Codable, Sendable, Equatable, Identifiable {
     public var hosts: [String]
     public var files: [String]
     public var bytes: Int64
+    /// `true` once the download task installed or was discarded; keeps cross-restart resumes attached to active tasks only.
+    public var isFinished: Bool?
+
+    public init(
+        id: UUID,
+        subject: String,
+        startedAt: Date,
+        updatedAt: Date,
+        purposes: [NetworkRequestPurpose],
+        hosts: [String],
+        files: [String],
+        bytes: Int64,
+        isFinished: Bool? = nil
+    ) {
+        self.id = id
+        self.subject = subject
+        self.startedAt = startedAt
+        self.updatedAt = updatedAt
+        self.purposes = purposes
+        self.hosts = hosts
+        self.files = files
+        self.bytes = bytes
+        self.isFinished = isFinished
+    }
 }
 
 /// Local record of external requests that were really sent; blocked or never-sent requests leave nothing.
@@ -175,6 +199,19 @@ public final class NetworkActivityLog {
                 purposes: [record.purpose], hosts: [record.host], files: [record.file], bytes: record.bytes
             ), at: 0)
         }
+        persist()
+    }
+
+    /// Most recent unfinished task ID for `subject`, so a cross-restart resume appends into the same `I7` log entry.
+    func resumableTaskID(for subject: String) -> UUID? {
+        entries.first { $0.subject == subject && $0.isFinished != true }?.id
+    }
+
+    /// Marks `taskID` finished so future fresh downloads for the same subject start a separate log entry.
+    func markFinished(taskID: UUID) {
+        guard let index = entries.firstIndex(where: { $0.id == taskID }) else { return }
+        guard entries[index].isFinished != true else { return }
+        entries[index].isFinished = true
         persist()
     }
 
@@ -216,6 +253,12 @@ public protocol ModelDownloadTransport: Sendable {
     /// Moves verified files into the managed model folder.
     func install(_ manifest: ModelDownloadManifest) async throws
     func removePartial(_ manifest: ModelDownloadManifest) async
+    /// Profiles installed in memory by non-disk transports (DEBUG previews).
+    var inMemoryInstalledProfileIDs: Set<String> { get }
+}
+
+public extension ModelDownloadTransport {
+    var inMemoryInstalledProfileIDs: Set<String> { [] }
 }
 
 public enum ModelDownloadTransportError: Error, Equatable {
@@ -267,6 +310,12 @@ public final class ModelDownloadCenter {
     public func status(for profileID: String) -> ModelDownloadStatus? { statuses[profileID] }
     public func rate(for profileID: String) -> ModelDownloadRate? { rates[profileID] }
 
+    /// Whether `profileID` was installed into an in-memory preview transport (always `false` on disk transports).
+    public func hasInMemoryInstalledModel(_ profileID: String) -> Bool {
+        _ = installRevision
+        return transport.inMemoryInstalledProfileIDs.contains(profileID)
+    }
+
     /// Re-reads free disk space, for 「可用空间」 and download shortfall notes.
     public func refreshDiskSpace() async {
         availableDiskBytes = await transport.availableDiskBytes()
@@ -304,7 +353,9 @@ public final class ModelDownloadCenter {
             statuses[profileID] = .failed(.insufficientSpace(shortBytes: total - kept - free), received: kept, total: total)
             return
         }
-        let logTaskID = logTaskIDs[profileID] ?? UUID()
+        let logTaskID = logTaskIDs[profileID]
+            ?? (kept > 0 ? networkLog.resumableTaskID(for: profileID) : nil)
+            ?? UUID()
         logTaskIDs[profileID] = logTaskID
         statuses[profileID] = .running(received: kept, total: total)
         estimators[profileID] = TransferRateEstimator()
@@ -363,6 +414,9 @@ public final class ModelDownloadCenter {
         tasks[profileID]?.cancel()
         await tasks[profileID]?.value
         await transport.removePartial(manifest)
+        if let taskID = logTaskIDs[profileID] ?? networkLog.resumableTaskID(for: profileID) {
+            networkLog.markFinished(taskID: taskID)
+        }
         statuses[profileID] = nil
         logTaskIDs[profileID] = nil
         verificationStrikes[profileID] = nil
@@ -398,6 +452,9 @@ public final class ModelDownloadCenter {
         do {
             if try await transport.verify(manifest) {
                 try await transport.install(manifest)
+                if let taskID = logTaskIDs[profileID] {
+                    networkLog.markFinished(taskID: taskID)
+                }
                 verificationStrikes[profileID] = nil
                 logTaskIDs[profileID] = nil
                 installRevision &+= 1

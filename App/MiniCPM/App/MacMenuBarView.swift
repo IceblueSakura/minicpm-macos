@@ -17,16 +17,16 @@ struct MacMenuBarView: View {
 
     private var statusSummary: String {
         if store.deskPresence.isAway {
-            return "离开桌前"
+            return AppLS("离开桌前")
         }
         if store.hardwareCapture.isAnyCapturing {
             if !store.hardwareCapture.micCapturing && store.hardwareCapture.cameraSending {
-                return "桌前感知中"
+                return AppLS("桌前感知中")
             }
-            return store.liveSessionKind == .ambientListening ? "持续倾听中" : "实时通话中"
+            return store.liveSessionKind == .ambientListening ? AppLS("持续倾听中") : AppLS("实时通话中")
         }
         if store.isYieldedForAudioContention {
-            return "会议退让中"
+            return AppLS("会议退让中")
         }
         if store.isModelLoaded {
             return RuntimeCopy.presenceModeTitle(store.presenceMode)
@@ -104,7 +104,7 @@ struct MacMenuBarView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 row(
-                    LocalizedStringKey(companion.isVisible ? "隐藏伴侣浮条" : "显示伴侣浮条"),
+                    companion.isVisible ? LocalizedStringKey("隐藏伴侣浮条") : LocalizedStringKey("显示伴侣浮条"),
                     systemImage: "capsule",
                     shortcut: hotKeys?.combo.displayString
                 ) {
@@ -257,9 +257,9 @@ struct MacMenuBarView: View {
 
     private var quickMuteHelpText: String {
         if store.isLiveNonEnded {
-            return store.micOn ? "一键静音麦克风" : "取消静音"
+            return store.micOn ? AppLS("一键静音麦克风") : AppLS("取消静音")
         }
-        return store.presenceMode == .continuousAmbient ? "一键静音并切至静默待命" : "麦克风已静音"
+        return store.presenceMode == .continuousAmbient ? AppLS("一键静音并切至静默待命") : AppLS("麦克风已静音")
     }
 
     private func ambientReturnBanner(_ prompt: AmbientReturnPrompt) -> some View {
@@ -320,7 +320,7 @@ struct MacMenuBarView: View {
             }
 
             HStack(spacing: 6) {
-                Text(reminder.tier == .durableRecurring ? "长期提醒" : "短时本机")
+                Text(reminder.tier == .durableRecurring ? AppLS("长期提醒") : AppLS("短时本机"))
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                 Spacer(minLength: 8)

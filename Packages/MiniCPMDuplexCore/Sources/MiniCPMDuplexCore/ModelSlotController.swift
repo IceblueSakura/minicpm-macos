@@ -79,8 +79,8 @@ public final class ModelSlotController {
         guard let suggested else { return nil }
         return CapabilityGapPrompt(
             missingCapability: missing, currentModelName: selectedModel.displayName, suggestedModel: suggested,
-            headline: wantsLiveStart ? "当前模型不支持实时语音。" : "当前模型不支持图片或文档。",
-            actionLabel: wantsLiveStart ? "切换并开始实时会话" : "切换模型并保留附件",
+            headline: wantsLiveStart ? CoreL10n.string("当前模型不支持实时语音。") : CoreL10n.string("当前模型不支持图片或文档。"),
+            actionLabel: wantsLiveStart ? CoreL10n.string("切换并开始实时会话") : CoreL10n.string("切换模型并保留附件"),
             pendingAttachment: attachment, wantsLiveStart: wantsLiveStart
         )
     }

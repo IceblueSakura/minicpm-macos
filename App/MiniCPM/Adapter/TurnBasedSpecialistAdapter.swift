@@ -40,13 +40,13 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
         public var errorDescription: String? {
             switch self {
             case .missingHelperExecutable:
-                "应用缺少专才模型服务组件（sidelamp-turnbased-helper），请重新构建或安装完整应用。"
+                AppLS("应用缺少专才模型服务组件（sidelamp-turnbased-helper），请重新构建或安装完整应用。")
             case .unsupportedProfile(let name):
-                "单工专才引擎不支持加载 \(name)。"
+                AppLS("单工专才引擎不支持加载 \(name)。")
             case .missingSpecialistWeights(let name):
-                "未找到 \(name) 的模型文件。可在「设置 › 模型与运行」中下载。"
+                AppLS("未找到 \(name) 的模型文件。可在「设置 › 模型与运行」中下载。")
             case .invalidModelDirectory(let reason):
-                "无法识别专才模型目录：\(reason)"
+                AppLS("无法识别专才模型目录：\(reason)")
             case .commandRejected(let reason):
                 RuntimeCopy.faultReason(reason)
             }
@@ -127,18 +127,18 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
         }
 
         guard url.isFileURL else {
-            throw AdapterError.invalidModelDirectory("请选择本机可读的模型文件夹或 .gguf 文件。")
+            throw AdapterError.invalidModelDirectory(AppLS("请选择本机可读的模型文件夹或 .gguf 文件。"))
         }
         let resolved = url.resolvingSymlinksInPath()
         let values = try? resolved.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
 
         if values?.isRegularFile == true {
             guard isReadableGGUF(url) else {
-                throw AdapterError.invalidModelDirectory("请选择可读的 .gguf 模型文件或包含模型的文件夹。")
+                throw AdapterError.invalidModelDirectory(AppLS("请选择可读的 .gguf 模型文件或包含模型的文件夹。"))
             }
             let lower = url.lastPathComponent.lowercased()
             if lower.hasPrefix("mmproj") || lower.hasPrefix("dspark-") {
-                throw AdapterError.invalidModelDirectory("请选择主模型 .gguf 文件或完整模型目录，而非 mmproj 辅助文件。")
+                throw AdapterError.invalidModelDirectory(AppLS("请选择主模型 .gguf 文件或完整模型目录，而非 mmproj 辅助文件。"))
             }
             if lower.contains("sala") {
                 throw AdapterError.unsupportedProfile(ModelCatalog.sala9B.displayName)
@@ -151,7 +151,7 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
             let profile = inferProfile(fromFilename: url.lastPathComponent, hasVision: !mmprojCandidates.isEmpty)
             let selectedMMProj = pickMMProj(from: mmprojCandidates, for: profile)
             if (profile.family == .visionDocs || profile.family == .ocrDocs) && selectedMMProj == nil {
-                throw AdapterError.invalidModelDirectory("\(profile.displayName) 还需要同目录下的 mmproj*.gguf 视觉投影文件。")
+                throw AdapterError.invalidModelDirectory(AppLS("\(profile.displayName) 还需要同目录下的 mmproj*.gguf 视觉投影文件。"))
             }
             return TurnBasedModelValidation(
                 profile: profile,
@@ -163,7 +163,7 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
 
         guard values?.isDirectory == true,
               let entries = try? manager.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) else {
-            throw AdapterError.invalidModelDirectory("请选择可读取的模型文件夹或 .gguf 文件。")
+            throw AdapterError.invalidModelDirectory(AppLS("请选择可读取的模型文件夹或 .gguf 文件。"))
         }
         let ggufs = entries.filter(isReadableGGUF).sorted { $0.lastPathComponent < $1.lastPathComponent }
         let mmprojCandidates = ggufs.filter { $0.lastPathComponent.lowercased().hasPrefix("mmproj") }
@@ -172,7 +172,7 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
             return !lower.hasPrefix("mmproj") && !lower.hasPrefix("dspark-") && !lower.hasPrefix("minicpm-o-4_5-")
         }
         guard !mainCandidates.isEmpty else {
-            throw AdapterError.invalidModelDirectory("目录中未找到可读的专才 .gguf 主模型文件。")
+            throw AdapterError.invalidModelDirectory(AppLS("目录中未找到可读的专才 .gguf 主模型文件。"))
         }
         let selectedMain: URL = {
             if let les = mainCandidates.first(where: { $0.lastPathComponent.localizedCaseInsensitiveContains("-LES.") }) {
@@ -192,7 +192,7 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
         let profile = inferProfile(fromFilename: selectedMain.lastPathComponent, hasVision: !mmprojCandidates.isEmpty)
         let selectedMMProj = pickMMProj(from: mmprojCandidates, for: profile)
         if (profile.family == .visionDocs || profile.family == .ocrDocs) && selectedMMProj == nil {
-            throw AdapterError.invalidModelDirectory("\(profile.displayName) 目录缺少 mmproj*.gguf 视觉投影文件。")
+            throw AdapterError.invalidModelDirectory(AppLS("\(profile.displayName) 目录缺少 mmproj*.gguf 视觉投影文件。"))
         }
         return TurnBasedModelValidation(
             profile: profile,
@@ -215,17 +215,17 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
     public static func defaultTaskDescription(for profile: ModelProfile) -> String {
         switch profile.id {
         case ModelCatalog.vision35B.id, ModelCatalog.vision1B.id:
-            "细看局部画面"
+            AppLS("细看局部画面")
         case ModelCatalog.ocr10.id:
-            "提取表格"
+            AppLS("提取表格")
         case ModelCatalog.text15B.id:
-            "深度思考"
+            AppLS("深度思考")
         default:
             switch profile.family {
-            case .visionDocs: "细看局部画面"
-            case .ocrDocs: "提取表格"
-            case .textCode: "深度思考"
-            case .omniDuplex: "协助处理"
+            case .visionDocs: AppLS("细看局部画面")
+            case .ocrDocs: AppLS("提取表格")
+            case .textCode: AppLS("深度思考")
+            case .omniDuplex: AppLS("协助处理")
             }
         }
     }
@@ -329,7 +329,7 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
         let manager = FileManager.default
         let modelURL = request.directoryURL.appendingPathComponent(request.modelFilename).standardizedFileURL
         guard manager.isReadableFile(atPath: modelURL.path) else {
-            throw AdapterError.invalidModelDirectory("找不到主模型文件：\(request.modelFilename)")
+            throw AdapterError.invalidModelDirectory(AppLS("找不到主模型文件：\(request.modelFilename)"))
         }
         let entries = (try? manager.contentsOfDirectory(at: request.directoryURL, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
         let mmprojCandidates = entries
@@ -556,7 +556,7 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
 
     public func abortAndTerminate() async {
         clearLoadedState()
-        failPendingContinuations("专才模型服务已停止。")
+        failPendingContinuations(AppLS("专才模型服务已停止。"))
         resumeCancelWaiters()
         host.terminate()
     }
@@ -696,7 +696,7 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
                 let preview = lowConfidenceSpans.prefix(3).map { span in
                     String(format: "%@ (%.0f%%)", span.text, span.minProb * 100)
                 }.joined(separator: "、")
-                return "发现 \(lowConfidenceSpans.count) 处低把握数值建议核对：\(preview)"
+                return AppLS("发现 \(lowConfidenceSpans.count) 处低把握数值建议核对：\(preview)")
             }()
 
             let readiness: SpecialistReadinessState = payload.cancelled ? .cancelled : .completed
@@ -721,12 +721,12 @@ public final class TurnBasedSpecialistAdapter: AssistantRuntime {
 
             if !payload.cancelled, turn.recordOCRConfidence, !lowConfidenceSpans.isEmpty {
                 let detail = lowConfidenceSpans.prefix(5).map {
-                    String(format: "%@（置信度 %.0f%%）", $0.text, $0.minProb * 100)
+                    String(format: AppLS("%@（置信度 %.0f%%）"), $0.text, $0.minProb * 100)
                 }.joined(separator: "；")
                 let traceItem = ActionTraceItem(
                     kind: .specialistDispatch,
                     iconName: "exclamationmark.triangle",
-                    label: "MiniCPM-OCR 低把握数值核对",
+                    label: AppLS("MiniCPM-OCR 低把握数值核对"),
                     detail: detail,
                     modelID: turn.specialist.id,
                     readiness: .completed,

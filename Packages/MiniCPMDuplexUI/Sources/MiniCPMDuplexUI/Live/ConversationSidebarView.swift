@@ -72,26 +72,26 @@ public struct ConversationSidebarView: View {
             Divider()
             memoryStatusFooter
         }
-        .alert("重命名对话", isPresented: $showsRename, presenting: renameTarget) { summary in
-            TextField("对话名称", text: $proposedTitle)
-            Button("取消", role: .cancel) {}
-            Button("重命名") { store.renameConversation(summary.id, title: proposedTitle) }
+        .alert(L("重命名对话"), isPresented: $showsRename, presenting: renameTarget) { summary in
+            TextField(L("对话名称"), text: $proposedTitle)
+            Button(L("取消"), role: .cancel) {}
+            Button(L("重命名")) { store.renameConversation(summary.id, title: proposedTitle) }
                 .disabled(proposedTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .alert("无法显示工作区", isPresented: Binding(get: { revealError != nil }, set: { if !$0 { revealError = nil } })) {
-            Button("好", role: .cancel) {}
+        .alert(L("无法显示工作区"), isPresented: Binding(get: { revealError != nil }, set: { if !$0 { revealError = nil } })) {
+            Button(L("好"), role: .cancel) {}
         } message: { Text(revealError ?? "") }
-        .alert("清空「今日」？", isPresented: $showsClearAmbientConfirm) {
-            Button("取消", role: .cancel) {}
-            Button("清空", role: .destructive) {
+        .alert(L("清空「今日」？"), isPresented: $showsClearAmbientConfirm) {
+            Button(L("取消"), role: .cancel) {}
+            Button(L("清空"), role: .destructive) {
                 do { try store.clearAmbientStream() }
                 catch { ambientActionError = error.localizedDescription }
             }
         } message: {
-            Text("将清空「今日」内的对话记录与归档媒体，保留此常驻入口且不可撤销。")
+            Text(L("将清空「今日」内的对话记录与归档媒体，保留此常驻入口且不可撤销。"))
         }
-        .alert("无法清空「今日」", isPresented: Binding(get: { ambientActionError != nil }, set: { if !$0 { ambientActionError = nil } })) {
-            Button("好", role: .cancel) {}
+        .alert(L("无法清空「今日」"), isPresented: Binding(get: { ambientActionError != nil }, set: { if !$0 { ambientActionError = nil } })) {
+            Button(L("好"), role: .cancel) {}
         } message: { Text(ambientActionError ?? "") }
     }
 
@@ -104,7 +104,7 @@ public struct ConversationSidebarView: View {
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "square.and.pencil")
-                            Text("新建对话")
+                            Text(L("新建对话"))
                             Spacer()
                             Text("⌘N")
                                 .font(.caption2.monospaced())
@@ -117,7 +117,7 @@ public struct ConversationSidebarView: View {
                         .foregroundStyle(theme.ink)
                     }
                     .buttonStyle(.plain)
-                    .help("新建对话 (⌘N)")
+                    .help(L("新建对话 (⌘N)"))
 
                     Button {
                         navigate {
@@ -143,8 +143,8 @@ public struct ConversationSidebarView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(store.isLiveNonEnded)
-                    .help(store.isTemporary ? "退出临时对话" : "新建临时对话（不保存记录，也不用个人偏好）")
-                    .accessibilityLabel(store.isTemporary ? "退出临时对话" : "新建临时对话")
+                    .help(store.isTemporary ? LS("退出临时对话") : LS("新建临时对话（不保存记录，也不用个人偏好）"))
+                    .accessibilityLabel(store.isTemporary ? LS("退出临时对话") : LS("新建临时对话"))
                 }
             }
 
@@ -152,7 +152,7 @@ public struct ConversationSidebarView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                TextField("搜索对话", text: $store.searchQuery)
+                TextField(L("搜索对话"), text: $store.searchQuery)
                     .textFieldStyle(.plain)
                     .font(.callout)
                 if !store.searchQuery.isEmpty {
@@ -164,7 +164,7 @@ public struct ConversationSidebarView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("清除搜索")
+                    .accessibilityLabel(L("清除搜索"))
                 }
             }
             .padding(.horizontal, 8)
@@ -176,11 +176,11 @@ public struct ConversationSidebarView: View {
     @ViewBuilder
     private var undoBanner: some View {
         HStack {
-            Text("已删除对话（7 秒可撤销）")
+            Text(L("已删除对话（7 秒可撤销）"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()
-            Button("撤销") {
+            Button(L("撤销")) {
                 store.undoConversationDeletion()
             }
             .minicpmTextAction(theme.jade)
@@ -216,19 +216,19 @@ public struct ConversationSidebarView: View {
     private var ambientStreamSubtitle: String {
         let isLiveHere = store.liveConversationID == store.ambientStreamID
         if isLiveHere {
-            return store.liveSessionKind == .ambientListening ? "持续倾听中" : "实时通话进行中"
+            return store.liveSessionKind == .ambientListening ? LS("持续倾听中") : LS("实时通话进行中")
         }
         let ambient = store.ambientStream
         if store.presenceMode == .continuousAmbient {
             if let summary = rowSubtitle(ambient, isLive: false) {
-                return "持续倾听 · \(summary)"
+                return LS("持续倾听 · \(summary)")
             }
-            return "持续倾听中 · 随口可聊与提醒"
+            return LS("持续倾听中 · 随口可聊与提醒")
         }
         if let summary = rowSubtitle(ambient, isLive: false) {
             return summary
         }
-        return "全天候互动、提醒与随手提问"
+        return LS("全天候互动、提醒与随手提问")
     }
 
     private var pinnedAmbientStreamEntry: some View {
@@ -247,7 +247,7 @@ public struct ConversationSidebarView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
-                        Text("今日")
+                        Text(L("今日"))
                             .font(.callout.weight(isSelected ? .semibold : .medium))
                             .foregroundStyle(isSelected ? theme.jade : theme.ink)
                             .lineLimit(1)
@@ -301,16 +301,16 @@ public struct ConversationSidebarView: View {
         .buttonStyle(.plain)
         .minicpmHoverHighlight(cornerRadius: 10)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityLabel("今日，\(ambientStreamSubtitle)")
-        .help("置顶常驻入口，按日期连续沉淀伴随互动、提醒与随手提问（不可删除）")
+        .accessibilityLabel(L("今日，\(ambientStreamSubtitle)"))
+        .help(L("置顶常驻入口，按日期连续沉淀伴随互动、提醒与随手提问（不可删除）"))
         .contextMenu {
-            Button("在访达中显示工作区") {
+            Button(L("在访达中显示工作区")) {
                 do { try mediaBridge.revealWorkspace?(store.ambientStreamID) }
                 catch { revealError = error.localizedDescription }
             }
             .disabled(!canReveal(store.ambientStream))
             Divider()
-            Button("清空「今日」…", role: .destructive) {
+            Button(L("清空「今日」…"), role: .destructive) {
                 showsClearAmbientConfirm = true
             }
             .disabled(store.liveConversationID == store.ambientStreamID || store.isGeneratingTurn || isAmbientStreamEmpty)
@@ -341,14 +341,14 @@ public struct ConversationSidebarView: View {
 
         return List(selection: selectionBinding) {
             if !pinnedItems.isEmpty {
-                Section("置顶") {
+                Section(L("置顶")) {
                     ForEach(pinnedItems) { summary in
                         rowWithMenu(summary)
                     }
                 }
             }
             ForEach(unpinnedSections, id: \.group) { section in
-                Section(section.group.rawValue) {
+                Section(section.group.displayTitle) {
                     ForEach(section.items) { summary in
                         rowWithMenu(summary)
                     }
@@ -362,22 +362,22 @@ public struct ConversationSidebarView: View {
         conversationRow(summary)
             .tag(summary.id)
             .contextMenu {
-                Button(pinnedIDs.contains(summary.id) ? "取消置顶" : "置顶对话") {
+                Button(pinnedIDs.contains(summary.id) ? LS("取消置顶") : LS("置顶对话")) {
                     if pinnedIDs.contains(summary.id) { pinnedIDs.remove(summary.id) }
                     else { pinnedIDs.insert(summary.id) }
                 }
-                Button("重命名对话") {
+                Button(L("重命名对话")) {
                     renameTarget = summary
                     proposedTitle = summary.title
                     showsRename = true
                 }
-                Button("在访达中显示工作区") {
+                Button(L("在访达中显示工作区")) {
                     do { try mediaBridge.revealWorkspace?(summary.id) }
                     catch { revealError = error.localizedDescription }
                 }
                 .disabled(!canReveal(summary))
                 Divider()
-                Button("删除对话", role: .destructive) {
+                Button(L("删除对话"), role: .destructive) {
                     onDeleteConversation(summary.id)
                 }
                 .disabled(store.isLiveNonEnded)
@@ -418,16 +418,16 @@ public struct ConversationSidebarView: View {
 
     /// The latest message excerpt, else media or record counts; empty conversations get no subtitle.
     private func rowSubtitle(_ summary: ConversationSummary, isLive: Bool) -> String? {
-        if isLive { return "实时通话进行中" }
+        if isLive { return LS("实时通话进行中") }
         if let preview = summary.lastMessagePreview { return preview }
         let media = [
-            summary.callCount > 0 ? "\(summary.callCount) 段通话" : nil,
-            summary.imageCount > 0 ? "\(summary.imageCount) 张图" : nil,
-            summary.documentCount > 0 ? "\(summary.documentCount) 份文档" : nil,
+            summary.callCount > 0 ? LS("\(summary.callCount) 段通话") : nil,
+            summary.imageCount > 0 ? LS("\(summary.imageCount) 张图") : nil,
+            summary.documentCount > 0 ? LS("\(summary.documentCount) 份文档") : nil,
         ].compactMap { $0 }
         if !media.isEmpty { return media.joined(separator: " · ") }
         if summary.messageCount == 0 { return nil }
-        return "\(summary.messageCount) 条记录"
+        return LS("\(summary.messageCount) 条记录")
     }
 
     private func canReveal(_ summary: ConversationSummary) -> Bool {
@@ -445,14 +445,14 @@ public struct ConversationSidebarView: View {
         if case .loading(_, let progress) = store.bundleState {
             if let progress, progress.isFinite {
                 let fraction = min(1, max(0, progress))
-                reading = "载入中… \(fraction.formatted(.percent.precision(.fractionLength(0))))"
+                reading = LS("载入中… \(fraction.formatted(.percent.precision(.fractionLength(0))))")
                 fill = (fraction, theme.chartSlate)
             } else {
-                reading = "载入中…"
+                reading = LS("载入中…")
                 fill = nil
             }
         } else {
-            reading = resident ? memoryLabel : "未载入 · \(memoryLabel)"
+            reading = resident ? memoryLabel : LS("未载入 · \(memoryLabel)")
             if let helperBytes, fit.safeBudgetBytes > 0 {
                 let ratio = Double(helperBytes) / Double(fit.safeBudgetBytes)
                 fill = (min(1, ratio), ratio > 1 ? theme.cinnabar : ratio >= 0.85 ? theme.amber : theme.jade)
@@ -462,7 +462,7 @@ public struct ConversationSidebarView: View {
         let isLoading = if case .loading = store.bundleState { true } else { false }
         let help = tech
             ? memoryStatusHelp(reading: reading, fit: fit, helperBytes: helperBytes)
-            : "\(plainReadiness) · \(store.selectedModel.displayName)\n点击可前往模型库或释放内存"
+            : LS("\(plainReadiness) · \(store.selectedModel.displayName)\n点击可前往模型库或释放内存")
 
         let isReady = if case .loaded = store.bundleState { true } else { false }
         // Readiness lives in the toolbar dot; the plain footer only speaks up when something needs attention.
@@ -516,21 +516,21 @@ public struct ConversationSidebarView: View {
                         SidebandHairline()
                         HStack(spacing: 6) {
                             if let onOpenModelLibrary {
-                                Button("模型库") {
+                                Button(L("模型库")) {
                                     showsResourcePopover = false
                                     onOpenModelLibrary()
                                 }
                                 .minicpmSecondaryPill()
                             }
                             if store.canModifyLoadedModel {
-                                Button("释放内存") {
+                                Button(L("释放内存")) {
                                     showsResourcePopover = false
                                     Task { try? await store.unloadModel() }
                                 }
                                 .minicpmSecondaryPill()
                             }
                             if tech, let onOpenPerformanceMonitor {
-                                Button("诊断") {
+                                Button(L("诊断")) {
                                     showsResourcePopover = false
                                     onOpenPerformanceMonitor()
                                 }
@@ -549,9 +549,9 @@ public struct ConversationSidebarView: View {
             }
 
             if let onOpenSettings {
-                Button("打开设置", systemImage: "gearshape", action: onOpenSettings)
+                Button(L("打开设置"), systemImage: "gearshape", action: onOpenSettings)
                     .minicpmIconButton()
-                    .help("设置 (⌘,)")
+                    .help(L("设置 (⌘,)"))
             }
         }
         .padding(.horizontal, 12)
@@ -566,17 +566,17 @@ public struct ConversationSidebarView: View {
 
     private func memoryStatusHelp(reading: String, fit: MemoryFitAssessment, helperBytes: UInt64?) -> String {
         let memory = fit.breakdown
-        let state = store.isModelLoaded ? "已载入 · \(reading)" : reading
-        var lines = [state, "内存预估：权重 \(InstrumentText.memory(memory.weightsBytes))"]
+        let state = store.isModelLoaded ? LS("已载入 · \(reading)") : reading
+        var lines = [state, LS("内存预估：权重 \(InstrumentText.memory(memory.weightsBytes))")]
         if memory.multimodalEncodersBytes > 0 {
-            lines.append("多模态组件（含视觉） \(InstrumentText.memory(memory.multimodalEncodersBytes))")
+            lines.append(LS("多模态组件（含视觉） \(InstrumentText.memory(memory.multimodalEncodersBytes))"))
         }
         lines.append("KV Cache \(InstrumentText.memory(memory.kvCacheBytes))")
         if let helperBytes {
-            lines.append("Helper 实测 \(InstrumentText.memory(helperBytes))")
+            lines.append(LS("Helper 实测 \(InstrumentText.memory(helperBytes))"))
         }
-        if let appBytes = store.footprint.appBytes { lines.append("App 实测 \(InstrumentText.memory(appBytes))") }
-        lines.append("点击可直达模型库、释放内存或打开诊断窗")
+        if let appBytes = store.footprint.appBytes { lines.append(LS("App 实测 \(InstrumentText.memory(appBytes))")) }
+        lines.append(LS("点击可直达模型库、释放内存或打开诊断窗"))
         return lines.joined(separator: "\n")
     }
 }

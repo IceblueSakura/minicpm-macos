@@ -18,6 +18,14 @@ public enum ReplyFont: String, CaseIterable, Identifiable, Codable, Sendable {
         }
     }
 
+    public var localizedLabel: LocalizedStringResource {
+        switch self {
+        case .system: L("原生无衬线")
+        case .serif: L("原生衬线")
+        case .custom: L("本机已装字体")
+        }
+    }
+
     public var label: String {
         switch self {
         case .system: "原生无衬线"

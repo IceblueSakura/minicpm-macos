@@ -45,7 +45,7 @@ final class MacDeviceHardwareProbe {
         #elseif arch(x86_64)
         let fallback = "x86_64"
         #else
-        let fallback = "本机芯片"
+        let fallback = AppLS("本机芯片")
         #endif
         var size = 0
         let key = "machdep.cpu.brand_string"

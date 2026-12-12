@@ -15,30 +15,32 @@ public enum StoreActionRejection: LocalizedError, Sendable, Equatable {
     public var errorDescription: String? {
         switch self {
         case .liveSessionBlocksGlobalSwitch:
-            "正在实时通话中，请先结束后再切换设置或模型。"
+            CoreL10n.string("正在实时通话中，请先结束后再切换设置或模型。")
         case .waitingForHelperReap:
-            "后台服务正在重置，请稍候再试。"
+            CoreL10n.string("后台服务正在重置，请稍候再试。")
         case .manualResumeRequired:
-            "实时通话已暂停，请由你手动点击继续。"
+            CoreL10n.string("实时通话已暂停，请由你手动点击继续。")
         case .capabilityUnavailable(let capability):
             switch capability {
-            case .liveVoice: "当前模型不支持实时语音通话。"
-            case .visionStillFrame, .screenSharing, .turnBasedVisionDocs: "当前模型不支持看图或屏幕识别。"
-            case .voiceCloning: "当前模型不支持更换音色。"
-            case .duplexTextInject: "当前会话暂不支持插入文字。"
-            case .turnBasedText: "当前模型不支持文字对话。"
-            default: "当前模型暂不支持这项功能。"
+            case .liveVoice: CoreL10n.string("当前模型不支持实时语音通话。")
+            case .visionStillFrame, .screenSharing, .turnBasedVisionDocs: CoreL10n.string("当前模型不支持看图或屏幕识别。")
+            case .voiceCloning: CoreL10n.string("当前模型不支持更换音色。")
+            case .duplexTextInject: CoreL10n.string("当前会话暂不支持插入文字。")
+            case .turnBasedText: CoreL10n.string("当前模型不支持文字对话。")
+            default: CoreL10n.string("当前模型暂不支持这项功能。")
             }
         case .insufficientMemory(let level):
-            level == .contextTooLong ? "对话记忆范围过长，请调小后再试。" : "当前设备可用内存不足，无法加载该模型。"
+            level == .contextTooLong
+                ? CoreL10n.string("对话记忆范围过长，请调小后再试。")
+                : CoreL10n.string("当前设备可用内存不足，无法加载该模型。")
         case .cannotDeleteAmbientStream:
-            "「今日伴随流」不可删除，你可以选择清空或清理旧记录。"
+            CoreL10n.string("「今日伴随流」不可删除，你可以选择清空或清理旧记录。")
         case .temporaryConversationForbidsReminders:
-            "临时对话不能创建提醒，以保证不留痕。"
+            CoreL10n.string("临时对话不能创建提醒，以保证不留痕。")
         case .appLocked:
-            "应用已锁定，请先解锁后再继续。"
+            CoreL10n.string("应用已锁定，请先解锁后再继续。")
         case .invalidState:
-            "当前状态暂时无法执行这项操作，请稍后重试。"
+            CoreL10n.string("当前状态暂时无法执行这项操作，请稍后重试。")
         }
     }
 }
@@ -883,13 +885,22 @@ public final class DuplexSessionStore {
 
     /// Neutral banner headline: a question only when there is a resume decision to make.
     static func awayReturnHeadline(missed: [ReminderItem], needsConfirm: Bool) -> String {
-        let missedLine: String? = switch missed.count {
-        case 0: nil
-        case 1: "\(missed[0].fireAt.formatted(date: .omitted, time: .shortened)) 的提醒「\(missed[0].title)」已错过。"
-        default: "离开期间错过 \(missed.count) 条提醒。"
+        switch (missed.count, needsConfirm) {
+        case (0, false):
+            return ""
+        case (0, true):
+            return CoreL10n.string("屏幕锁定期间已停止聆听。是否继续聆听？")
+        case (1, false):
+            let time = missed[0].fireAt.formatted(date: .omitted, time: .shortened)
+            return CoreL10n.string("\(time) 的提醒「\(missed[0].title)」已错过。")
+        case (1, true):
+            let time = missed[0].fireAt.formatted(date: .omitted, time: .shortened)
+            return CoreL10n.string("\(time) 的提醒「\(missed[0].title)」已错过。是否继续聆听？")
+        case (let count, false):
+            return CoreL10n.string("离开期间错过 \(count) 条提醒。")
+        case (let count, true):
+            return CoreL10n.string("离开期间错过 \(count) 条提醒。是否继续聆听？")
         }
-        guard needsConfirm else { return missedLine ?? "" }
-        return (missedLine ?? "屏幕锁定期间已停止聆听。") + "是否继续聆听？"
     }
 
     /// Explicit manual confirmation after a safety hard brake (`L2`: `L3` unplug, lock return, critical protection).
@@ -1883,7 +1894,7 @@ public final class DuplexSessionStore {
 
         cancelDispatchTimeoutWatchdog()
         conversation.activeTurnID = nil
-        let reason = "等待超时，已停止等待。可以重试，或换用其他模型。"
+        let reason = CoreL10n.string("等待超时，已停止等待。可以重试，或换用其他模型。")
         conversation.mutateTurnMessage(at: index) { msg in
             msg.isStreaming = false
             self.settlePendingDispatchSteps(&msg, as: .failed, detail: reason)
@@ -1990,7 +2001,7 @@ public final class DuplexSessionStore {
         guard !trimmed.isEmpty else { throw StoreActionRejection.invalidState }
         try validateDirectText(trimmed)
         try await enqueueDirectUnit(.init(imageJPEG: nil, maxSliceNums: 1, userText: trimmed),
-                                    label: "文字补充", transcriptText: trimmed)
+                                    label: CoreL10n.string("文字补充"), transcriptText: trimmed)
     }
 
     public func sendHDVisionFrame(_ jpeg: Data, maxSliceNums: Int = 4, note: String? = nil,
@@ -2008,8 +2019,8 @@ public final class DuplexSessionStore {
 
         let needsVision = live.visionState?.visionLoaded != true || live.visionState?.effectiveTier == .audioOnly
         try await enqueueDirectUnit(.init(imageJPEG: jpeg, maxSliceNums: maxSliceNums, userText: cleanNote,
-                                          requestingVisionTier: needsVision), label: "高清看图",
-                                    transcriptText: cleanNote ?? "已发送高清画面", snapshotAsset: snapshotAsset)
+                                          requestingVisionTier: needsVision), label: CoreL10n.string("高清看图"),
+                                    transcriptText: cleanNote ?? CoreL10n.string("已发送高清画面"), snapshotAsset: snapshotAsset)
     }
 
     private func validateDirectText(_ text: String) throws {
@@ -2367,7 +2378,7 @@ public final class DuplexSessionStore {
                 let wakesOnImage = state.reason == .idleUnload && state.requestedTier.map { $0 != .audioOnly } == true
                 if (!state.visionLoaded || state.effectiveTier == .audioOnly) && !wakesOnImage {
                     live.pendingDirectUnit = nil
-                    lastRuntimeError = "视觉模块未能就绪，当前仅保留语音对话。"
+                    lastRuntimeError = CoreL10n.string("视觉模块未能就绪，当前仅保留语音对话。")
                 }
             }
             telemetry.updateFootprint(bytes, isLiveNonEnded: live.isLiveNonEnded)

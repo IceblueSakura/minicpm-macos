@@ -89,17 +89,27 @@ public struct SpecialistDispatchStep: Identifiable, Codable, Sendable, Equatable
         let task = taskDescription.trimmingCharacters(in: .whitespacesAndNewlines)
         switch readiness {
         case .preparing:
-            return task.isEmpty ? "正在准备 \(modelDisplayName)…" : "正在准备 \(modelDisplayName) \(task)…"
+            return task.isEmpty
+                ? CoreL10n.string("正在准备 \(modelDisplayName)…")
+                : CoreL10n.string("正在准备 \(modelDisplayName) \(task)…")
         case .running:
-            return task.isEmpty ? "正在请 \(modelDisplayName) 协助…" : "正在请 \(modelDisplayName) \(task)…"
+            return task.isEmpty
+                ? CoreL10n.string("正在请 \(modelDisplayName) 协助…")
+                : CoreL10n.string("正在请 \(modelDisplayName) \(task)…")
         case .completed:
-            return task.isEmpty ? "已请 \(modelDisplayName) 协助处理" : "已请 \(modelDisplayName) \(task)"
+            return task.isEmpty
+                ? CoreL10n.string("已请 \(modelDisplayName) 协助处理")
+                : CoreL10n.string("已请 \(modelDisplayName) \(task)")
         case .fallback:
-            return "\(modelDisplayName) 暂不可用，已由当前伴侣继续处理"
+            return CoreL10n.string("\(modelDisplayName) 暂不可用，已由当前伴侣继续处理")
         case .failed:
-            return task.isEmpty ? "\(modelDisplayName) 未能完成" : "\(modelDisplayName) 未能\(task)"
+            return task.isEmpty
+                ? CoreL10n.string("\(modelDisplayName) 未能完成")
+                : CoreL10n.string("\(modelDisplayName) 未能\(task)")
         case .cancelled:
-            return task.isEmpty ? "已取消 \(modelDisplayName) 协助" : "已取消 \(modelDisplayName) \(task)"
+            return task.isEmpty
+                ? CoreL10n.string("已取消 \(modelDisplayName) 协助")
+                : CoreL10n.string("已取消 \(modelDisplayName) \(task)")
         }
     }
 
@@ -190,17 +200,17 @@ public struct ActionTraceItem: Identifiable, Codable, Sendable, Equatable {
 
     public init(from step: SpecialistDispatchStep) {
         let statusDetail: String = switch step.readiness {
-        case .preparing: "准备中"
-        case .running: "处理中"
+        case .preparing: CoreL10n.string("准备中")
+        case .running: CoreL10n.string("处理中")
         case .completed:
             if let durationMs = step.durationMs, durationMs.isFinite, durationMs > 0 {
-                String(format: "%.1f 秒", durationMs / 1000)
+                CoreL10n.string("\(String(format: "%.1f", durationMs / 1000)) 秒")
             } else {
-                "已完成"
+                CoreL10n.string("已完成")
             }
-        case .fallback: "已回退"
-        case .failed: "未完成"
-        case .cancelled: "已取消"
+        case .fallback: CoreL10n.string("已回退")
+        case .failed: CoreL10n.string("未完成")
+        case .cancelled: CoreL10n.string("已取消")
         }
         let resolvedDetail: String
         if let detail = step.detail, !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -245,13 +255,15 @@ public struct TurnActionTrace: Codable, Sendable, Equatable {
         if let primary = specialistDispatches.last {
             let extraCount = specialistDispatches.count - 1 + actionItems.count
             if extraCount > 0 {
-                return "\(primary.actionSummary) · 等 \(extraCount + 1) 步"
+                let total = extraCount + 1
+                return CoreL10n.string("\(primary.actionSummary) · 等 \(total) 步")
             }
             return primary.actionSummary
         }
         guard let firstAction = actionItems.first else { return nil }
         if actionItems.count == 1 { return firstAction.label }
-        return "\(firstAction.label) · 等 \(actionItems.count) 步"
+        let total = actionItems.count
+        return CoreL10n.string("\(firstAction.label) · 等 \(total) 步")
     }
 
     /// Expanded rows suitable for lightweight trace views (e.g. `ActionTraceGroupView`).

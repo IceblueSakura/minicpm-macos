@@ -150,6 +150,44 @@ struct ModelDownloadTests {
         #expect(center.networkLog.entries.first?.bytes == 1_000)
     }
 
+    @Test("I7: resuming a kept partial after app restart appends into the same persisted network log entry")
+    func crossRestartResumeReusesNetworkLogEntry() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("sidelamp-dl-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let logURL = tempDir.appendingPathComponent("network-log.json")
+
+        let firstTransport = ScriptedTransport(outcomes: [.interrupt(atBytes: 420)])
+        let firstLog = NetworkActivityLog(persistenceURL: logURL)
+        let firstCenter = ModelDownloadCenter(manifests: [manifest], transport: firstTransport, networkLog: firstLog, isOffline: { false })
+        await firstCenter.start(manifest.profileID)
+        #expect(await settled(firstCenter) == .failed(.interrupted("连接已断开"), received: 420, total: 1_000))
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(firstLog.entries.count == 1)
+        let originalTaskID = try #require(firstLog.entries.first?.id)
+
+        // Simulate app relaunch with persisted log and kept 420-byte partial on disk.
+        let secondTransport = ScriptedTransport(partial: 420, outcomes: [.complete])
+        let secondLog = NetworkActivityLog(persistenceURL: logURL)
+        let secondCenter = ModelDownloadCenter(manifests: [manifest], transport: secondTransport, networkLog: secondLog, isOffline: { false })
+        await secondCenter.refreshKeptPartials()
+        await secondCenter.start(manifest.profileID)
+        #expect(await settled(secondCenter) == .finished)
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(secondLog.entries.count == 1)
+        #expect(secondLog.entries.first?.id == originalTaskID)
+        #expect(secondLog.entries.first?.bytes == 1_000)
+        #expect(secondLog.entries.first?.isFinished == true)
+
+        // A later fresh download after completion starts a distinct log entry rather than mutating the finished one.
+        let thirdTransport = ScriptedTransport(partial: 0, outcomes: [.complete])
+        let thirdLog = NetworkActivityLog(persistenceURL: logURL)
+        let thirdCenter = ModelDownloadCenter(manifests: [manifest], transport: thirdTransport, networkLog: thirdLog, isOffline: { false })
+        await thirdCenter.start(manifest.profileID)
+        #expect(await settled(thirdCenter) == .finished)
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(thirdLog.entries.count == 2)
+    }
+
     @Test("Pause keeps received bytes; 清理 deletes them and clears the row")
     func pauseThenDiscard() async {
         let transport = ScriptedTransport(outcomes: [.hang(afterBytes: 300)])

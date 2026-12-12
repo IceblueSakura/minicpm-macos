@@ -62,22 +62,22 @@ public struct CompanionHUDView: View {
         for entry in store.transcript.reversed() {
             if case .model(let text, _) = entry.kind { return text }
         }
-        return "可直接开口，或回主窗继续。"
+        return LS("可直接开口，或回主窗继续。")
     }
 
     private var idleStatusText: String {
-        if store.requiresManualPresenceResume { return "需手动继续" }
-        if store.deskPresence.isAway { return "离开桌前" }
-        if store.isYieldedForAudioContention { return "已退让静音" }
+        if store.requiresManualPresenceResume { return LS("需手动继续") }
+        if store.deskPresence.isAway { return LS("离开桌前") }
+        if store.isYieldedForAudioContention { return LS("已退让静音") }
         if case .loaded = store.bundleState { return RuntimeCopy.presenceModeTitle(store.presenceMode) }
         return RuntimeCopy.readiness(store.bundleState)
     }
 
     private var collapsedPresenceTitle: String {
-        if store.pushToTalk.isActive { return "按住说话" }
-        if store.requiresManualPresenceResume { return "已暂停" }
-        if store.deskPresence.isAway { return "离开桌前" }
-        if store.isYieldedForAudioContention { return "已退让静音" }
+        if store.pushToTalk.isActive { return LS("按住说话") }
+        if store.requiresManualPresenceResume { return LS("已暂停") }
+        if store.deskPresence.isAway { return LS("离开桌前") }
+        if store.isYieldedForAudioContention { return LS("已退让静音") }
         return RuntimeCopy.presenceModeTitle(store.presenceMode)
     }
 
@@ -125,18 +125,18 @@ public struct CompanionHUDView: View {
         HStack(spacing: 8) {
             Button { isExpanded = true } label: { collapsedStatus }
                 .buttonStyle(.plain)
-                .help("展开伴侣浮条")
-                .accessibilityLabel("展开伴侣浮条")
+                .help(L("展开伴侣浮条"))
+                .accessibilityLabel(L("展开伴侣浮条"))
 
             if store.isLiveNonEnded {
                 if !isPushToListen {
                     Button { store.setMicMuted(store.micOn) } label: {
-                        Label(store.micOn ? "静音" : "取消静音", systemImage: store.micOn ? "mic" : "mic.slash.fill")
+                        Label(store.micOn ? LS("静音") : LS("取消静音"), systemImage: store.micOn ? "mic" : "mic.slash.fill")
                             .labelStyle(.iconOnly)
                             .foregroundStyle(store.micOn ? theme.ink2 : theme.amber)
                     }
                     .minicpmIconButton()
-                    .help(store.micOn ? "静音麦克风" : "取消静音")
+                    .help(store.micOn ? LS("静音麦克风") : LS("取消静音"))
                 }
             } else if let prompt = store.pendingAmbientReturnPrompt {
                 Button(prompt.actionLabel) {
@@ -149,28 +149,28 @@ public struct CompanionHUDView: View {
                     toggleIdleQuickMute()
                 } label: {
                     let isMutedStandby = store.presenceMode == .standby
-                    Label(isMutedStandby ? "恢复监听" : "一键静音", systemImage: isMutedStandby ? "mic.slash.fill" : "mic")
+                    Label(isMutedStandby ? LS("恢复监听") : LS("一键静音"), systemImage: isMutedStandby ? "mic.slash.fill" : "mic")
                         .labelStyle(.iconOnly)
                         .foregroundStyle(isMutedStandby ? theme.ink3 : theme.jade)
                 }
                 .minicpmIconButton()
                 .disabled(isPresenceBlocked)
-                .help(store.presenceMode == .standby ? "恢复\(RuntimeCopy.presenceModeTitle(modeBeforeQuickMute))" : "一键静音（切至静默待命）")
+                .help(store.presenceMode == .standby ? LS("恢复\(RuntimeCopy.presenceModeTitle(modeBeforeQuickMute))") : LS("一键静音（切至静默待命）"))
             }
 
             if !store.activeDueReminderOverlays.isEmpty {
                 Button {
                     isExpanded = true
                 } label: {
-                    Label("提醒到点", systemImage: "bell.badge.fill")
+                    Label(L("提醒到点"), systemImage: "bell.badge.fill")
                 }
                 .minicpmProminentPill(background: theme.amber, foreground: theme.onJade)
-                .help("展开查看并处理到点提醒")
+                .help(L("展开查看并处理到点提醒"))
             }
 
-            Button("打开主对话窗", systemImage: "arrow.up.left.and.arrow.down.right", action: onOpenMainWindow)
+            Button(L("打开主对话窗"), systemImage: "arrow.up.left.and.arrow.down.right", action: onOpenMainWindow)
                 .minicpmIconButton()
-                .help("打开主对话窗")
+                .help(L("打开主对话窗"))
         }
         .controlSize(.small)
         .padding(.horizontal, 14)
@@ -284,7 +284,7 @@ public struct CompanionHUDView: View {
 
     private var presenceControlsRow: some View {
         HStack(spacing: 6) {
-            Picker("在场模式", selection: presenceModeBinding) {
+            Picker(L("在场模式"), selection: presenceModeBinding) {
                 ForEach(PresenceMode.allCases) { mode in
                     Text(RuntimeCopy.presenceModeTitle(mode)).tag(mode)
                 }
@@ -299,13 +299,13 @@ public struct CompanionHUDView: View {
                 toggleIdleQuickMute()
             } label: {
                 let isMutedStandby = store.presenceMode == .standby
-                Label(isMutedStandby ? "恢复监听" : "一键静音", systemImage: isMutedStandby ? "mic.slash.fill" : "mic")
+                Label(isMutedStandby ? LS("恢复监听") : LS("一键静音"), systemImage: isMutedStandby ? "mic.slash.fill" : "mic")
                     .labelStyle(.iconOnly)
                     .foregroundStyle(isMutedStandby ? theme.amber : theme.ink)
             }
             .minicpmSecondaryPill()
             .disabled(isPresenceBlocked || store.requiresManualPresenceResume)
-            .help(store.presenceMode == .standby ? "恢复\(RuntimeCopy.presenceModeTitle(modeBeforeQuickMute))" : "一键静音（切至静默待命）")
+            .help(store.presenceMode == .standby ? LS("恢复\(RuntimeCopy.presenceModeTitle(modeBeforeQuickMute))") : LS("一键静音（切至静默待命）"))
         }
     }
 
@@ -316,7 +316,7 @@ public struct CompanionHUDView: View {
                 Image(systemName: "bell.badge.fill")
                     .font(.caption)
                     .foregroundStyle(theme.amber)
-                Text("提醒到点：\(title)")
+                Text(L("提醒到点：\(title)"))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -324,15 +324,15 @@ public struct CompanionHUDView: View {
                 Spacer(minLength: 0)
             }
             HStack(spacing: 6) {
-                Button("延后 10 分钟") {
+                Button(L("延后 10 分钟")) {
                     runHUDAction { try await store.snoozeDueReminderOverlay(id: card.id) }
                 }
                 .minicpmSecondaryPill()
-                Button("完成") {
+                Button(L("完成")) {
                     runHUDAction { try await store.confirmOverlay(id: card.id) }
                 }
                 .minicpmProminentPill()
-                Button("取消提醒") {
+                Button(L("取消提醒")) {
                     runHUDAction {
                         if case .dueReminder(let reminderID, _) = card.kind {
                             await store.reminders.cancelReminder(id: reminderID)
@@ -346,13 +346,13 @@ public struct CompanionHUDView: View {
         .padding(.horizontal, 9)
         .padding(.vertical, 7)
         .background(theme.amberSoft.opacity(0.9), in: .rect(cornerRadius: 10, style: .continuous))
-        .accessibilityHint("也可以直接口头说“完成”或“延后 10 分钟”")
+        .accessibilityHint(L("也可以直接口头说“完成”或“延后 10 分钟”"))
     }
 
     private var hardBrakeResumeRow: some View {
         let message = store.stepDownReason.map(RuntimeCopy.stepDownMessage)
-            ?? "已暂停监听，请由你手动确认后再继续。"
-        let actionTitle = store.stepDownReason == .headphoneUnplugged ? "外放继续" : "继续"
+            ?? LS("已暂停监听，请由你手动确认后再继续。")
+        let actionTitle = store.stepDownReason == .headphoneUnplugged ? LS("外放继续") : LS("继续")
 
         return HStack(spacing: 8) {
             Image(systemName: "pause.circle.fill")
@@ -362,7 +362,7 @@ public struct CompanionHUDView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
-            Button(isResumingHardBrake ? "恢复中…" : actionTitle) {
+            Button(isResumingHardBrake ? LS("恢复中…") : actionTitle) {
                 guard !isResumingHardBrake else { return }
                 isResumingHardBrake = true
                 runHUDAction {
@@ -392,11 +392,11 @@ public struct CompanionHUDView: View {
                 confirmAmbientReturn()
             }
             .minicpmProminentPill()
-            Button("关闭提示", systemImage: "xmark") {
+            Button(L("关闭提示"), systemImage: "xmark") {
                 store.dismissAmbientReturnPrompt()
             }
             .minicpmIconButton()
-            .help("稍后再说")
+            .help(L("稍后再说"))
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 6)
@@ -422,18 +422,18 @@ public struct CompanionHUDView: View {
     @ViewBuilder
     private var windowChromeButtons: some View {
         Button(action: onOpenMainWindow) {
-            Label("主窗", systemImage: "macwindow")
+            Label(L("主窗"), systemImage: "macwindow")
         }
         .minicpmSecondaryPill()
 
-        Button("收起伴侣浮条", systemImage: "chevron.up") { isExpanded = false }
+        Button(L("收起伴侣浮条"), systemImage: "chevron.up") { isExpanded = false }
             .minicpmIconButton()
-            .help("收起伴侣浮条")
+            .help(L("收起伴侣浮条"))
 
         if let closeHUD = onCloseHUD {
-            Button("隐藏伴侣浮条", systemImage: "xmark", action: closeHUD)
+            Button(L("隐藏伴侣浮条"), systemImage: "xmark", action: closeHUD)
                 .minicpmIconButton()
-                .help("隐藏伴侣浮条")
+                .help(L("隐藏伴侣浮条"))
         }
     }
 
@@ -442,19 +442,19 @@ public struct CompanionHUDView: View {
             Button {
                 runHUDAction { try await store.startLiveSession() }
             } label: {
-                Label("实时", systemImage: "waveform")
+                Label(L("实时"), systemImage: "waveform")
             }
             .minicpmProminentPill()
             .disabled(!store.capabilities.allows(.liveVoice) || !store.isModelLoaded || isPresenceBlocked)
-            .help(store.isModelLoaded ? "开始实时语音通话" : "请先在主窗载入支持实时语音的模型")
+            .help(store.isModelLoaded ? LS("开始实时语音通话") : LS("请先在主窗载入支持实时语音的模型"))
 
             if let onCaptureFrame {
                 Button(action: onCaptureFrame) {
-                    Label("附画面", systemImage: "macwindow.badge.plus")
+                    Label(L("附画面"), systemImage: "macwindow.badge.plus")
                 }
                 .minicpmSecondaryPill()
                 .disabled(store.isGeneratingTurn)
-                .help("截取当前画面并交付主窗当前对话或今日伴随流")
+                .help(L("截取当前画面并交付主窗当前对话或今日伴随流"))
             }
         }
     }
@@ -482,7 +482,7 @@ public struct CompanionHUDView: View {
     private var liveControlsRow: some View {
         HStack(spacing: 6) {
             Button { runHUDAction { try await store.interruptResponse() } } label: {
-                Label("停下回应", systemImage: "hand.raised.fill")
+                Label(L("停下回应"), systemImage: "hand.raised.fill")
             }
             .minicpmSecondaryPill()
             .disabled(store.lifecycle != .active || !isModelResponding)
@@ -494,19 +494,19 @@ public struct CompanionHUDView: View {
                 }
             } else {
                 Button { runHUDAction { try await store.setForceListen(!store.forceListen) } } label: {
-                    Label("先听我说", systemImage: "ear.fill")
+                    Label(L("先听我说"), systemImage: "ear.fill")
                 }
                 .minicpmSecondaryPill(highlighted: store.forceListen)
                 .disabled(store.lifecycle != .active)
 
                 Button { store.setMicMuted(store.micOn) } label: {
-                    Label(store.micOn ? "静音" : "取消静音", systemImage: store.micOn ? "mic" : "mic.slash.fill")
+                    Label(store.micOn ? LS("静音") : LS("取消静音"), systemImage: store.micOn ? "mic" : "mic.slash.fill")
                         .labelStyle(.iconOnly)
                         .foregroundStyle(store.micOn ? theme.ink : theme.amber)
                 }
                 .minicpmSecondaryPill()
                 .disabled(!store.isLiveNonEnded)
-                .help(store.micOn ? "静音麦克风" : "取消静音")
+                .help(store.micOn ? LS("静音麦克风") : LS("取消静音"))
             }
 
             if store.capabilities.allows(.visionStillFrame), let onCaptureFrame {
@@ -515,7 +515,7 @@ public struct CompanionHUDView: View {
                 }
                 .minicpmSecondaryPill()
                 .disabled(store.lifecycle != .active)
-                .help("截屏送入当前实时通话")
+                .help(L("截屏送入当前实时通话"))
             }
 
             Spacer(minLength: 4)
@@ -524,7 +524,7 @@ public struct CompanionHUDView: View {
                 hudNotice = nil
                 Task { await store.endLiveSession() }
             } label: {
-                Label("结束", systemImage: "xmark")
+                Label(L("结束"), systemImage: "xmark")
             }
             .minicpmDangerPill()
         }

@@ -10,6 +10,13 @@ private enum PerformanceTab: String, CaseIterable, Identifiable {
     case timings = "耗时与趋势"
     case models = "模型与对比"
     var id: String { rawValue }
+    var displayTitle: LocalizedStringResource {
+        switch self {
+        case .overview: L("内存与进程")
+        case .timings: L("耗时与趋势")
+        case .models: L("模型与对比")
+        }
+    }
 }
 
 private enum PerformanceTimelineMode { case pace, memory }
@@ -39,21 +46,21 @@ public struct PerformanceMonitorView: View {
                     summaryKPIStrip
                     switch activeTab {
                     case .overview:
-                        InstrumentSection(title: "Apple Silicon 统一内存预算地图") { PerformanceMemoryMapSection(store: store) }
-                        InstrumentSection(title: "内存占用明细") { ActivityProcessTable(store: store) }
+                        InstrumentSection(title: LS("Apple Silicon 统一内存预算地图")) { PerformanceMemoryMapSection(store: store) }
+                        InstrumentSection(title: LS("内存占用明细")) { ActivityProcessTable(store: store) }
                         if store.isModelLoaded || InspectorSubsystemSection.hasVision(store.selectedModel.capabilities) {
-                            InstrumentSection(title: "子模块与上下文水位") { InspectorSubsystemSection(store: store) }
+                            InstrumentSection(title: LS("子模块与上下文水位")) { InspectorSubsystemSection(store: store) }
                         }
                     case .timings:
-                        InstrumentSection(title: "分阶段耗时瀑布") { InspectorWaterfallSection(store: store) }
+                        InstrumentSection(title: LS("分阶段耗时瀑布")) { InspectorWaterfallSection(store: store) }
                         if store.l1VisionStatus != nil || store.visionState != nil || store.latestMetrics?.visionSlices != nil {
-                            InstrumentSection(title: "视觉预览与负载压力") { InspectorVisionSection(store: store) }
+                            InstrumentSection(title: LS("视觉预览与负载压力")) { InspectorVisionSection(store: store) }
                         }
-                        InstrumentSection(title: "运行速度与内存趋势") {
+                        InstrumentSection(title: LS("运行速度与内存趋势")) {
                             PerformanceTimelineSection(store: store, timelineMode: $timelineMode)
                         }
                     case .models:
-                        InstrumentSection(title: "近期会话实测摘要") {
+                        InstrumentSection(title: LS("近期会话实测摘要")) {
                             PerformanceBenchmarkSection(store: store)
                         }
                     }
@@ -72,13 +79,13 @@ public struct PerformanceMonitorView: View {
     private var activityHeader: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 10) {
-                Text("诊断与性能")
+                Text(L("诊断与性能"))
                     .font(.title3.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
 
-                Picker("诊断视图", selection: $activeTab) {
+                Picker(L("诊断视图"), selection: $activeTab) {
                     ForEach(PerformanceTab.allCases) { tab in
-                        Text(tab.rawValue).tag(tab)
+                        Text(tab.displayTitle).tag(tab)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -87,14 +94,14 @@ public struct PerformanceMonitorView: View {
 
                 Spacer()
 
-                Button("导出诊断包") {
+                Button(L("导出诊断包")) {
                     diagnosticExportStatus = nil
                     diagnosticExportError = nil
                     showsDiagnosticExport = true
                 }
                 .buttonStyle(.bordered)
 
-                Button(isUnloading ? "释放中…" : "释放内存", action: unload)
+                Button(isUnloading ? LS("释放中…") : LS("释放内存"), action: unload)
                     .buttonStyle(.bordered)
                     .disabled(!canUnload)
             }
@@ -115,7 +122,7 @@ public struct PerformanceMonitorView: View {
     private var summaryKPIStrip: some View {
         let fit = store.memoryFit(for: store.selectedModel)
         let helperBytes = InstrumentText.residentHelperBytes(for: store.selectedModel, in: store)
-        let memValue = helperBytes.map(InstrumentText.memory) ?? "预估 \(InstrumentText.memory(fit.estimatedTotalBytes))"
+        let memValue = helperBytes.map(InstrumentText.memory) ?? LS("预估 \(InstrumentText.memory(fit.estimatedTotalBytes))")
         let paceValue: String = {
             if let tps = store.latestTurnMetrics?.tokensPerSec {
                 return InstrumentText.rate(tps)
@@ -135,10 +142,10 @@ public struct PerformanceMonitorView: View {
         let pressure = store.currentPressure
 
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
-            kpiTile(title: helperBytes == nil ? "模型内存预估" : "模型内存占用", value: memValue, accent: theme.jade)
-            kpiTile(title: "最近吞吐 / 实时倍速", value: paceValue, accent: theme.chartBlue)
-            kpiTile(title: "上下文 KV 水位", value: kvValue, accent: theme.chartViolet)
-            kpiTile(title: "系统热/电负载", value: pressure.instrumentLabel, accent: pressure.instrumentColor(theme))
+            kpiTile(title: helperBytes == nil ? LS("模型内存预估") : LS("模型内存占用"), value: memValue, accent: theme.jade)
+            kpiTile(title: LS("最近吞吐 / 实时倍速"), value: paceValue, accent: theme.chartBlue)
+            kpiTile(title: LS("上下文 KV 水位"), value: kvValue, accent: theme.chartViolet)
+            kpiTile(title: LS("系统热/电负载"), value: pressure.instrumentLabel, accent: pressure.instrumentColor(theme))
         }
     }
 
@@ -162,22 +169,22 @@ public struct PerformanceMonitorView: View {
     private var diagnosticExportSheet: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label("导出脱敏引擎诊断包", systemImage: "shippingbox")
+                Label(L("导出脱敏引擎诊断包"), systemImage: "shippingbox")
                     .font(.headline)
                 Spacer()
-                Button("关闭") { showsDiagnosticExport = false }
+                Button(L("关闭")) { showsDiagnosticExport = false }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .keyboardShortcut(.cancelAction)
             }
-            Text("自动移除对话内容、剪贴板、窗口标题和个人路径，仅保留设备与性能统计。")
+            Text(L("自动移除对话内容、剪贴板、窗口标题和个人路径，仅保留设备与性能统计。"))
                 .font(.caption)
                 .foregroundStyle(theme.ink2)
 
             VStack(alignment: .leading, spacing: 6) {
-                diagnosticFileRow("hardware-signature.json", "Apple Silicon 型号、统一内存上限与供电状态")
-                diagnosticFileRow("runtime-timings.json", "各阶段耗时、上下文峰值与温控降频记录")
-                diagnosticFileRow("engine-counters-sanitized.log", "已移除用户名与个人路径的运行摘要")
+                diagnosticFileRow("hardware-signature.json", LS("Apple Silicon 型号、统一内存上限与供电状态"))
+                diagnosticFileRow("runtime-timings.json", LS("各阶段耗时、上下文峰值与温控降频记录"))
+                diagnosticFileRow("engine-counters-sanitized.log", LS("已移除用户名与个人路径的运行摘要"))
             }
             .padding(12)
             .sidebandCard()
@@ -195,7 +202,7 @@ public struct PerformanceMonitorView: View {
 
             HStack {
                 Spacer()
-                Button("保存诊断包") {
+                Button(L("保存诊断包")) {
                     exportDiagnosticBundle()
                 }
                 .minicpmProminentPill()
@@ -241,8 +248,8 @@ public struct PerformanceMonitorView: View {
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         panel.nameFieldStringValue = "sidelamp-diagnostics-\(formatter.string(from: .now))"
-        panel.title = "导出脱敏引擎诊断包（新建文件夹）"
-        panel.prompt = "导出文件夹"
+        panel.title = LS("导出脱敏引擎诊断包（新建文件夹）")
+        panel.prompt = LS("导出文件夹")
         guard panel.runModal() == .OK, let directoryURL = panel.url else { return }
 
         do {
@@ -283,9 +290,9 @@ public struct PerformanceMonitorView: View {
                 to: directoryURL.appendingPathComponent("engine-counters-sanitized.log"),
                 options: .atomic
             )
-            diagnosticExportStatus = "已保存脱敏诊断包（3 个文件，不含对话正文、附件与个人路径）。"
+            diagnosticExportStatus = LS("已保存脱敏诊断包（3 个文件，不含对话正文、附件与个人路径）。")
         } catch {
-            diagnosticExportError = "导出失败：\(error.localizedDescription)"
+            diagnosticExportError = LS("导出失败：\(error.localizedDescription)")
         }
     }
 
@@ -480,15 +487,15 @@ private struct ActivityProcessTable: View {
 
     var body: some View {
         let appMem = store.footprint.appBytes.map(InstrumentText.memory) ?? "—"
-        let helperMem = store.footprint.helperBytes.map(InstrumentText.memory) ?? "未加载"
+        let helperMem = store.footprint.helperBytes.map(InstrumentText.memory) ?? LS("未加载")
         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
             GridRow {
-                Text("进程 / 模块")
-                Text("角色")
+                Text(L("进程 / 模块"))
+                Text(L("角色"))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Text("状态")
-                Text("口径")
-                Text("内存占用").gridColumnAlignment(.trailing)
+                Text(L("状态"))
+                Text(L("口径"))
+                Text(L("内存占用")).gridColumnAlignment(.trailing)
             }
             .font(.caption2.weight(.semibold))
             .foregroundStyle(theme.ink2)
@@ -497,9 +504,9 @@ private struct ActivityProcessTable: View {
 
             GridRow {
                 Text("Sidelamp.app").fontWeight(.medium)
-                Text("桌面界面与媒体宿主").foregroundStyle(theme.ink2)
-                Text("运行中").foregroundStyle(theme.jade)
-                Text(store.isDeveloperMode ? "实测 phys_footprint" : "实测").foregroundStyle(theme.ink2)
+                Text(L("桌面界面与媒体宿主")).foregroundStyle(theme.ink2)
+                Text(L("运行中")).foregroundStyle(theme.jade)
+                Text(store.isDeveloperMode ? LS("实测 phys_footprint") : LS("实测")).foregroundStyle(theme.ink2)
                 Text(appMem).monospaced().monospacedDigit()
             }
 
@@ -509,9 +516,9 @@ private struct ActivityProcessTable: View {
                 Text(store.selectedModel.family == .omniDuplex ? "omni-duplex-helper" : "sidelamp-turnbased-helper")
                     .fontWeight(.medium)
                 Text(store.selectedModel.displayName).foregroundStyle(theme.ink2)
-                Text(store.isModelLoaded ? "运行中" : "未加载")
+                Text(store.isModelLoaded ? LS("运行中") : LS("未加载"))
                     .foregroundStyle(store.isModelLoaded ? theme.jade : theme.ink3)
-                Text(store.isDeveloperMode ? "实测 phys_footprint" : "实测").foregroundStyle(theme.ink2)
+                Text(store.isDeveloperMode ? LS("实测 phys_footprint") : LS("实测")).foregroundStyle(theme.ink2)
                 Text(helperMem).monospaced().monospacedDigit()
             }
         }
@@ -532,32 +539,32 @@ private struct PerformanceMemoryMapSection: View {
         let tech = store.isDeveloperMode
         let overflowsBudget = fit.estimatedTotalBytes > memory.safeBudgetBytes
         let segments = [
-            segment("权重内存", memory.weightsBytes, theme.jade),
-            segment(tech ? "KV Cache" : "对话记忆", memory.kvCacheBytes, theme.chartBlue),
-            memory.multimodalEncodersBytes == 0 ? nil : segment(tech ? "多模态编码器" : "视觉/语音组件", memory.multimodalEncodersBytes, theme.chartViolet),
-            segment(tech ? "App 外壳" : "应用界面", memory.appShellBytes, theme.chartSage),
-            overflowsBudget ? nil : segment("安全余量", memory.freeHeadroomBytes, theme.sunken),
-            overflowsBudget ? nil : segment("系统保留", memory.systemOtherBytes, theme.chartSlate)
+            segment(LS("权重内存"), memory.weightsBytes, theme.jade),
+            segment(tech ? "KV Cache" : LS("对话记忆"), memory.kvCacheBytes, theme.chartBlue),
+            memory.multimodalEncodersBytes == 0 ? nil : segment(tech ? LS("多模态编码器") : LS("视觉/语音组件"), memory.multimodalEncodersBytes, theme.chartViolet),
+            segment(tech ? LS("App 外壳") : LS("应用界面"), memory.appShellBytes, theme.chartSage),
+            overflowsBudget ? nil : segment(LS("安全余量"), memory.freeHeadroomBytes, theme.sunken),
+            overflowsBudget ? nil : segment(LS("系统保留"), memory.systemOtherBytes, theme.chartSlate)
         ].compactMap { $0 }
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
                 Text(store.selectedModel.displayName).font(.callout.weight(.medium))
                 MemoryFitBadge(fit: fit)
                 Spacer()
-                Text("物理内存 \(InstrumentText.gib(memory.totalBytes))")
+                Text(L("物理内存 \(InstrumentText.gib(memory.totalBytes))"))
                     .font(.caption.monospaced()).monospacedDigit()
             }
             InstrumentStackChart(
-                title: "内存估算分配",
+                title: LS("内存估算分配"),
                 unit: "GiB",
                 segments: segments,
                 safeBudget: InstrumentText.inGiB(memory.safeBudgetBytes),
                 physicalLimit: InstrumentText.inGiB(memory.totalBytes)
             )
-            Text("虚线 = 安全上限 \(InstrumentText.gib(memory.safeBudgetBytes)) · 红线 = 物理上限 \(InstrumentText.gib(memory.totalBytes)) · 此处为估算占用")
+            Text(L("虚线 = 安全上限 \(InstrumentText.gib(memory.safeBudgetBytes)) · 红线 = 物理上限 \(InstrumentText.gib(memory.totalBytes)) · 此处为估算占用"))
                 .font(.caption).monospacedDigit().foregroundStyle(theme.ink2)
             if overflowsBudget {
-                Text("预计所需内存已超出安全上限。\(fit.summaryText)").font(.caption).foregroundStyle(theme.cinnabar)
+                Text(L("预计所需内存已超出安全上限。\(fit.summaryText)")).font(.caption).foregroundStyle(theme.cinnabar)
             }
         }
     }
@@ -575,9 +582,9 @@ private struct PerformanceTimelineSection: View {
     var body: some View {
         let tech = store.isDeveloperMode
         VStack(alignment: .leading, spacing: 12) {
-            Picker("时序指标", selection: $timelineMode) {
-                Text(tech ? "生成速率 / RTF" : "响应速度").tag(PerformanceTimelineMode.pace)
-                Text("内存占用").tag(PerformanceTimelineMode.memory)
+            Picker(L("时序指标"), selection: $timelineMode) {
+                Text(tech ? LS("生成速率 / RTF") : LS("响应速度")).tag(PerformanceTimelineMode.pace)
+                Text(L("内存占用")).tag(PerformanceTimelineMode.memory)
             }
             .labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(maxWidth: 260, alignment: .leading)
             switch timelineMode {
@@ -596,7 +603,7 @@ private struct PerformanceTimelineSection: View {
                 }
                 .font(.caption2)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("压力标记：升高、严重、临界")
+                .accessibilityLabel(L("压力标记：升高、严重、临界"))
             }
         }
     }
@@ -609,19 +616,19 @@ private struct PerformanceBenchmarkSection: View {
     var body: some View {
         let records = benchmarkRecords
         if records.isEmpty {
-            Text("完成文字对话或实时通话后显示对比数据。")
+            Text(L("完成文字对话或实时通话后显示对比数据。"))
                 .font(.caption).foregroundStyle(theme.ink2)
         } else {
             let tech = store.isDeveloperMode
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 7) {
                 GridRow {
-                    Text("模型")
+                    Text(L("模型"))
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Text("用途")
+                    Text(L("用途"))
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Text("首字 · 首音")
-                    Text(tech ? "速度 · RTF" : "速度 · 实时倍数")
-                    Text("峰值内存").gridColumnAlignment(.trailing)
+                    Text(L("首字 · 首音"))
+                    Text(tech ? LS("速度 · RTF") : LS("速度 · 实时倍数"))
+                    Text(L("峰值内存")).gridColumnAlignment(.trailing)
                 }
                 .fontWeight(.medium).foregroundStyle(theme.ink2).accessibilityAddTraits(.isHeader)
                 ForEach(records) { record in
@@ -630,7 +637,7 @@ private struct PerformanceBenchmarkSection: View {
                         Text(record.modelName).fontWeight(.medium)
                         Text(record.family.roleTitle).foregroundStyle(theme.ink2)
                         pair(record.ttftMs.map(InstrumentText.ms), record.firstAudioMs.map(InstrumentText.ms))
-                        pair(record.tokensPerSec.map { tech ? InstrumentText.rate($0) : "\(InstrumentText.number($0, digits: 1)) 字/秒" },
+                        pair(record.tokensPerSec.map { tech ? InstrumentText.rate($0) : LS("\(InstrumentText.number($0, digits: 1)) 字/秒") },
                              record.rtf.map(InstrumentText.rtf))
                         Text(record.peakMemoryBytes.map(InstrumentText.gib) ?? "—").monospaced().monospacedDigit()
                     }

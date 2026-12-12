@@ -19,14 +19,28 @@ struct GeneralSettingsPage: View {
     }
 
     /// In-window app shortcuts, read-only; standard macOS ones (⌘V, ⌘,) are not repeated here.
-    private static let shortcuts: [(key: String, label: String)] = [
-        ("⌘N", "新建对话"),
-        ("⌘K", "手动选择模型"),
-        ("⌥⌘P", "诊断与性能")
-    ]
+    private var shortcuts: [(key: String, label: LocalizedStringResource)] {
+        [
+            ("⌘N", "新建对话"),
+            ("⌘K", "手动选择模型"),
+            ("⌥⌘P", "诊断与性能")
+        ]
+    }
 
     var body: some View {
         Form {
+            Section {
+                Picker("界面语言", selection: $prefs.appLanguage) {
+                    ForEach(AppInterfaceLanguage.allCases) { language in
+                        Text(language.nativeDisplayName).tag(language)
+                    }
+                }
+            } header: {
+                Text("语言")
+            } footer: {
+                Text("界面语言会立即生效，与模型的回答语言分开设置。")
+            }
+
             Section {
                 Toggle("在菜单栏保留图标", isOn: $prefs.keepInMenuBar)
                 Toggle("登录 Mac 时自动启动", isOn: Binding(get: { launchAtLogin }, set: setLaunchAtLogin))
@@ -58,11 +72,13 @@ struct GeneralSettingsPage: View {
                         HotKeyRecorderButton(center: hotKeys)
                     }
                 }
-                ForEach(Self.shortcuts, id: \.key) { item in
-                    LabeledContent(item.label) {
+                ForEach(shortcuts, id: \.key) { item in
+                    LabeledContent {
                         Text(item.key)
                             .font(.body.monospaced())
                             .foregroundStyle(.secondary)
+                    } label: {
+                        Text(item.label)
                     }
                 }
             } header: {
@@ -92,7 +108,7 @@ struct GeneralSettingsPage: View {
         do {
             if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
         } catch {
-            launchAtLoginError = "无法更改登录启动：\(error.localizedDescription)"
+            launchAtLoginError = AppLS("无法更改登录启动：\(error.localizedDescription)")
         }
         launchAtLogin = SMAppService.mainApp.status == .enabled
         prefs.launchAtLogin = launchAtLogin
@@ -110,13 +126,13 @@ struct AppearanceSettingsPage: View {
         Form {
             Section("外观与排版") {
                 Picker("外观", selection: $prefs.appearance) {
-                    ForEach(AppAppearance.allCases) { Text($0.label).tag($0) }
+                    ForEach(AppAppearance.allCases) { Text($0.localizedLabel).tag($0) }
                 }
                 .pickerStyle(.segmented)
 
                 Picker("回答正文字体", selection: $prefs.replyFont) {
                     ForEach(ReplyFont.allCases) { item in
-                        Text(item.label).tag(item)
+                        Text(item.localizedLabel).tag(item)
                     }
                 }
 

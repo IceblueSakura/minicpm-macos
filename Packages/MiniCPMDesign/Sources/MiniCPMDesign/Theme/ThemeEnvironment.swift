@@ -6,6 +6,14 @@ public enum AppAppearance: String, CaseIterable, Identifiable, Codable, Sendable
     case system, light, dark
     public var id: String { rawValue }
 
+    public var localizedLabel: LocalizedStringResource {
+        switch self {
+        case .system: L("跟随系统")
+        case .light: L("浅色")
+        case .dark: L("深色")
+        }
+    }
+
     public var label: String {
         switch self {
         case .system: "跟随系统"

@@ -41,7 +41,7 @@ bash scripts/sync-tokens.sh ../minicpm-design
 xcodebuild -project App/MiniCPM.xcodeproj -scheme MiniCPM -destination 'platform=macOS' analyze
 
 # 5. 构建并运行真实 Debug App（支持纯界面调试参数）
-#    -surface <id> · -accent-color <id> · -appearance <system|light|dark> · -companion <collapsed|expanded> · -perf · -onboarding
+#    -surface <id> · -accent-color <id> · -appearance <system|light|dark> · -app-language <system|zh-Hans|en> · -companion <collapsed|expanded> · -perf · -onboarding
 open ~/Library/Developer/Xcode/DerivedData/MiniCPM-*/Build/Products/Debug/MiniCPM.app --args -appearance dark
 
 # 6. UI 包测试（含 Preview 场景 fixture 断言）

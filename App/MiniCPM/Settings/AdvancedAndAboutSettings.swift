@@ -26,7 +26,7 @@ struct AboutSettingsPage: View {
                         Text("版本 \(versionString)")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
-                        Text("由 OpenBMB 模型驱动的纯端侧全天候 Mac 智能桌面伴侣。")
+                        Text("由 OpenBMB 模型驱动的全天候 Mac 桌面伴侣，内容全部在这台设备上处理。")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -79,7 +79,9 @@ struct AboutSettingsPage: View {
         .formStyle(.grouped)
     }
 
-    private func linkRow(_ title: String, destination: URL) -> some View {
-        Link(title, destination: destination)
+    private func linkRow(_ title: LocalizedStringResource, destination: URL) -> some View {
+        Link(destination: destination) {
+            Text(title)
+        }
     }
 }

@@ -28,6 +28,7 @@ struct LaunchArguments {
 @MainActor
 @Observable
 final class SettingsNavigationRouter {
+    var selectedPage: MacSettingsView.Page = .general
     var requestedPage: MacSettingsView.Page?
 }
 
@@ -99,13 +100,28 @@ final class AppPreferences {
     @ObservationIgnored private var surfaceFromLaunch = false
     @ObservationIgnored private var accentColorFromLaunch = false
     @ObservationIgnored private var appearanceFromLaunch = false
+    @ObservationIgnored private var appLanguageFromLaunch = false
     @ObservationIgnored private var modelAutoloadGate = ModelLaunchAutoloadGate()
 
     var surfaceID: String { didSet { if !surfaceFromLaunch { defaults?.set(surfaceID, forKey: Keys.surfaceID) } } }
     var accentID: String { didSet { if !accentColorFromLaunch { defaults?.set(accentID, forKey: Keys.accentID) } } }
     var appearance: AppAppearance { didSet { if !appearanceFromLaunch { defaults?.set(appearance.rawValue, forKey: Keys.appearance) } } }
     var keepInMenuBar: Bool { didSet { defaults?.set(keepInMenuBar, forKey: Keys.keepInMenuBar) } }
-    var appLanguage: String { didSet { defaults?.set(appLanguage, forKey: Keys.appLanguage) } }
+    var appLanguage: AppInterfaceLanguage {
+        didSet {
+            CoreL10n.setLocaleOverride(appLanguage.effectiveLocale)
+            guard !appLanguageFromLaunch else { return }
+            defaults?.set(appLanguage.rawValue, forKey: Keys.appLanguage)
+            if let defaults {
+                switch appLanguage {
+                case .system: defaults.removeObject(forKey: "AppleLanguages")
+                case .zhHans: defaults.set(["zh-Hans"], forKey: "AppleLanguages")
+                case .en: defaults.set(["en"], forKey: "AppleLanguages")
+                }
+            }
+        }
+    }
+    var effectiveLocale: Locale { appLanguage.effectiveLocale }
     var launchAtLogin: Bool { didSet { defaults?.set(launchAtLogin, forKey: Keys.launchAtLogin) } }
     var replyFont: ReplyFont { didSet { defaults?.set(replyFont.rawValue, forKey: Keys.replyFont) } }
     var customReplyFontName: String { didSet { defaults?.set(customReplyFontName, forKey: Keys.customReplyFontName) } }
@@ -189,7 +205,7 @@ final class AppPreferences {
     }
 
     var activePersonaTitle: String {
-        personaPresets.first { $0.id == selectedPersonaID }?.title ?? "日常伴侣"
+        personaPresets.first { $0.id == selectedPersonaID }?.title ?? AppLS("日常伴侣")
     }
 
     private var activePersonaIndex: Int? {
@@ -291,7 +307,18 @@ final class AppPreferences {
         }
 
         self.keepInMenuBar = savedKeep
-        self.appLanguage = defaults?.string(forKey: Keys.appLanguage) ?? "zh-Hans"
+        let initialLanguage: AppInterfaceLanguage
+        if let rawLang = launch.flagValue("-app-language") {
+            appLanguageFromLaunch = true
+            initialLanguage = AppInterfaceLanguage(persistedRawValue: rawLang)
+        } else if defaults == nil {
+            // Preview scenarios without an explicit `-app-language` flag default to the zh-Hans source locale.
+            initialLanguage = .zhHans
+        } else {
+            initialLanguage = AppInterfaceLanguage(persistedRawValue: defaults?.string(forKey: Keys.appLanguage))
+        }
+        self.appLanguage = initialLanguage
+        CoreL10n.setLocaleOverride(initialLanguage.effectiveLocale)
         self.launchAtLogin = defaults?.object(forKey: Keys.launchAtLogin) as? Bool ?? false
         self.replyFont = savedFont
         self.customReplyFontName = savedCustomFont
@@ -372,11 +399,12 @@ final class AppPreferences {
         surfaceFromLaunch = false
         accentColorFromLaunch = false
         appearanceFromLaunch = false
+        appLanguageFromLaunch = false
         surfaceID = SurfaceCatalog.defaultID
         accentID = ModelAccentCatalog.defaultID
         appearance = .system
         keepInMenuBar = true
-        appLanguage = "zh-Hans"
+        appLanguage = .system
         launchAtLogin = false
         replyFont = .system
         customReplyFontName = ""
@@ -669,10 +697,15 @@ struct MiniCPMApp: App {
                 settingsRouter: settingsRouter
             )
             .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance)
+            .environment(\.locale, prefs.effectiveLocale)
             .generationSwitchConfirmation(switchGuard)
             .environment(\.companionHotKey, hotKeys)
             .environment(\.modelDownloads, downloads)
             .task { await downloads.refreshKeptPartials() }
+            .onChange(of: prefs.appLanguage, initial: true) { _, next in
+                CoreL10n.setLocaleOverride(next.effectiveLocale)
+                syncCompanionTheme()
+            }
             .onChange(of: prefs.keepInMenuBar, initial: true) { _, keeps in
                 showsMenuBarItem = keeps
                 MiniCPMAppDelegate.keepsRunningInMenuBar = keeps
@@ -759,7 +792,10 @@ struct MiniCPMApp: App {
 
         Window("诊断与性能", id: "performance-monitor") {
             PerformanceMonitorView(store: store)
+                .id(prefs.appLanguage)
+                .navigationTitle(AppLS("诊断与性能"))
                 .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance)
+                .environment(\.locale, prefs.effectiveLocale)
         }
         .defaultSize(width: 860, height: 740)
         .defaultLaunchBehavior(.suppressed)
@@ -767,7 +803,10 @@ struct MiniCPMApp: App {
 
         Window("隐私脱敏", id: "local-redaction") {
             LocalRedactionStandaloneHost(isPinned: $redactionWindowPinned)
+                .id(prefs.appLanguage)
+                .navigationTitle(AppLS("隐私脱敏"))
                 .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance)
+                .environment(\.locale, prefs.effectiveLocale)
         }
         .windowLevel(redactionWindowPinned ? .floating : .normal)
         .defaultSize(width: 680, height: 560)
@@ -787,16 +826,20 @@ struct MiniCPMApp: App {
             .environment(\.companionHotKey, hotKeys)
             .environment(\.modelDownloads, downloads)
             .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance)
+            .environment(\.locale, prefs.effectiveLocale)
         }
 
         MenuBarExtra(isInserted: $showsMenuBarItem) {
             MacMenuBarView(store: store, companion: companion, prefs: prefs, workspace: workspace)
+                .id(prefs.appLanguage)
                 .environment(\.generationSwitchGuard, switchGuard)
                 .environment(\.companionHotKey, hotKeys)
                 .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance)
+                .environment(\.locale, prefs.effectiveLocale)
         } label: {
             SidelampMenuBarIcon(state: menuBarPresenceState)
                 .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance)
+                .environment(\.locale, prefs.effectiveLocale)
         }
         .menuBarExtraStyle(.window)
     }
@@ -846,7 +889,7 @@ private struct MiniCPMCommands: Commands {
         }
 
         CommandGroup(before: .sidebar) {
-            Button(companion.isVisible ? "隐藏伴侣浮条" : "显示伴侣浮条") {
+            Button(companion.isVisible ? AppLS("隐藏伴侣浮条") : AppLS("显示伴侣浮条")) {
                 companion.configure(
                     store: store,
                     prefs: prefs,

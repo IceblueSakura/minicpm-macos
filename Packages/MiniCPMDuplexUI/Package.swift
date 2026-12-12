@@ -25,6 +25,7 @@ let package = Package(
                 .product(name: "MiniCPMDesign", package: "MiniCPMDesign"),
                 .product(name: "MiniCPMDuplexCore", package: "MiniCPMDuplexCore"),
             ],
+            resources: [.process("Resources")],
             swiftSettings: swiftSettings
         ),
         .testTarget(

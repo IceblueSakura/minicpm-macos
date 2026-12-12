@@ -12,6 +12,7 @@ let swiftSettings: [SwiftSetting] = [
 
 let package = Package(
     name: "MiniCPMMacMedia",
+    defaultLocalization: "zh-Hans",
     platforms: [.macOS("27.0")],
     products: [
         .library(name: "MiniCPMMacMedia", targets: ["MiniCPMMacMedia"]),
@@ -25,6 +26,7 @@ let package = Package(
         .target(
             name: "MiniCPMMacMedia",
             dependencies: ["DefaultOutputListener", .product(name: "MiniCPMDuplexCore", package: "MiniCPMDuplexCore")],
+            resources: [.process("Resources")],
             swiftSettings: swiftSettings
         ),
         .executableTarget(

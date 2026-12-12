@@ -305,9 +305,9 @@ final class MacSystemLifecycleMonitor {
             return name
         }
         switch info.kind {
-        case .communicationCall: return "系统通话"
-        case .meetingApp: return "会议软件"
-        case .externalMicrophoneCapture: return "其他音频应用"
+        case .communicationCall: return AppLS("系统通话")
+        case .meetingApp: return AppLS("会议软件")
+        case .externalMicrophoneCapture: return AppLS("其他音频应用")
         }
     }
 

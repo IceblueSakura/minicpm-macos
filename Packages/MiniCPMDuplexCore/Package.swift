@@ -12,10 +12,15 @@ let swiftSettings: [SwiftSetting] = [
 
 let package = Package(
     name: "MiniCPMDuplexCore",
+    defaultLocalization: "zh-Hans",
     platforms: [.macOS("27.0")],
     products: [.library(name: "MiniCPMDuplexCore", targets: ["MiniCPMDuplexCore"])],
     targets: [
-        .target(name: "MiniCPMDuplexCore", swiftSettings: swiftSettings),
+        .target(
+            name: "MiniCPMDuplexCore",
+            resources: [.process("Resources")],
+            swiftSettings: swiftSettings
+        ),
         .testTarget(
             name: "MiniCPMDuplexCoreTests",
             dependencies: ["MiniCPMDuplexCore"],

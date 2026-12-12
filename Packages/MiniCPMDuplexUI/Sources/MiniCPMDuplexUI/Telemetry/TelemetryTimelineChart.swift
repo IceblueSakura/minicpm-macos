@@ -10,9 +10,9 @@ struct TelemetryTimelineChart: View {
 
         func title(isDeveloperMode: Bool) -> String {
             switch self {
-            case .rtf: isDeveloperMode ? "实时率（RTF）" : "实时响应倍数"
-            case .throughput: isDeveloperMode ? "生成速率（tok/s）" : "文字生成速度"
-            case .memory: isDeveloperMode ? "推理进程足迹（GiB）" : "实际内存占用（GiB）"
+            case .rtf: isDeveloperMode ? LS("实时率（RTF）") : LS("实时响应倍数")
+            case .throughput: isDeveloperMode ? LS("生成速率（tok/s）") : LS("文字生成速度")
+            case .memory: isDeveloperMode ? LS("推理进程足迹（GiB）") : LS("实际内存占用（GiB）")
             }
         }
 
@@ -28,7 +28,7 @@ struct TelemetryTimelineChart: View {
             switch self {
             case .rtf: "\(InstrumentText.number(value, digits: 2))×"
             case .throughput:
-                isDeveloperMode ? "\(InstrumentText.number(value, digits: 1)) tok/s" : "\(InstrumentText.number(value, digits: 1)) 字/秒"
+                isDeveloperMode ? "\(InstrumentText.number(value, digits: 1)) tok/s" : LS("\(InstrumentText.number(value, digits: 1)) 字/秒")
             case .memory: "\(InstrumentText.number(value, digits: 2)) GiB"
             }
         }
@@ -65,7 +65,7 @@ struct TelemetryTimelineChart: View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title).font(.caption.weight(.medium)).foregroundStyle(theme.ink2)
             if analysis.samples.isEmpty {
-                Text("暂无样本").font(.caption).foregroundStyle(theme.ink2)
+                Text(L("暂无样本")).font(.caption).foregroundStyle(theme.ink2)
             } else {
                 plot(title: title, analysis: analysis, selected: selected)
                 HStack(spacing: 6) {
@@ -78,7 +78,7 @@ struct TelemetryTimelineChart: View {
                             Text(selected.pressure.instrumentLabel).foregroundStyle(selected.pressure.instrumentColor(theme))
                         }
                     } else {
-                        Text(metric == .rtf ? "虚线 = 1.0× · 悬停查看数值" : "悬停查看数值")
+                        Text(metric == .rtf ? LS("虚线 = 1.0× · 悬停查看数值") : LS("悬停查看数值"))
                     }
                 }
                 .font(.caption2.monospaced()).monospacedDigit().foregroundStyle(theme.ink2)
@@ -91,31 +91,31 @@ struct TelemetryTimelineChart: View {
         let color = metric == .rtf ? theme.jade : metric == .throughput ? theme.chartBlue : theme.chartSlate
         return Chart {
             ForEach(analysis.samples) { sample in
-                AreaMark(x: .value("时间", sample.point.timestamp), y: .value(title, sample.value),
-                         series: .value("连续区间", sample.series), stacking: .unstacked)
+                AreaMark(x: .value(LS("时间"), sample.point.timestamp), y: .value(title, sample.value),
+                         series: .value(LS("连续区间"), sample.series), stacking: .unstacked)
                     .foregroundStyle(color.opacity(0.13))
-                LineMark(x: .value("时间", sample.point.timestamp), y: .value(title, sample.value),
-                         series: .value("连续区间", sample.series))
+                LineMark(x: .value(LS("时间"), sample.point.timestamp), y: .value(title, sample.value),
+                         series: .value(LS("连续区间"), sample.series))
                     .lineStyle(StrokeStyle(lineWidth: 1.5)).foregroundStyle(color)
                 if analysis.seriesCounts[sample.series] == 1 || selected?.id == sample.id {
-                    PointMark(x: .value("时间", sample.point.timestamp), y: .value(title, sample.value))
+                    PointMark(x: .value(LS("时间"), sample.point.timestamp), y: .value(title, sample.value))
                         .symbolSize(20).foregroundStyle(color)
                 }
             }
             if metric == .rtf {
-                RuleMark(y: .value("实时基线", 1.0)).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                RuleMark(y: .value(LS("实时基线"), 1.0)).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
                     .foregroundStyle(theme.ink3)
             }
             if showsPressure {
                 ForEach(analysis.pressureTransitions) { point in
-                    RuleMark(x: .value("压力变化", point.timestamp))
+                    RuleMark(x: .value(LS("压力变化"), point.timestamp))
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 3]))
                         .foregroundStyle(point.pressure.instrumentColor(theme))
-                        .accessibilityLabel("压力\(point.pressure.instrumentLabel)")
+                        .accessibilityLabel(L("压力\(point.pressure.instrumentLabel)"))
                 }
             }
             if let selected {
-                RuleMark(x: .value("探针", selected.timestamp)).foregroundStyle(theme.ink3)
+                RuleMark(x: .value(LS("探针"), selected.timestamp)).foregroundStyle(theme.ink3)
             }
         }
         .chartXScale(domain: analysis.timeDomain)

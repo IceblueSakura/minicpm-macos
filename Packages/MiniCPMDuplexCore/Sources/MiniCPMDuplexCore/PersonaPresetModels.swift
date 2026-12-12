@@ -15,18 +15,20 @@ public struct AttentionNoteTemplate: Identifiable, Sendable, Equatable {
     }
 
     /// Default templates defined in `live-session.md` §1 and `copy-i18n.md`.
-    public static let defaults: [AttentionNoteTemplate] = [
-        AttentionNoteTemplate(
-            id: "sedentary-fatigue",
-            label: "久坐与疲惫",
-            text: "连续坐了很久或看起来很疲惫时，提醒我休息。"
-        ),
-        AttentionNoteTemplate(
-            id: "gestures-and-objects",
-            label: "手势与实物",
-            text: "我对着镜头比划或举起东西时，直接回应。"
-        )
-    ]
+    public static var defaults: [AttentionNoteTemplate] {
+        [
+            AttentionNoteTemplate(
+                id: "sedentary-fatigue",
+                label: CoreL10n.string("久坐与疲惫"),
+                text: CoreL10n.string("连续坐了很久或看起来很疲惫时，提醒我休息。")
+            ),
+            AttentionNoteTemplate(
+                id: "gestures-and-objects",
+                label: CoreL10n.string("手势与实物"),
+                text: CoreL10n.string("我对着镜头比划或举起东西时，直接回应。")
+            )
+        ]
+    }
 
     public static var defaultTexts: [String] {
         defaults.map(\.text)

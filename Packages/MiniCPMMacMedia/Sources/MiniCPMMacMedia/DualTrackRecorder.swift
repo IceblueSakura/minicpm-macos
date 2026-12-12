@@ -10,8 +10,8 @@ public enum RecordingStorageError: LocalizedError, Sendable, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .invalidFilename: "录音文件路径无效，已拒绝访问。"
-        case .invalidPCM: "录音 PCM 数据不完整或格式无效。"
+        case .invalidFilename: MediaL10n.string("录音文件路径无效，已拒绝访问。")
+        case .invalidPCM: MediaL10n.string("录音 PCM 数据不完整或格式无效。")
         }
     }
 }

@@ -23,10 +23,10 @@ struct PrivacyAndSecuritySettingsPage: View {
 
         var label: String {
             switch self {
-            case .granted: "已授权"
-            case .notRequested: "未申请"
-            case .denied: "未授权"
-            case .unavailable: "暂未开放"
+            case .granted: AppLS("已授权")
+            case .notRequested: AppLS("未申请")
+            case .denied: AppLS("未授权")
+            case .unavailable: AppLS("暂未开放")
             }
         }
     }
@@ -72,16 +72,16 @@ struct PrivacyAndSecuritySettingsPage: View {
 
     private var trustHeadline: String {
         if prefs.offlineMode {
-            return "离线模式已开启，已阻断联网"
+            return AppLS("离线模式已开启，已阻断联网")
         }
-        return "只在这台 Mac 上处理，内容不会离开"
+        return AppLS("只在这台 Mac 上处理，内容不会离开")
     }
 
     private var trustSubtitle: String {
         if prefs.offlineMode {
-            return "对话、语音和画面理解都在这台 Mac 上完成，已阻断全部外部网络与 iCloud 同步。"
+            return AppLS("对话、语音和画面理解都在这台 Mac 上完成，已阻断全部外部网络与 iCloud 同步。")
         }
-        return "对话、语音和画面理解都在这台 Mac 上完成，不会上传服务器。"
+        return AppLS("对话、语音和画面理解都在这台 Mac 上完成，不会上传服务器。")
     }
 
     private var trustSymbol: String {
@@ -114,12 +114,12 @@ struct PrivacyAndSecuritySettingsPage: View {
 
             Section {
                 LabeledContent("持续倾听背景音频") {
-                    Text("纯内存处理 · 默认零落盘")
+                    Text("仅在内存中处理，默认不保存录音")
                         .font(.caption)
                         .foregroundStyle(theme.jade)
                 }
 
-                Toggle("24 小时纯文本回顾（默认关闭）", isOn: Binding(
+                Toggle("24 小时文字回顾（默认关闭）", isOn: Binding(
                     get: { prefs.ambient24hTextRecall },
                     set: { next in
                         prefs.ambient24hTextRecall = next
@@ -146,9 +146,9 @@ struct PrivacyAndSecuritySettingsPage: View {
                     }
                 }
             } header: {
-                Text("持续倾听纯内存保障")
+                Text("持续倾听隐私保障")
             } footer: {
-                Text("持续倾听模式下麦克风流仅驻留内存，默认绝不写盘保存原始背景录音，只按需沉淀有效对话、提醒与主动捕获画面。可选开启「24 小时纯文本回顾」后仅记录纯文本摘录，满 24 小时自动焚毁，关闭即刻清空，临时对话严格隔离（I5）。")
+                Text("持续倾听仅在内存中处理声音，默认不保存原始背景录音，只保留真正对话、提醒与主动截取的画面。开启「24 小时文字回顾」后仅保留纯文本摘要，满 24 小时自动清除，关闭后立即清空，临时对话不参与记录。")
             }
 
             Section {
@@ -162,9 +162,9 @@ struct PrivacyAndSecuritySettingsPage: View {
                     Text("暂未开放").font(.caption).foregroundStyle(.secondary)
                 }
             } header: {
-                Text("主动通话三轨录音留存与锁定")
+                Text("实时会话三轨录音留存与锁定")
             } footer: {
-                Text("三路开关仅作用于普通会话的主动发起的实时会话（默认全开），可在回放卡中按留存音轨回听。持续倾听背景模式与临时对话（I5）会物理旁路全部落盘写入器，绝不创建录音文件。")
+                Text("三路开关仅适用于普通对话中主动发起的实时会话（默认全开），可在回放卡中按保留的音轨回听。持续倾听背景监听与临时对话不会创建任何录音文件。")
             }
 
             Section {
@@ -192,7 +192,7 @@ struct PrivacyAndSecuritySettingsPage: View {
             } header: {
                 Text("审计")
             } footer: {
-                Text("推理与记忆始终只在这台 Mac 上进行。联网记录只列出真正发出的请求（如模型下载），被离线模式阻断或取消的请求不会出现。")
+                Text("对话与记忆始终只在这台 Mac 上处理。联网记录只列出真正发出的请求（如模型下载），被离线模式阻断或取消的请求不会出现。")
             }
         }
         .formStyle(.grouped)
@@ -216,8 +216,8 @@ struct PrivacyAndSecuritySettingsPage: View {
     }
 
     private func permissionRow(
-        title: String,
-        detail: String,
+        title: LocalizedStringResource,
+        detail: LocalizedStringResource,
         status: PermissionBadge,
         anchor: String,
         previewKind: PermissionPrePromptSheet.PermissionKind?
@@ -309,13 +309,13 @@ private struct NetworkLogList: View {
             }
         } label: {
             LabeledContent("联网记录") {
-                Text(log.entries.isEmpty ? "无" : "\(log.entries.count) 项")
+                Text(log.entries.isEmpty ? AppLS("无") : AppLS("\(log.entries.count) 项"))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
     }
 
     private func title(_ entry: NetworkLogEntry) -> String {
-        ModelCatalog.all.first { $0.id == entry.subject }.map { "下载 \($0.displayName)" } ?? entry.subject
+        ModelCatalog.all.first { $0.id == entry.subject }.map { AppLS("下载 \($0.displayName)") } ?? entry.subject
     }
 }

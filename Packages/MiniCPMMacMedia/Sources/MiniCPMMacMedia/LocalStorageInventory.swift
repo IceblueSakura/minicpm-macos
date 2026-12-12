@@ -33,7 +33,7 @@ public enum LocalStorageInventory {
         case unreadableConversationMetadata
 
         public var errorDescription: String? {
-            "部分对话资料不可读取，无法确认哪些旧录音仍被引用，因此未删除任何文件。"
+            MediaL10n.string("部分对话资料不可读取，无法确认哪些旧录音仍被引用，因此未删除任何文件。")
         }
     }
 

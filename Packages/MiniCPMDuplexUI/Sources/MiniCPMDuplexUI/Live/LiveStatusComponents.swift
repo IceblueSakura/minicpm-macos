@@ -9,9 +9,9 @@ struct LiveTurnBadge: View {
     var showsCaptureDot: Bool = true
 
     private var statusWord: String {
-        if !store.isLiveNonEnded { return "未在通话" }
+        if !store.isLiveNonEnded { return LS("未在通话") }
         if store.turnState == .listening && !store.micOn && !store.visionChannel.isSendingFrames {
-            return "麦克风已关闭"
+            return LS("麦克风已关闭")
         }
         return RuntimeCopy.turnStatus(store.turnState)
     }
@@ -44,13 +44,13 @@ struct LiveTurnBadge: View {
             StatusDot(turnLightColor)
             Text(statusWord).font(.caption.weight(.medium)).foregroundStyle(.primary)
             if showsConversationMarker {
-                Text("对话中")
+                Text(L("对话中"))
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(theme.jade)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1)
                     .background(theme.jadeSoft.opacity(0.8), in: .capsule)
-                    .help("这段时间内接着说不用叫它")
+                    .help(L("这段时间内接着说不用叫它"))
                     .transition(.opacity)
             }
             if store.isLiveNonEnded {
@@ -108,21 +108,21 @@ struct LivePresenceStage: View {
     }
 
     private var headline: String {
-        if store.lifecycle == .paused { return "已暂停" }
-        if isMicOff { return isPushToListen ? "按住说话" : "麦克风已关闭" }
+        if store.lifecycle == .paused { return LS("已暂停") }
+        if isMicOff { return isPushToListen ? LS("按住说话") : LS("麦克风已关闭") }
         return RuntimeCopy.turnStatus(store.turnState)
     }
 
     private var hint: String? {
         if store.lifecycle == .paused { return nil } // The pause banner in the control bar explains why.
         if isMicOff {
-            return isPushToListen ? "按住按钮或快捷键时聆听，松开后回应。" : "点击麦克风图标恢复，也可用「打字」补充。"
+            return isPushToListen ? LS("按住按钮或快捷键时聆听，松开后回应。") : LS("点击麦克风图标恢复，也可用「打字」补充。")
         }
         return switch store.turnState {
-        case .listening: isPushToListen ? "松开后自动回应。" : "说完后自动回应，可随时打断。"
-        case .responding: isPushToListen ? nil : "可直接开口打断。"
-        case .forceListen: "说完后再回应。"
-        case .away: "回到桌前会自动恢复，到点提醒改走系统通知。"
+        case .listening: isPushToListen ? LS("松开后自动回应。") : LS("说完后自动回应，可随时打断。")
+        case .responding: isPushToListen ? nil : LS("可直接开口打断。")
+        case .forceListen: LS("说完后再回应。")
+        case .away: LS("回到桌前会自动恢复，到点提醒改走系统通知。")
         default: nil
         }
     }
@@ -180,24 +180,24 @@ struct LivePauseBanner: View {
     private var message: String {
         switch store.pauseReason {
         case .headphoneUnplugged:
-            "耳机断开了，已暂停。回答不会突然外放，确认后再继续。"
+            LS("耳机断开了，已暂停。回答不会突然外放，确认后再继续。")
         case .thermalCritical:
-            "设备太热，已暂停。等它降温后再继续。"
+            LS("设备太热，已暂停。等它降温后再继续。")
         case .lowBattery:
-            "电量快用完了，已暂停。接上电源后可点继续。"
+            LS("电量快用完了，已暂停。接上电源后可点继续。")
         case .screenLocked:
-            "屏幕锁定了，已暂停。点继续恢复通话。"
+            LS("屏幕锁定了，已暂停。点继续恢复通话。")
         case .idleTimeout:
-            "很久没听到声音，已暂停。点继续后才会重新开始。"
+            LS("很久没听到声音，已暂停。点继续后才会重新开始。")
         case .appInterrupted:
-            "实时通话已中断并暂停，点继续恢复。"
+            LS("实时通话已中断并暂停，点继续恢复。")
         case .userPaused, nil:
-            "实时通话已暂停，点继续恢复。"
+            LS("实时通话已暂停，点继续恢复。")
         }
     }
 
     private var actionTitle: String {
-        store.pauseReason == .headphoneUnplugged ? "外放继续" : "继续"
+        store.pauseReason == .headphoneUnplugged ? LS("外放继续") : LS("继续")
     }
 
     var body: some View {
@@ -208,7 +208,7 @@ struct LivePauseBanner: View {
                 .foregroundStyle(compact ? AnyShapeStyle(.secondary) : AnyShapeStyle(theme.ink))
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 6)
-            Button(isResuming ? "正在恢复…" : actionTitle) {
+            Button(isResuming ? LS("正在恢复…") : actionTitle) {
                 guard !isResuming else { return }
                 isResuming = true
                 Task {

@@ -12,9 +12,9 @@ enum MacDesktopActions {
 
         var errorDescription: String? {
             switch self {
-            case .invalidImage: "无法读取或转换这张图片。"
-            case .invalidVoiceFile: "无法读取参考音色，请选择可读取的 WAV 文件。"
-            case .temporaryVoiceCache: "临时对话下无法保存自定义音色，请先切换到普通对话。"
+            case .invalidImage: AppLS("无法读取或转换这张图片。")
+            case .invalidVoiceFile: AppLS("无法读取参考音色，请选择可读取的 WAV 文件。")
+            case .temporaryVoiceCache: AppLS("临时对话下无法保存自定义音色，请先切换到普通对话。")
             }
         }
     }
@@ -26,7 +26,7 @@ enum MacDesktopActions {
 
     @MainActor
     static func chooseHDImageFrame() async throws -> Data {
-        let url = try await chooseFile(title: "选取高清图片", allowedContentTypes: [.png, .jpeg])
+        let url = try await chooseFile(title: AppLS("选取高清图片"), allowedContentTypes: [.png, .jpeg])
         defer { url.stopAccessingSecurityScopedResource() }
         try Task.checkCancellation()
         return try await loadHDImage(url)
@@ -77,7 +77,7 @@ enum MacDesktopActions {
     static func pickVoiceFile(store: DuplexSessionStore) async throws {
         guard store.canModifyLoadedModel else { throw StoreActionRejection.invalidState }
         guard !store.isTemporary else { throw ActionError.temporaryVoiceCache }
-        let url = try await chooseFile(title: "选择参考音色 WAV", allowedContentTypes: [.wav])
+        let url = try await chooseFile(title: AppLS("选择参考音色 WAV"), allowedContentTypes: [.wav])
         defer { url.stopAccessingSecurityScopedResource() }
         let displayName = url.deletingPathExtension().lastPathComponent
         guard !store.isTemporary else { throw ActionError.temporaryVoiceCache }
@@ -90,7 +90,7 @@ enum MacDesktopActions {
         guard let bundled = Bundle.main.url(forResource: "default_ref_audio", withExtension: "wav") else {
             throw OmniDuplexAdapter.AdapterError.missingReferenceAudio
         }
-        try await store.setVoiceProfile(VoiceProfileRequest(displayName: "默认参考音色", referenceAudioURL: bundled))
+        try await store.setVoiceProfile(VoiceProfileRequest(displayName: AppLS("默认参考音色"), referenceAudioURL: bundled))
     }
 
     private static func cacheVoiceFile(_ url: URL, named displayName: String) throws -> URL {
@@ -123,8 +123,8 @@ enum MacDesktopActions {
     @MainActor
     static func pickModelDirectory(store: DuplexSessionStore, savedStore: SavedModelDirectoryStore? = nil) async -> String? {
         let panel = NSOpenPanel()
-        panel.title = "选择本地模型目录或 GGUF 文件"
-        panel.prompt = "导入"
+        panel.title = AppLS("选择本地模型目录或 GGUF 文件")
+        panel.prompt = AppLS("导入")
         panel.canChooseDirectories = true
         panel.canChooseFiles = true
         if let ggufType = UTType(filenameExtension: "gguf") {
@@ -136,7 +136,7 @@ enum MacDesktopActions {
         guard response == .OK, let selectedURL = panel.url else { return nil }
         guard let importRuntime = store.runtime as? any ModelImportRuntime else {
             selectedURL.stopAccessingSecurityScopedResource()
-            return "当前版本暂不支持导入此模型。"
+            return AppLS("当前版本暂不支持导入此模型。")
         }
 
         let importKind: LocalModelImportValidation
@@ -232,7 +232,7 @@ enum MacDesktopActions {
     @MainActor
     static func loadSavedDirectory(store: DuplexSessionStore, savedStore: SavedModelDirectoryStore) async -> String? {
         guard let importRuntime = store.runtime as? any ModelImportRuntime else {
-            return "当前版本暂不支持载入已保存目录。"
+            return AppLS("当前版本暂不支持载入已保存目录。")
         }
         if store.selectedModel.id != ModelCatalog.omni45.id {
             do {
@@ -279,7 +279,7 @@ enum MacDesktopActions {
         savedStore: SavedModelDirectoryStore
     ) async -> String? {
         guard let importRuntime = store.runtime as? any ModelImportRuntime, profile.family != .omniDuplex else {
-            return "当前版本暂不支持载入此专才模型。"
+            return AppLS("当前版本暂不支持载入此专才模型。")
         }
         do {
             let location = try savedStore.resolveSpecialistLocation(for: profile.id)
@@ -302,7 +302,7 @@ enum MacDesktopActions {
         if store.selectedModel.family != .omniDuplex {
             let target = store.selectedModel
             guard let importRuntime = store.runtime as? any ModelImportRuntime else {
-                return "当前版本暂不支持重载此专才模型。"
+                return AppLS("当前版本暂不支持重载此专才模型。")
             }
             let location: TurnBasedSpecialistAdapter.SpecialistWeightLocation
             if let resolved = importRuntime.resolveSpecialistWeights(for: target) {
@@ -365,8 +365,8 @@ enum MacDesktopActions {
     @MainActor
     static func loadManagedModel(_ profile: ModelProfile, store: DuplexSessionStore) async -> String? {
         guard let importRuntime = store.runtime as? any ModelImportRuntime,
-              !store.residentModelIDs.contains(profile.id) else { return "当前无法载入此模型。" }
-        guard let directory = managedModelDirectory(for: profile) else { return "找不到已下载的模型文件夹，请重新选择。" }
+              !store.residentModelIDs.contains(profile.id) else { return AppLS("当前无法载入此模型。") }
+        guard let directory = managedModelDirectory(for: profile) else { return AppLS("找不到已下载的模型文件夹，请重新选择。") }
         do {
             if profile.id == ModelCatalog.omni45.id {
                 let validated = try importRuntime.validateOmniModelDirectory(directory)
@@ -379,7 +379,7 @@ enum MacDesktopActions {
                 return nil
             }
             guard let location = TurnBasedSpecialistAdapter.discoverWeights(in: directory, for: profile) else {
-                return "托管目录中未找到 \(profile.displayName) 的完整模型文件。"
+                return AppLS("托管目录中未找到 \(profile.displayName) 的完整模型文件。")
             }
             importRuntime.registerSpecialistWeights(.init(
                 profile: profile,

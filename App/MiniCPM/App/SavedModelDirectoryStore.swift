@@ -23,8 +23,8 @@ enum SavedModelDirectoryError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .missingSavedDirectory: "尚未保存上次使用的模型目录，请重新选择模型文件夹。"
-        case .staleBookmark: "上次保存的模型目录权限已失效，请重新选择模型文件夹。"
+        case .missingSavedDirectory: AppLS("尚未保存上次使用的模型目录，请重新选择模型文件夹。")
+        case .staleBookmark: AppLS("上次保存的模型目录权限已失效，请重新选择模型文件夹。")
         }
     }
 }
