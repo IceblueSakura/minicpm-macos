@@ -433,6 +433,8 @@ struct MiniCPMApp: App {
     @State private var companion = MacCompanionPanelController()
     @State private var lifecycleMonitor = MacSystemLifecycleMonitor()
     @State private var settingsRouter = SettingsNavigationRouter()
+    @State private var switchGuard: GenerationSwitchGuard
+    @State private var hotKeys: GlobalHotKeyCenter
     @State private var showsMenuBarItem = true
     @State private var redactionWindowPinned = true
 
@@ -585,6 +587,12 @@ struct MiniCPMApp: App {
         }
         _workspace = State(initialValue: createdWorkspace)
         _store = State(initialValue: createdStore)
+        _switchGuard = State(initialValue: GenerationSwitchGuard(
+            store: createdStore, defaults: isPreviewScenario ? nil : .standard
+        ))
+        let initialHotKeys = GlobalHotKeyCenter(defaults: isPreviewScenario ? nil : .standard)
+        initialHotKeys.onPress = { [weak initialCompanion] in initialCompanion?.toggle() }
+        _hotKeys = State(initialValue: initialHotKeys)
     }
 
     private var menuBarPresenceState: SidelampMenuBarIcon.PresenceState {
@@ -614,6 +622,8 @@ struct MiniCPMApp: App {
                 settingsRouter: settingsRouter
             )
             .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance)
+            .generationSwitchConfirmation(switchGuard)
+            .environment(\.companionHotKey, hotKeys)
             .onChange(of: prefs.keepInMenuBar, initial: true) { _, keeps in
                 showsMenuBarItem = keeps
                 MiniCPMAppDelegate.keepsRunningInMenuBar = keeps
@@ -690,7 +700,12 @@ struct MiniCPMApp: App {
         .defaultSize(width: 1200, height: 780)
         .defaultLaunchBehavior(.presented)
         .restorationBehavior(.disabled)
-        .commands { MiniCPMCommands(companion: companion, store: store, prefs: prefs, workspace: workspace) }
+        .commands {
+            MiniCPMCommands(
+                companion: companion, store: store, prefs: prefs, workspace: workspace,
+                switchGuard: switchGuard, hotKeys: hotKeys
+            )
+        }
 
         Window("诊断与性能", id: "performance-monitor") {
             PerformanceMonitorView(store: store)
@@ -719,11 +734,14 @@ struct MiniCPMApp: App {
                 workspace: workspace,
                 settingsRouter: settingsRouter
             )
+            .environment(\.companionHotKey, hotKeys)
             .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance)
         }
 
         MenuBarExtra(isInserted: $showsMenuBarItem) {
             MacMenuBarView(store: store, companion: companion, prefs: prefs, workspace: workspace)
+                .environment(\.generationSwitchGuard, switchGuard)
+                .environment(\.companionHotKey, hotKeys)
                 .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance)
         } label: {
             SidelampMenuBarIcon(state: menuBarPresenceState)
@@ -761,16 +779,19 @@ private struct MiniCPMCommands: Commands {
     let store: DuplexSessionStore
     let prefs: AppPreferences
     let workspace: MacWorkspaceController
+    let switchGuard: GenerationSwitchGuard
+    let hotKeys: GlobalHotKeyCenter
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
             Button("新建对话") {
-                try? store.createNewConversation(
-                    isTemporary: prefs.defaultTemporary && !store.isLiveNonEnded
-                )
+                switchGuard.perform {
+                    try? store.createNewConversation(
+                        isTemporary: prefs.defaultTemporary && !store.isLiveNonEnded
+                    )
+                }
             }
             .keyboardShortcut("n", modifiers: .command)
-            .disabled(store.isGeneratingTurn)
         }
 
         CommandGroup(before: .sidebar) {
@@ -786,7 +807,8 @@ private struct MiniCPMCommands: Commands {
                 )
                 companion.toggle()
             }
-            .keyboardShortcut("l", modifiers: [.command, .shift])
+            // Mirrors the global hotkey so the menu shows it; the Carbon registration handles the press.
+            .keyboardShortcut(hotKeys.combo.keyboardShortcut)
 
             Button("诊断与性能") {
                 openWindow(id: "performance-monitor")

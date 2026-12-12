@@ -8,6 +8,8 @@ struct MacMenuBarView: View {
     @Environment(\.minicpmTheme) private var theme
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.generationSwitchGuard) private var switchGuard
+    @Environment(\.companionHotKey) private var hotKeys
     let store: DuplexSessionStore
     let companion: MacCompanionPanelController
     let prefs: AppPreferences
@@ -37,6 +39,10 @@ struct MacMenuBarView: View {
         let mib = Double(bytes) / (1024 * 1024)
         let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...1))
         return mib >= 1024 ? "\((mib / 1024).formatted(format)) GiB" : "\(mib.formatted(format)) MiB"
+    }
+
+    private func navigate(_ action: @escaping @MainActor () -> Void) {
+        if let switchGuard { switchGuard.perform(action) } else { action() }
     }
 
     var body: some View {
@@ -94,7 +100,7 @@ struct MacMenuBarView: View {
                 row(
                     LocalizedStringKey(companion.isVisible ? "隐藏伴侣浮条" : "显示伴侣浮条"),
                     systemImage: "capsule",
-                    shortcut: "⇧⌘L"
+                    shortcut: hotKeys?.combo.displayString
                 ) {
                     configureCompanion()
                     companion.toggle()
@@ -105,16 +111,16 @@ struct MacMenuBarView: View {
                 }
 
                 row("新建对话", systemImage: "square.and.pencil", shortcut: "⌘N") {
-                    try? store.createNewConversation(isTemporary: prefs.defaultTemporary && !store.isLiveNonEnded)
+                    // The stop-and-switch confirmation shows on the main window, so open it first.
                     openMainWindow()
+                    navigate { try? store.createNewConversation(isTemporary: prefs.defaultTemporary && !store.isLiveNonEnded) }
                 }
-                .disabled(store.isGeneratingTurn)
 
                 row("新建临时对话", systemImage: "eye.slash") {
-                    try? store.createNewConversation(isTemporary: true)
                     openMainWindow()
+                    navigate { try? store.createNewConversation(isTemporary: true) }
                 }
-                .disabled(store.isGeneratingTurn || store.isLiveNonEnded)
+                .disabled(store.isLiveNonEnded)
 
                 row("隐私脱敏", systemImage: "checkmark.shield") {
                     openWindow(id: "local-redaction")

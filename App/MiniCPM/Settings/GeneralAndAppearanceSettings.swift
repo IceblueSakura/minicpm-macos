@@ -6,14 +6,20 @@ import ServiceManagement
 import SwiftUI
 
 struct GeneralSettingsPage: View {
+    @Environment(\.minicpmTheme) private var theme
     @Bindable var prefs: AppPreferences
     @Bindable var store: DuplexSessionStore
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var launchAtLoginError: String?
+    @AppStorage(GenerationSwitchGuard.skipConfirmationKey) private var skipsStopGenerationConfirmation = false
+    @Environment(\.companionHotKey) private var hotKeys
 
-    /// App-specific shortcuts only; standard macOS ones (⌘V, ⌘,) are not repeated here.
+    private var companionKeys: String {
+        (hotKeys?.combo ?? .companionDefault).displayString
+    }
+
+    /// In-window app shortcuts, read-only; standard macOS ones (⌘V, ⌘,) are not repeated here.
     private static let shortcuts: [(key: String, label: String)] = [
-        ("⇧⌘L", "显示或隐藏伴侣浮条（全局）"),
         ("⌘N", "新建对话"),
         ("⌘K", "手动选择模型"),
         ("⌥⌘P", "诊断与性能")
@@ -30,13 +36,17 @@ struct GeneralSettingsPage: View {
                 if let launchAtLoginError {
                     Text(launchAtLoginError)
                 } else {
-                    Text("关闭主窗口后 Sidelamp 仍留在菜单栏保持在场与提醒，随时按 ⇧⌘L 或点击菜单栏图标继续。")
+                    Text("关闭主窗口后 Sidelamp 仍留在菜单栏保持在场与提醒，随时按 \(companionKeys) 或点击菜单栏图标继续。")
                 }
             }
 
             Section {
                 Toggle("显示技术信息", isOn: $store.showsTechInfo)
                 Toggle("对话容量圆环", isOn: $prefs.showsContextRing)
+                Toggle("切换对话前确认停止生成", isOn: Binding(
+                    get: { !skipsStopGenerationConfirmation },
+                    set: { skipsStopGenerationConfirmation = !$0 }
+                ))
             } header: {
                 Text("界面提示")
             } footer: {
@@ -44,6 +54,11 @@ struct GeneralSettingsPage: View {
             }
 
             Section {
+                if let hotKeys {
+                    LabeledContent("显示或隐藏伴侣浮条（全局）") {
+                        HotKeyRecorderButton(center: hotKeys)
+                    }
+                }
                 ForEach(Self.shortcuts, id: \.key) { item in
                     LabeledContent(item.label) {
                         Text(item.key)
@@ -54,7 +69,11 @@ struct GeneralSettingsPage: View {
             } header: {
                 Text("快捷键")
             } footer: {
-                Text("为避免与常用工具冲突，全局仅默认绑定 ⇧⌘L。")
+                if let error = hotKeys?.registrationError {
+                    Text(error).foregroundStyle(theme.amber)
+                } else {
+                    Text("全局只绑定这一组快捷键，点按可改；其余为窗口内快捷键。")
+                }
             }
         }
         .formStyle(.grouped)

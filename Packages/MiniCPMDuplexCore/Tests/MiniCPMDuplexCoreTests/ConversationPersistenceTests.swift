@@ -137,6 +137,30 @@ struct ConversationPersistenceTests {
         #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("\(corruptID.uuidString.lowercased()).json").path))
     }
 
+    @Test("Sidebar preview is the latest message, flattened to one line; older indexes decode without it")
+    func testLastMessagePreview() throws {
+        func message(_ role: TurnMessage.Role, _ text: String) -> TimelineEntry {
+            .turnMessage(TurnMessage(role: role, modelID: ModelCatalog.text15B.id,
+                                     modelShortName: ModelCatalog.text15B.shortName, text: text))
+        }
+        let document = ConversationDocument(title: "周报", timeline: [
+            message(.user, "帮我整理周报"),
+            message(.assistant, "## 本周进展\n\n- **完成** 登录页改版\n- 修复 `crash`"),
+            message(.assistant, "   \n"),
+        ])
+        #expect(document.summary.lastMessagePreview == "本周进展 完成 登录页改版 修复 crash")
+        #expect(ConversationDocument(title: "空").summary.lastMessagePreview == nil)
+
+        let long = ConversationSummary.makePreview(String(repeating: "长", count: 100), limit: 10)
+        #expect(long == String(repeating: "长", count: 10) + "…")
+
+        let legacy = #"{"id":"\#(UUID().uuidString)","title":"旧","createdAt":0,"updatedAt":0,"messageCount":2}"#
+        let decoded = try JSONDecoder().decode(ConversationSummary.self, from: Data(legacy.utf8))
+        #expect(decoded.lastMessagePreview == nil)
+        let reencoded = try JSONDecoder().decode(ConversationSummary.self, from: JSONEncoder().encode(document.summary))
+        #expect(reencoded.lastMessagePreview == document.summary.lastMessagePreview)
+    }
+
     @Test("L4 & L5: browsing another conversation during live call stays read-only and routes live entries to live thread")
     func testCrossConversationLiveIsolation() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("minicpm-conv-l4-\(UUID().uuidString)")

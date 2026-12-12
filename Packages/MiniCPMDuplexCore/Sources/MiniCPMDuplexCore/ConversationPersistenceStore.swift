@@ -12,14 +12,31 @@ public struct ConversationSummary: Identifiable, Codable, Sendable, Equatable {
     public var imageCount: Int
     public var documentCount: Int
     public var kind: ConversationKind
+    /// Single-line excerpt of the latest message with text, for sidebar rows; `nil` when there is none.
+    public var lastMessagePreview: String?
 
     public var isAmbientStream: Bool { kind == .ambientStream }
+
+    /// Collapses line breaks, whitespace and light Markdown markers into one short line.
+    public static func makePreview(_ text: String, limit: Int = 80) -> String? {
+        let markers = CharacterSet(charactersIn: "#>-*").union(.whitespaces)
+        let collapsed = text.replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "`", with: "")
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: markers) }
+            .joined(separator: " ")
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        guard !collapsed.isEmpty else { return nil }
+        return collapsed.count > limit ? String(collapsed.prefix(limit)) + "…" : collapsed
+    }
 
     public init(
         id: UUID = UUID(), title: String = "新对话", createdAt: Date = .now, updatedAt: Date = .now,
         messageCount: Int = 0, lastRecording: DualTrackRecordingRef? = nil,
         callCount: Int = 0, imageCount: Int = 0, documentCount: Int = 0,
-        kind: ConversationKind = .topic
+        kind: ConversationKind = .topic,
+        lastMessagePreview: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -31,6 +48,7 @@ public struct ConversationSummary: Identifiable, Codable, Sendable, Equatable {
         self.imageCount = imageCount
         self.documentCount = documentCount
         self.kind = kind
+        self.lastMessagePreview = lastMessagePreview
     }
 
     public init(from decoder: any Decoder) throws {
@@ -45,7 +63,8 @@ public struct ConversationSummary: Identifiable, Codable, Sendable, Equatable {
                   callCount: try c.decodeIfPresent(Int.self, forKey: .callCount) ?? (lastRecording == nil ? 0 : 1),
                   imageCount: try c.decodeIfPresent(Int.self, forKey: .imageCount) ?? 0,
                   documentCount: try c.decodeIfPresent(Int.self, forKey: .documentCount) ?? 0,
-                  kind: try c.decodeIfPresent(ConversationKind.self, forKey: .kind) ?? .topic)
+                  kind: try c.decodeIfPresent(ConversationKind.self, forKey: .kind) ?? .topic,
+                  lastMessagePreview: try c.decodeIfPresent(String.self, forKey: .lastMessagePreview))
     }
 }
 
@@ -154,10 +173,14 @@ public struct ConversationDocument: Identifiable, Codable, Sendable, Equatable {
             case .liveSessionCard, .modelSwitch: break
             }
         }
+        let preview = timeline.reversed().lazy.compactMap { entry -> String? in
+            guard case .turnMessage(let message) = entry else { return nil }
+            return ConversationSummary.makePreview(message.text)
+        }.first
         return ConversationSummary(id: id, title: title, createdAt: createdAt, updatedAt: updatedAt,
                                    messageCount: timeline.count, lastRecording: lastRecording,
                                    callCount: callIDs.count, imageCount: imageCount, documentCount: documentCount,
-                                   kind: kind)
+                                   kind: kind, lastMessagePreview: preview)
     }
 }
 

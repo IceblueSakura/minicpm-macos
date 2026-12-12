@@ -22,6 +22,7 @@ public struct ConversationSidebarView: View {
     @State private var showsClearAmbientConfirm = false
     @State private var ambientActionError: String?
     @State private var showsResourcePopover = false
+    @Environment(\.generationSwitchGuard) private var switchGuard
 
     public init(
         store: DuplexSessionStore,
@@ -75,16 +76,16 @@ public struct ConversationSidebarView: View {
         .alert("无法显示工作区", isPresented: Binding(get: { revealError != nil }, set: { if !$0 { revealError = nil } })) {
             Button("好", role: .cancel) {}
         } message: { Text(revealError ?? "") }
-        .alert("清空今日伴随流？", isPresented: $showsClearAmbientConfirm) {
+        .alert("清空「今日」？", isPresented: $showsClearAmbientConfirm) {
             Button("取消", role: .cancel) {}
             Button("清空", role: .destructive) {
                 do { try store.clearAmbientStream() }
                 catch { ambientActionError = error.localizedDescription }
             }
         } message: {
-            Text("将清空「今日（伴随流）」内的对话记录与归档媒体，保留此常驻入口且不可撤销。")
+            Text("将清空「今日」内的对话记录与归档媒体，保留此常驻入口且不可撤销。")
         }
-        .alert("无法清空今日伴随流", isPresented: Binding(get: { ambientActionError != nil }, set: { if !$0 { ambientActionError = nil } })) {
+        .alert("无法清空「今日」", isPresented: Binding(get: { ambientActionError != nil }, set: { if !$0 { ambientActionError = nil } })) {
             Button("好", role: .cancel) {}
         } message: { Text(ambientActionError ?? "") }
     }
@@ -94,7 +95,7 @@ public struct ConversationSidebarView: View {
             if let onNewConversation {
                 HStack(spacing: 6) {
                     Button {
-                        onNewConversation(false)
+                        navigate { onNewConversation(false) }
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "square.and.pencil")
@@ -107,18 +108,19 @@ public struct ConversationSidebarView: View {
                         .font(.callout.weight(.medium))
                         .padding(.horizontal, 10)
                         .frame(maxWidth: .infinity, minHeight: 28)
-                        .background(theme.jadeSoft.opacity(0.75), in: .rect(cornerRadius: 8, style: .continuous))
-                        .foregroundStyle(theme.jade)
+                        .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 8, style: .continuous))
+                        .foregroundStyle(theme.ink)
                     }
                     .buttonStyle(.plain)
-                    .disabled(store.isGeneratingTurn)
                     .help("新建对话 (⌘N)")
 
                     Button {
-                        if let onToggleTemporary {
-                            onToggleTemporary()
-                        } else {
-                            try? store.toggleTemporaryConversation()
+                        navigate {
+                            if let onToggleTemporary {
+                                onToggleTemporary()
+                            } else {
+                                try? store.toggleTemporaryConversation()
+                            }
                         }
                     } label: {
                         Image(systemName: store.isTemporary ? "eye.slash.fill" : "eye.slash")
@@ -135,7 +137,7 @@ public struct ConversationSidebarView: View {
                             .foregroundStyle(store.isTemporary ? theme.amber : .secondary)
                     }
                     .buttonStyle(.plain)
-                    .disabled(store.isGeneratingTurn || store.isLiveNonEnded)
+                    .disabled(store.isLiveNonEnded)
                     .help(store.isTemporary ? "退出临时对话" : "新建临时对话（不保存记录，也不用个人偏好）")
                     .accessibilityLabel(store.isTemporary ? "退出临时对话" : "新建临时对话")
                 }
@@ -232,7 +234,7 @@ public struct ConversationSidebarView: View {
         let strokeWidth = 1 / max(displayScale, 1)
 
         return Button {
-            try? store.selectAmbientStream()
+            navigate { try? store.selectAmbientStream() }
         } label: {
             HStack(alignment: .center, spacing: 8) {
                 BrandMark()
@@ -240,7 +242,7 @@ public struct ConversationSidebarView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
-                        Text("今日（伴随流）")
+                        Text("今日")
                             .font(.callout.weight(isSelected ? .semibold : .medium))
                             .foregroundStyle(isSelected ? theme.jade : theme.ink)
                             .lineLimit(1)
@@ -293,9 +295,8 @@ public struct ConversationSidebarView: View {
         }
         .buttonStyle(.plain)
         .minicpmHoverHighlight(cornerRadius: 10)
-        .disabled(store.isGeneratingTurn)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityLabel("今日（伴随流），\(ambientStreamSubtitle)")
+        .accessibilityLabel("今日，\(ambientStreamSubtitle)")
         .help("置顶常驻入口，按日期连续沉淀伴随互动、提醒与随手提问（不可删除）")
         .contextMenu {
             Button("在访达中显示工作区") {
@@ -304,11 +305,16 @@ public struct ConversationSidebarView: View {
             }
             .disabled(!canReveal(store.ambientStream))
             Divider()
-            Button("清空今日伴随流…", role: .destructive) {
+            Button("清空「今日」…", role: .destructive) {
                 showsClearAmbientConfirm = true
             }
             .disabled(store.liveConversationID == store.ambientStreamID || store.isGeneratingTurn || isAmbientStreamEmpty)
         }
+    }
+
+    /// Navigation while a reply streams goes through the stop-and-switch confirmation.
+    private func navigate(_ action: @escaping @MainActor () -> Void) {
+        if let switchGuard { switchGuard.perform(action) } else { action() }
     }
 
     private var conversationList: some View {
@@ -324,7 +330,7 @@ public struct ConversationSidebarView: View {
             get: { (store.isViewingAmbientStream || store.isTemporary) ? nil : store.activeConversationID },
             set: { next in
                 guard let next, next != store.activeConversationID else { return }
-                try? store.selectConversation(next)
+                navigate { try? store.selectConversation(next) }
             }
         )
 
@@ -405,9 +411,10 @@ public struct ConversationSidebarView: View {
         .padding(.vertical, 2)
     }
 
-    /// Empty conversations get no subtitle rather than repeating the 新对话 title.
+    /// The latest message excerpt, else media or record counts; empty conversations get no subtitle.
     private func rowSubtitle(_ summary: ConversationSummary, isLive: Bool) -> String? {
         if isLive { return "实时通话进行中" }
+        if let preview = summary.lastMessagePreview { return preview }
         let media = [
             summary.callCount > 0 ? "\(summary.callCount) 段通话" : nil,
             summary.imageCount > 0 ? "\(summary.imageCount) 张图" : nil,

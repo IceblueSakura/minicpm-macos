@@ -8,6 +8,7 @@ struct MacMainWindowView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
     @Environment(\.minicpmTheme) private var theme
+    @Environment(\.companionHotKey) private var hotKeys
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var displayMode: WorkspaceDisplayMode = .conversation
     @State private var showsModelSwitcher = false
@@ -23,6 +24,13 @@ struct MacMainWindowView: View {
     let settingsRouter: SettingsNavigationRouter
 
     private var hasFlowHistory: Bool { !store.timeline.isEmpty || !store.recordings.isEmpty }
+
+    /// The window title follows the open conversation: 今日, 临时对话 or the topic title.
+    private var windowTitle: String {
+        if store.isViewingAmbientStream { return "今日" }
+        if store.isTemporary { return "临时对话" }
+        return store.conversations.first { $0.id == store.activeConversationID }?.title ?? "Sidelamp"
+    }
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
@@ -93,6 +101,7 @@ struct MacMainWindowView: View {
             )
         }
         .frame(minWidth: 820, minHeight: 540)
+        .navigationTitle(windowTitle)
         .focusedSceneValue(\.showsModelSwitcher, $showsModelSwitcher)
         .background(MainWindowVisibilityObserver { visible in
             companion.setMainWindowVisible(visible)
@@ -119,7 +128,7 @@ struct MacMainWindowView: View {
 
             ToolbarItemGroup(placement: .primaryAction) {
                 Button(companion.isVisible ? "隐藏伴侣浮条" : "显示伴侣浮条", systemImage: "capsule", action: toggleCompanion)
-                    .help("伴侣浮条 (⇧⌘L)")
+                    .help("伴侣浮条 (\(hotKeys?.combo.displayString ?? HotKeyCombo.companionDefault.displayString))")
 
                 // The button icon is the always-on load gauge (no separate hairline or badge).
                 let load = InstrumentText.loadSummary(in: store)
