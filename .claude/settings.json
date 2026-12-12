@@ -1,0 +1,46 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(swift build *)",
+      "Bash(swift test *)",
+      "Bash(swift run --package-path Packages/MiniCPMMacMedia mac-media-probe)",
+      "Bash(xcodebuild -project App/MiniCPM.xcodeproj *)",
+      "Bash(bash scripts/sync-tokens.sh ../minicpm-design)",
+      "mcp__cua-driver__check_permissions",
+      "mcp__cua-driver__list_apps",
+      "mcp__cua-driver__list_windows",
+      "mcp__cua-driver__get_window_state",
+      "mcp__cua-driver__get_accessibility_tree",
+      "mcp__cua-driver__get_screen_size",
+      "mcp__cua-driver__zoom",
+      "mcp__cua-driver__verify_state",
+      "mcp__xcode__XcodeListWorkspaces",
+      "mcp__xcode__XcodeGlob",
+      "mcp__xcode__XcodeGrep",
+      "mcp__xcode__XcodeLS",
+      "mcp__xcode__XcodeRead",
+      "mcp__xcode__XcodeListSchemes",
+      "mcp__xcode__XcodeListTargets",
+      "mcp__xcode__XcodeRefreshCodeIssuesInFile",
+      "mcp__xcode__DocumentationSearch",
+      "mcp__xcode__RenderPreview",
+      "mcp__xcode__BuildProject",
+      "mcp__xcode__GetBuildLog",
+      "mcp__xcode__GetTestList",
+      "mcp__xcode__GetTargetBuildSettings"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-generated-tokens.sh"
+          }
+        ]
+      }
+    ]
+  }
+}
