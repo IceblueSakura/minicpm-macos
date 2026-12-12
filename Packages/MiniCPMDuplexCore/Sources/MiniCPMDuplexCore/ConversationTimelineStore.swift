@@ -102,19 +102,10 @@ public final class ConversationTimelineStore {
             inMemoryDocuments[loadedAmbientDoc.id] = loadedAmbientDoc
         }
 
-        let initialDocument: ConversationDocument
-        if let firstTopic = topicIndex.lazy.compactMap({ persistence.loadDocument(id: $0.id) }).first {
-            initialDocument = firstTopic
-        } else if persistedAmbientSummary != nil {
-            initialDocument = loadedAmbientDoc
-        } else {
-            initialDocument = ConversationDocument()
-        }
-        activeConversationID = initialDocument.id
-        apply(document: initialDocument)
-        if !initialDocument.isAmbientStream && !persistedIDs.contains(initialDocument.id) {
-            conversations.insert(initialDocument.summary, at: 0)
-        }
+        // Cold launch always lands on the pinned Today / Ambient Stream (desktop-surfaces spec):
+        // topic chats stay in the sidebar and no blank topic is created.
+        activeConversationID = loadedAmbientDoc.id
+        apply(document: loadedAmbientDoc)
     }
 
     public var messages: [TurnMessage] {

@@ -515,11 +515,6 @@ struct MiniCPMApp: App {
         }
         initialMonitor.startObserving(store: createdStore, audioHost: audioHost, reminderSync: reminderSync)
 
-        if createdStore.conversations.count == 1 && createdStore.timeline.isEmpty && createdStore.draftText.isEmpty {
-            if initialPrefs.defaultTemporary {
-                createdStore.isTemporary = true
-            }
-        }
         runtime.onSystemPressureChanged = { [weak createdStore] level in
             Task { await createdStore?.applySystemPressure(level) }
         }

@@ -187,6 +187,7 @@ struct HybridReminderEngineTests {
         )
 
         // Topic A with 1 short + 1 durable reminder.
+        try store.createNewConversation()  // launch lands on Today; topic-scoped tests open a topic explicitly
         let topicA = store.activeConversationID
         store.renameConversation(topicA, title: "专题 A")
         let shortA = try await store.scheduleReminder(
@@ -254,6 +255,7 @@ struct HybridReminderEngineTests {
             mediaHost: FakeMediaHost(),
             systemReminderSync: sync
         )
+        try store.createNewConversation()  // launch lands on Today; topic-scoped tests open a topic explicitly
         let topicID = store.activeConversationID
         store.renameConversation(topicID, title: "竞态专题")
 

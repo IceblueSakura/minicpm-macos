@@ -25,10 +25,12 @@ struct PreviewFixtureTests {
         #expect(store.timeline.isEmpty)
     }
 
-    /// Mirrors a real first launch: no persisted history, so the store opens a fresh empty topic chat.
+    /// Mirrors a real first launch: lands on the pinned Today stream with no topic chats.
     @Test func readyIsLoadedAndEmpty() async {
         let store = await seeded(.ready)
         #expect(isLoaded(store))
+        #expect(store.isViewingAmbientStream)
+        #expect(store.conversations.isEmpty)
         #expect(store.timeline.isEmpty)
     }
 

@@ -174,6 +174,7 @@ struct ConversationWorkspaceTests {
         let runtime = SimulationRuntime()
         let store = DuplexSessionStore(runtime: runtime, mediaHost: FakeMediaHost(),
                                        platformVerified: runtime.capabilities, conversationsDirectory: dir)
+        try store.createNewConversation()  // launch lands on Today; topic-scoped tests open a topic explicitly
         let id = store.activeConversationID
         try await store.switchModel(to: ModelCatalog.omni45)
         try await store.startLiveSession()
@@ -279,6 +280,7 @@ struct ConversationWorkspaceTests {
         let dir = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = DuplexSessionStore(runtime: SimulationRuntime(), mediaHost: FakeMediaHost(), conversationsDirectory: dir)
+        try store.createNewConversation()  // launch lands on Today; topic-scoped tests open a topic explicitly
         let id = store.activeConversationID
         store.renameConversation(id, title: "  我的工作区  ")
         store.renameConversation(id, title: "  ")
@@ -306,6 +308,7 @@ struct ConversationWorkspaceTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = DuplexSessionStore(runtime: SimulationRuntime(), mediaHost: FakeMediaHost(),
                                        conversationsDirectory: dir, undoDeletionDelay: .milliseconds(40))
+        try store.createNewConversation()  // launch lands on Today; topic-scoped tests open a topic explicitly
         let id = store.activeConversationID
         store.renameConversation(id, title: "等待撤销")
         let persistence = store.conversation.persistence

@@ -91,7 +91,7 @@ public final class PreviewMediaHost: MediaHost {
 public enum PreviewScenario: String, CaseIterable, Identifiable, Sendable {
     /// First launch: no model bundle loaded.
     case noModel
-    /// Model loaded, empty Today / Ambient Stream.
+    /// Model loaded, first launch: empty Today / Ambient Stream, no topic chats.
     case ready
     /// Model loaded, Today stream with a day of history, topic chats and an inline reminder.
     case conversation

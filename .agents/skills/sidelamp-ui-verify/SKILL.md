@@ -14,7 +14,7 @@ Preview harness: `Packages/MiniCPMDuplexUI/Sources/MiniCPMDuplexUI/Preview/Previ
 
 - `PreviewStage(scenario, surface:, accent:, appearance:) { store in … }` — real `DuplexSessionStore` driven by a
   scripted `PreviewRuntime` through real `RuntimeEvent`s; in-memory only.
-- Scenarios (`PreviewScenario`): `noModel`, `ready` (fresh launch = empty topic chat), `conversation` (Today
+- Scenarios (`PreviewScenario`): `noModel`, `ready` (first launch: empty Today, no topics), `conversation` (Today
   history + 2 topic chats + inline reminder), `generating` (topic reply streaming), `live` (focused voice session).
 - `PreviewThemeMatrix(.light | .dark) { … }` — 3 surfaces × 4 accents grid for small components.
 - `PreviewMainWindow(store:)` — preview stand-in for the App's `MacMainWindowView` (same split + principal item).

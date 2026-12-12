@@ -14,6 +14,7 @@ struct ConversationPersistenceTests {
         let media1 = FakeMediaHost()
         let store1 = DuplexSessionStore(runtime: runtime1, mediaHost: media1, platformVerified: runtime1.capabilities,
                                         conversationsDirectory: dir)
+        try store1.createNewConversation()  // launch lands on Today; topic-scoped tests open a topic explicitly
         try await store1.switchModel(to: ModelCatalog.omni45)
         try await store1.startLiveSession()
         runtime1.onEvent?(.decision(kind: .speak, text: "已为你记录要点", kv: nil, metrics: nil, unitSeq: 1, epoch: 0))
@@ -35,6 +36,8 @@ struct ConversationPersistenceTests {
         let store2 = DuplexSessionStore(runtime: runtime2, mediaHost: FakeMediaHost(), platformVerified: runtime2.capabilities,
                                         conversationsDirectory: dir)
         #expect(store2.conversations.count == 1)
+        #expect(store2.isViewingAmbientStream)
+        try store2.selectConversation(convID)
         #expect(store2.activeConversationID == convID)
         #expect(store2.transcript.count == 1)
         #expect(store2.lastRecording != nil)
@@ -78,6 +81,7 @@ struct ConversationPersistenceTests {
         let media = FakeMediaHost()
         let store = DuplexSessionStore(runtime: runtime, mediaHost: media, platformVerified: runtime.capabilities,
                                        conversationsDirectory: dir)
+        try store.createNewConversation()  // launch lands on Today; topic-scoped tests open a topic explicitly
         try await store.switchModel(to: ModelCatalog.omni45)
         try await store.startLiveSession()
         runtime.onEvent?(.decision(kind: .speak, text: "通话内容", kv: nil, metrics: nil, unitSeq: 1, epoch: 0))
@@ -126,6 +130,8 @@ struct ConversationPersistenceTests {
 
         let store = DuplexSessionStore(runtime: SimulationRuntime(), mediaHost: FakeMediaHost(), conversationsDirectory: dir)
         #expect(store.conversations.map(\.id) == [validID])
+        #expect(store.isViewingAmbientStream)
+        try store.selectConversation(validID)
         #expect(store.activeConversationID == validID)
         #expect(store.messages.first?.text == "你好")
         #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("\(corruptID.uuidString.lowercased()).json").path))
@@ -204,8 +210,8 @@ struct ConversationPersistenceTests {
         #expect(files.isEmpty)
 
         let reloaded = DuplexSessionStore(runtime: SimulationRuntime(), mediaHost: FakeMediaHost(), conversationsDirectory: dir)
-        #expect(reloaded.conversations.count == 1)
-        #expect(reloaded.timeline.isEmpty)
+        #expect(reloaded.conversations.isEmpty)
+        #expect(reloaded.isViewingAmbientStream && reloaded.timeline.isEmpty)
     }
 
     @Test("Custom system prompt & restored tuning parameters apply cleanly")
