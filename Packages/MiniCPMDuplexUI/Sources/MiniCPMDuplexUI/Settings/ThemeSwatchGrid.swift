@@ -115,3 +115,13 @@ public struct ThemeSwatchGrid: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("主题选择", traits: .sizeThatFitsLayout) {
+    @Previewable @State var surfaceID = SurfaceCatalog.defaultID
+    @Previewable @State var accentID = ModelAccentCatalog.defaultID
+    ThemeSwatchGrid(surfaceID: $surfaceID, accentID: $accentID)
+        .minicpmTheme(surfaceID: surfaceID, accentID: accentID, appearance: .system)
+        .padding()
+}
+#endif

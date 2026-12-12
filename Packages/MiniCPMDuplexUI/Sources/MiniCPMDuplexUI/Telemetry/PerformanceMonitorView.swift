@@ -655,3 +655,13 @@ private struct PerformanceBenchmarkSection: View {
         Text("\(first ?? "—") · \(second ?? "—")").monospaced().monospacedDigit()
     }
 }
+
+#if DEBUG
+#Preview("诊断与性能 · 实时语音", traits: .fixedLayout(width: 760, height: 720)) {
+    PreviewStage(.live) { PerformanceMonitorView(store: $0) }
+}
+
+#Preview("诊断与性能 · 未加载模型", traits: .fixedLayout(width: 760, height: 720)) {
+    PreviewStage(.noModel, appearance: .dark) { PerformanceMonitorView(store: $0) }
+}
+#endif

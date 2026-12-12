@@ -1,0 +1,298 @@
+#if DEBUG
+import AppKit
+import Foundation
+import MiniCPMDesign
+import MiniCPMDuplexCore
+import SwiftUI
+
+// Xcode Preview harness (DEBUG only, stripped from Release).
+// The store is driven through its real public API and real `RuntimeEvent`s emitted by a scripted runtime,
+// so previews exercise the production state machine instead of hand-assembled view state.
+// Everything stays in memory: nil persistence directories/URLs keep `I3`/zero-disk-write guarantees.
+
+/// Scripted in-memory runtime: every command succeeds instantly and answers with deterministic events.
+@MainActor
+public final class PreviewRuntime: AssistantRuntime {
+    public var capabilities: Set<RuntimeCapability> = Set(RuntimeCapability.allCases)
+    public var onEvent: (@MainActor (RuntimeEvent) -> Void)?
+    /// Replies consumed in order by `sendTurnMessage`; falls back to a short canned answer.
+    public var scriptedReplies: [String] = []
+    /// Leaves the next reply streaming (no `turnCompleted`) to preview the generating state.
+    public var holdsNextTurnOpen = false
+
+    public init() {}
+
+    public func emit(_ event: RuntimeEvent) { onEvent?(event) }
+
+    public func loadBundle(_ request: BundleLoadRequest) async throws {
+        emit(.bundleReady(modelName: request.modelFilename, helperFootprintBytes: nil))
+    }
+
+    public func unloadBundle() async throws { emit(.bundleUnloaded(helperFootprintBytes: nil)) }
+
+    public func startLiveSession(_ request: SessionStartRequest) async throws {
+        emit(.sessionReady(sessionID: request.sessionID, kv: nil, helperFootprintBytes: nil))
+    }
+
+    public func sendTurnMessage(_ request: TurnMessageRequest) async throws {
+        let reply = scriptedReplies.isEmpty ? "好的，我在本机上处理完了。" : scriptedReplies.removeFirst()
+        emit(.turnTextDelta(messageID: request.messageID, delta: reply, isThinking: false))
+        if holdsNextTurnOpen {
+            holdsNextTurnOpen = false
+            return
+        }
+        emit(.turnCompleted(
+            messageID: request.messageID,
+            metrics: TurnMetrics(ttftMs: 180, tokensPerSec: 42, outputTokens: 96),
+            footprintBytes: nil
+        ))
+    }
+
+    public func pushAudioUnit(_ pcm16k: Data, imageJPEG: Data?, forceListen: Bool) async throws {}
+    public func interrupt() async throws {}
+    public func setForceListen(_ enabled: Bool) async throws {}
+    public func updateLiveParams(listenProbScale: Double) async throws {}
+    public func suspend() async throws {}
+    public func resume() async throws {}
+    public func finish() async throws {}
+    public func abortAndTerminate() async {}
+}
+
+/// In-memory media host: reports capture truth changes, never touches hardware or disk.
+@MainActor
+public final class PreviewMediaHost: MediaHost {
+    public var captureTruth = HardwareCaptureTruth()
+    public var currentOutputRoute: AudioOutputRoute = .privateHeadphones
+    public var onCaptureTruthChanged: (@MainActor (HardwareCaptureTruth) -> Void)?
+    public var onRouteTransition: (@MainActor (AudioRouteTransition) -> Void)?
+    public var onWaveSample: (@MainActor (WaveLevelSample) -> Void)?
+    public var onCapturedAudioUnit: (@MainActor (Data) -> Void)?
+    public var onPlayedFramesAdvanced: (@MainActor (_ unitSeq: UInt64, _ epoch: UInt64, _ playedFrames: UInt64) -> Void)?
+
+    public init() {}
+
+    private func setMic(_ on: Bool) {
+        captureTruth.micCapturing = on
+        onCaptureTruthChanged?(captureTruth)
+    }
+
+    public func startAudioCapture(isTemporary: Bool) throws { setMic(true) }
+    public func setMicMuted(_ muted: Bool) { setMic(!muted) }
+    public func pauseAudioCapture() { setMic(false) }
+    public func resumeAudioCapture() throws { setMic(true) }
+    public func stopAudioCapture() { setMic(false) }
+    public func enqueueModelPlayback(_ pcm24k: Data, unitSeq: UInt64, epoch: UInt64) {}
+    public func flushPlaybackImmediately() {}
+    public func finalizeRecording() -> DualTrackRecordingRef? { nil }
+    public func reclaimRecording(_ ref: DualTrackRecordingRef) {}
+}
+
+/// Named product states a preview can start from.
+public enum PreviewScenario: String, CaseIterable, Identifiable, Sendable {
+    /// First launch: no model bundle loaded.
+    case noModel
+    /// Model loaded, empty Today / Ambient Stream.
+    case ready
+    /// Model loaded, Today stream with a day of history, topic chats and an inline reminder.
+    case conversation
+    /// `conversation` plus a topic reply still streaming.
+    case generating
+    /// Model loaded and a focused live voice session active.
+    case live
+
+    public var id: String { rawValue }
+}
+
+@MainActor
+public enum PreviewFixtures {
+    /// 64 GiB keeps every memory-fit gate open (32 GiB+ UMA baseline).
+    public static let deviceMemoryBytes: UInt64 = 64 << 30
+
+    /// Builds a store whose synchronous state already matches `scenario`;
+    /// run `seedAsync(_:into:)` afterwards for the parts that need the async store API.
+    public static func makeStore(_ scenario: PreviewScenario) -> DuplexSessionStore {
+        let runtime = PreviewRuntime()
+        let store = DuplexSessionStore(
+            runtime: runtime,
+            mediaHost: PreviewMediaHost(),
+            platformVerified: Set(RuntimeCapability.allCases),
+            deviceMemoryBytes: deviceMemoryBytes
+        )
+        store.hardwareProfile = DeviceHardwareProfile(chipName: "Apple M5 Max", physicalMemoryBytes: deviceMemoryBytes)
+        guard scenario != .noModel else { return store }
+        runtime.emit(.bundleReady(modelName: store.selectedModel.displayName, helperFootprintBytes: nil))
+        if scenario == .conversation || scenario == .generating {
+            seedAmbientHistory(into: store)
+        }
+        return store
+    }
+
+    /// Async part of a scenario (topic chats, reminders, live session). Idempotent per fresh store.
+    public static func seedAsync(_ scenario: PreviewScenario, into store: DuplexSessionStore) async {
+        guard let runtime = store.runtime as? PreviewRuntime else { return }
+        switch scenario {
+        case .noModel, .ready:
+            return
+        case .conversation, .generating:
+            await seedTopicChats(into: store, runtime: runtime, leaveStreaming: scenario == .generating)
+            _ = try? await store.reminders.scheduleReminder(
+                title: "把评审意见同步给设计组",
+                contextSnippet: "下午评审会提到的三处改动",
+                tier: .shortContextual,
+                fireAt: .now.addingTimeInterval(20 * 60),
+                conversationID: store.ambientStreamID,
+                conversationIsAmbientStream: true
+            )
+        case .live:
+            try? await store.startLiveSession()
+        }
+    }
+
+    private static func seedAmbientHistory(into store: DuplexSessionStore) {
+        let model = store.selectedModel
+        let calendar = Calendar.current
+        func today(_ hour: Int, _ minute: Int) -> Date {
+            calendar.date(bySettingHour: hour, minute: minute, second: 0, of: .now) ?? .now
+        }
+        let exchanges: [(TurnMessage.Role, String, Date)] = [
+            (.user, "早上好，帮我看一下今天的安排。", today(9, 5)),
+            (.assistant, "早上好。今天上午有一个设计评审，下午三点和工程组对齐发布节奏。要我先把评审要点整理出来吗？", today(9, 6)),
+            (.user, "好，顺便提醒我午饭后回邮件。", today(11, 40)),
+            (.assistant, "已记下：**午饭后回邮件**。评审要点：\n\n1. 主窗口双栏布局保持不变\n2. HUD 胶囊只显示状态与捕获\n3. 诊断窗独立于主窗口", today(11, 41)),
+        ]
+        for (role, text, date) in exchanges {
+            store.conversation.appendToAmbientStream(TurnMessage(
+                role: role, modelID: model.id, modelShortName: model.shortName, text: text, createdAt: date
+            ))
+        }
+    }
+
+    private static func seedTopicChats(into store: DuplexSessionStore, runtime: PreviewRuntime, leaveStreaming: Bool) async {
+        let topics: [(prompt: String, reply: String)] = [
+            ("SwiftUI 里怎么让浮动面板按内容自适应宽度？",
+             "用 `ControlWidthVStack` 包裹内容，再给可变宽度的子视图加 `drivesStackWidth()`，面板就会跟随最宽的控件，而不必写死尺寸。"),
+            ("帮我把这段会议纪要压成三条要点。",
+             "1. 发布推迟一周，优先修复语音中断\n2. HUD 去掉输入框\n3. 下周三前完成设置页八个分组"),
+        ]
+        for (index, topic) in topics.enumerated() {
+            try? store.createNewConversation()
+            runtime.scriptedReplies = [topic.reply]
+            runtime.holdsNextTurnOpen = leaveStreaming && index == topics.count - 1
+            store.draftText = topic.prompt
+            try? await store.sendDraftMessage()
+        }
+        if !leaveStreaming {
+            try? store.selectAmbientStream()
+        }
+    }
+}
+
+/// Hosts preview content on a scenario-seeded store with an explicit theme.
+public struct PreviewStage<Content: View>: View {
+    @State private var store: DuplexSessionStore
+    @State private var seeded = false
+    private let scenario: PreviewScenario
+    private let surfaceID: String
+    private let accentID: String
+    private let appearance: AppAppearance
+    private let content: (DuplexSessionStore) -> Content
+
+    public init(
+        _ scenario: PreviewScenario = .conversation,
+        surface surfaceID: String = SurfaceCatalog.defaultID,
+        accent accentID: String = ModelAccentCatalog.defaultID,
+        appearance: AppAppearance = .system,
+        @ViewBuilder content: @escaping (DuplexSessionStore) -> Content
+    ) {
+        _store = State(initialValue: PreviewFixtures.makeStore(scenario))
+        self.scenario = scenario
+        self.surfaceID = surfaceID
+        self.accentID = accentID
+        self.appearance = appearance
+        self.content = content
+    }
+
+    public var body: some View {
+        content(store)
+            .minicpmTheme(surfaceID: surfaceID, accentID: accentID, appearance: appearance)
+            .task {
+                guard !seeded else { return }
+                seeded = true
+                await PreviewFixtures.seedAsync(scenario, into: store)
+            }
+    }
+}
+
+/// Renders `content` once per surface × model accent for one color scheme.
+/// Uses per-cell environment values (not `preferredColorScheme`, which is window-wide).
+public struct PreviewThemeMatrix<Content: View>: View {
+    private let colorScheme: ColorScheme
+    private let content: () -> Content
+
+    public init(_ colorScheme: ColorScheme = .light, @ViewBuilder content: @escaping () -> Content) {
+        self.colorScheme = colorScheme
+        self.content = content
+    }
+
+    public var body: some View {
+        Grid(horizontalSpacing: 12, verticalSpacing: 12) {
+            GridRow {
+                Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                ForEach(ModelAccentCatalog.all) { accent in
+                    Text(accent.name).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            ForEach(SurfaceCatalog.all) { surface in
+                GridRow {
+                    Text(surface.name).font(.caption).foregroundStyle(.secondary)
+                    ForEach(ModelAccentCatalog.all) { accent in
+                        content()
+                            .padding(10)
+                            .minicpmPaperBackground()
+                            .environment(\.minicpmTheme, .palette(surfaceID: surface.id, accentID: accent.id))
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .environment(\.colorScheme, colorScheme)
+    }
+}
+
+/// Preview-only stand-in for the App's `MacMainWindowView`: same two-column split and principal toolbar item,
+/// without App-target controllers (model directories, companion panel, settings routing).
+public struct PreviewMainWindow: View {
+    @State private var displayMode: WorkspaceDisplayMode = .conversation
+    @State private var showsModelSwitcher = false
+    @State private var pinnedIDs: Set<UUID> = []
+    private let store: DuplexSessionStore
+
+    public init(store: DuplexSessionStore) { self.store = store }
+
+    public var body: some View {
+        NavigationSplitView {
+            ConversationSidebarView(
+                store: store,
+                pinnedIDs: $pinnedIDs,
+                onNewConversation: { isTemporary in try? store.createNewConversation(isTemporary: isTemporary) },
+                onToggleTemporary: { try? store.toggleTemporaryConversation() },
+                onDeleteConversation: { _ in }
+            )
+            .navigationSplitViewColumnWidth(min: 208, ideal: 236, max: 280)
+        } detail: {
+            LiveWorkspaceView(
+                store: store,
+                displayMode: $displayMode,
+                showsModelSwitcher: $showsModelSwitcher,
+                onChooseModelDirectory: {}
+            )
+        }
+        .frame(minWidth: 820, minHeight: 540)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                ModelReadinessDot(store: store) { showsModelSwitcher = true }
+            }
+        }
+    }
+}
+#endif

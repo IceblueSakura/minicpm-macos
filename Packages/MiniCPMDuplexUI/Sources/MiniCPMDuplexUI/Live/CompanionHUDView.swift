@@ -536,3 +536,29 @@ public struct CompanionHUDView: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("HUD · 待机", traits: .sizeThatFitsLayout) {
+    @Previewable @State var expanded = false
+    PreviewStage(.ready) { CompanionHUDView(store: $0, isExpanded: $expanded, onOpenMainWindow: {}) }
+        .padding()
+}
+
+#Preview("HUD · 实时语音 · 展开", traits: .sizeThatFitsLayout) {
+    @Previewable @State var expanded = true
+    PreviewStage(.live) { CompanionHUDView(store: $0, isExpanded: $expanded, onOpenMainWindow: {}) }
+        .padding()
+}
+
+#Preview("HUD · 主题矩阵 · 浅色", traits: .sizeThatFitsLayout) {
+    PreviewStage(.live) { store in
+        PreviewThemeMatrix(.light) { CompanionHUDView(store: store, isExpanded: .constant(false), onOpenMainWindow: {}) }
+    }
+}
+
+#Preview("HUD · 主题矩阵 · 深色", traits: .sizeThatFitsLayout) {
+    PreviewStage(.live) { store in
+        PreviewThemeMatrix(.dark) { CompanionHUDView(store: store, isExpanded: .constant(false), onOpenMainWindow: {}) }
+    }
+}
+#endif

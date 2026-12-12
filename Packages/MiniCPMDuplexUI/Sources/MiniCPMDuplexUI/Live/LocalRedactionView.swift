@@ -590,3 +590,11 @@ public struct LocalRedactionView: View {
         )
     }
 }
+
+#if DEBUG
+#Preview("本地脱敏 · 文本", traits: .sizeThatFitsLayout) {
+    PreviewStage(.ready) { _ in
+        LocalRedactionView(initialText: "联系人：张三，电话 138-0000-0000，邮箱 zhangsan@example.com\n服务器 10.0.0.12 登录令牌 sk-test-0000")
+    }
+}
+#endif

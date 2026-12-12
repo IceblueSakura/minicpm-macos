@@ -159,3 +159,30 @@ private struct CodeBlockView: View {
         .background(theme.sunken, in: .rect(cornerRadius: metrics.cardCornerRadius))
     }
 }
+
+#if DEBUG
+#Preview("Markdown 回复", traits: .fixedLayout(width: 560, height: 520)) {
+    ScrollView {
+        MarkdownView(text: """
+        ## 今日要点
+
+        评审确认了三处改动，**HUD 胶囊**只保留状态与捕获：
+
+        1. 主窗口双栏布局不变
+        2. 诊断窗通过 `⌥⌘P` 独立打开
+        3. 设置页拆为八个分组
+
+        > 所有推理都在本机完成。
+
+        ```swift
+        ControlWidthVStack {
+            Text("内容驱动宽度").drivesStackWidth()
+        }
+        ```
+        """)
+        .padding()
+    }
+    .minicpmTheme(surfaceID: "xuan", accentID: ModelAccentCatalog.defaultID, appearance: .system)
+    .minicpmPaperBackground()
+}
+#endif

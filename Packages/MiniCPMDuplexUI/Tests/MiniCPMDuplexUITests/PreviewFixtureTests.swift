@@ -1,0 +1,59 @@
+import Foundation
+import MiniCPMDuplexCore
+@testable import MiniCPMDuplexUI
+import Testing
+
+/// Guards the Xcode Preview fixtures: if store gating changes, a scenario must fail here
+/// instead of silently rendering an empty or wrong state in previews.
+@MainActor
+@Suite("Preview fixture scenarios reach their intended store states")
+struct PreviewFixtureTests {
+    private func seeded(_ scenario: PreviewScenario) async -> DuplexSessionStore {
+        let store = PreviewFixtures.makeStore(scenario)
+        await PreviewFixtures.seedAsync(scenario, into: store)
+        return store
+    }
+
+    private func isLoaded(_ store: DuplexSessionStore) -> Bool {
+        if case .loaded = store.bundleState { return true }
+        return false
+    }
+
+    @Test func noModelStaysUnloaded() async {
+        let store = await seeded(.noModel)
+        #expect(!isLoaded(store))
+        #expect(store.timeline.isEmpty)
+    }
+
+    /// Mirrors a real first launch: no persisted history, so the store opens a fresh empty topic chat.
+    @Test func readyIsLoadedAndEmpty() async {
+        let store = await seeded(.ready)
+        #expect(isLoaded(store))
+        #expect(store.timeline.isEmpty)
+    }
+
+    @Test func conversationShowsTodayHistoryTopicsAndReminder() async {
+        let store = await seeded(.conversation)
+        #expect(isLoaded(store))
+        #expect(store.isViewingAmbientStream)
+        #expect(store.messages.count == 4)
+        #expect(store.conversations.count == 2)
+        #expect(store.reminders.items.count == 1)
+        #expect(!store.isGeneratingTurn)
+    }
+
+    @Test func generatingLeavesTopicReplyStreaming() async {
+        let store = await seeded(.generating)
+        #expect(store.isGeneratingTurn)
+        #expect(!store.isViewingAmbientStream)
+        #expect(store.messages.last?.role == .assistant)
+        #expect(store.messages.last?.isStreaming == true)
+        #expect(store.messages.last?.text.isEmpty == false)
+    }
+
+    @Test func liveSessionIsActive() async {
+        let store = await seeded(.live)
+        #expect(store.lifecycle == .active)
+        #expect(store.isLiveNonEnded)
+    }
+}

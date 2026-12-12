@@ -573,3 +573,13 @@ public struct ConversationSidebarView: View {
         return lines.joined(separator: "\n")
     }
 }
+
+#if DEBUG
+#Preview("侧栏 · 今日流与话题", traits: .fixedLayout(width: 260, height: 640)) {
+    PreviewStage(.conversation) { ConversationSidebarView(store: $0, onDeleteConversation: { _ in }) }
+}
+
+#Preview("侧栏 · 实时语音中", traits: .fixedLayout(width: 260, height: 640)) {
+    PreviewStage(.live, appearance: .dark) { ConversationSidebarView(store: $0, onDeleteConversation: { _ in }) }
+}
+#endif

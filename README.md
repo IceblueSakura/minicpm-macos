@@ -43,4 +43,9 @@ xcodebuild -project App/MiniCPM.xcodeproj -scheme MiniCPM -destination 'platform
 # 5. 构建并运行真实 Debug App（支持纯界面调试参数）
 #    -surface <id> · -accent-color <id> · -appearance <system|light|dark> · -companion <collapsed|expanded> · -perf · -onboarding
 open ~/Library/Developer/Xcode/DerivedData/MiniCPM-*/Build/Products/Debug/MiniCPM.app --args -appearance dark
+
+# 6. UI 包测试（含 Preview 场景 fixture 断言）
+swift test --package-path Packages/MiniCPMDuplexUI
 ```
+
+**SwiftUI Preview**：`MiniCPMDuplexUI/Preview/PreviewSupport.swift`（仅 `DEBUG`）提供 `PreviewStage`（脚本化 `PreviewRuntime` 经真实 `RuntimeEvent` 驱动 `DuplexSessionStore`，纯内存零落盘）、`PreviewScenario`（`noModel` / `ready` / `conversation` / `generating` / `live`）、`PreviewThemeMatrix`（3 表面 × 4 强调色）与主窗双栏替身 `PreviewMainWindow`；各主要视图文件末尾附 `#Preview`。UI 迭代与验证流程见 `.claude/skills/sidelamp-ui-verify/SKILL.md`。

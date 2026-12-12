@@ -481,3 +481,22 @@ private struct ModelBudgetRuler: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("就绪状态点 · 各场景", traits: .sizeThatFitsLayout) {
+    VStack(alignment: .leading, spacing: 12) {
+        ForEach(PreviewScenario.allCases) { scenario in
+            HStack {
+                Text(scenario.rawValue).font(.caption.monospaced()).foregroundStyle(.secondary)
+                Spacer()
+                PreviewStage(scenario) { ModelReadinessDot(store: $0) {} }
+            }
+        }
+    }
+    .padding()
+}
+
+#Preview("模型切换面板", traits: .sizeThatFitsLayout) {
+    PreviewStage(.ready) { ModelSwitcherSheet(store: $0, onChooseModelDirectory: {}) }
+}
+#endif

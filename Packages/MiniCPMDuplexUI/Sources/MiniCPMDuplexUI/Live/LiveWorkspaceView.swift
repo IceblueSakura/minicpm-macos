@@ -530,3 +530,29 @@ private struct ReadOnlyOtherLiveBar: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 18, style: .continuous))
     }
 }
+
+#if DEBUG
+#Preview("主窗口 · 今日流", traits: .fixedLayout(width: 1180, height: 760)) {
+    PreviewStage(.conversation) { PreviewMainWindow(store: $0) }
+}
+
+#Preview("主窗口 · 首次启动（未加载模型）", traits: .fixedLayout(width: 1180, height: 760)) {
+    PreviewStage(.noModel) { PreviewMainWindow(store: $0) }
+}
+
+#Preview("主窗口 · 就绪空态", traits: .fixedLayout(width: 1180, height: 760)) {
+    PreviewStage(.ready) { PreviewMainWindow(store: $0) }
+}
+
+#Preview("主窗口 · 回复生成中", traits: .fixedLayout(width: 1180, height: 760)) {
+    PreviewStage(.generating) { PreviewMainWindow(store: $0) }
+}
+
+#Preview("主窗口 · 实时语音", traits: .fixedLayout(width: 1180, height: 760)) {
+    PreviewStage(.live) { PreviewMainWindow(store: $0) }
+}
+
+#Preview("主窗口 · 宣纸 × 靛蓝 · 深色", traits: .fixedLayout(width: 1180, height: 760)) {
+    PreviewStage(.conversation, surface: "xuan", accent: "indigo", appearance: .dark) { PreviewMainWindow(store: $0) }
+}
+#endif

@@ -373,3 +373,17 @@ public struct PermissionPrePromptSheet: View {
         .foregroundStyle(theme.ink)
     }
 }
+
+#if DEBUG
+#Preview("首次引导", traits: .sizeThatFitsLayout) {
+    PreviewStage(.noModel) { WelcomeOnboardingSheet(store: $0, onChooseModelDirectory: {}, onComplete: {}) }
+}
+
+#Preview("应用锁", traits: .fixedLayout(width: 720, height: 480)) {
+    PreviewStage(.ready) { _ in AppLockOverlayView(onUnlock: {}) }
+}
+
+#Preview("权限预提示", traits: .sizeThatFitsLayout) {
+    PreviewStage(.ready) { _ in PermissionPrePromptSheet() }
+}
+#endif
