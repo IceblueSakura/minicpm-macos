@@ -77,8 +77,30 @@
 | **自定义参考音色即时克隆（`FB-06`）** | 仅支持已有 `PromptBundle` / 预置参考音频；任意裸 WAV 无法生成 Token2Wav 声纹特征 | `VoiceAndPersonaSettings.swift`、`MacDesktopActions.swift` | 在 `omni-duplex` 将 CAMPPlus + SpeechTokenizer + Mel 提取子图迁入 C++/GGUF |
 | **隐私脱敏窗图片自动识别遮罩** | 支持手动拖拽实心遮罩、文本正则脱敏与 EXIF/GPS 剥离导出；未接入自动文本识别遮罩 | `LocalRedactionView.swift` | 接入 Apple `Vision` (`VNRecognizeTextRequest`) 局部文字框识别 + 正则命中自动生成遮罩框 |
 | **应用隐私锁（`I8` 生物识别验证）** | `DuplexSessionStore.setAppLocked`、菜单栏/设置页提醒隐藏与 HUD 隐藏已就位；但设置页解锁认证仍标注「暂未开放」，未启用 `LocalAuthentication` | `PrivacyAndSecuritySettings.swift`、`AppLockOverlayView` | 接入 `LAContext` 生物识别/密码验证与超时自动锁定 |
-| **访问与联网审计日志** | 设置页标注「暂未开放」，无 7 天可读本地审计日志 | `PrivacyAndSecuritySettings.swift` | 建立本地结构化访问/联网审计记录存储与查看器（仅记录摘要，受 `I5` 临时旁路约束） |
+| **访问审计日志** | 联网记录已落地（「隐私与安全 › 审计 › 联网记录」，按下载任务记录目的、主机、文件与字节，`NetworkActivityLog` 持久化到 `network-log.json`）；访问记录仍标注「暂未开放」，无 7 天可读本地访问日志 | `PrivacyAndSecuritySettings.swift`、`ModelDownloads.swift` | 建立本地结构化访问审计记录存储与查看器（仅记录摘要，受 `I5` 临时旁路约束） |
 | **自动清理与系统搜索（Spotlight）** | 设置页标注「暂未开放」 | `DataAndSyncSettings.swift` | 实现按天数自动清理普通对话及 `CoreSpotlight` 索引（严格排除临时对话） |
 | **个人偏好记忆** | 设置页标注「暂未开放」，`AppPreferences.globalPreferences` 无自动写入来源 | `DataAndSyncSettings.swift`、`PreferenceInlineStrip` | 接入对话偏好提取、本地存储与随时编辑/忘却 |
 | **iCloud 加密同步** | 设置页标注「暂未开放」，`AppPreferences.iCloudSyncEnabled` 强制保持 `false` | `DataAndSyncSettings.swift`、`MiniCPMApp.swift` | 按 Spike 4 实现非沙盒 `embedded.provisionprofile` CloudKit `encryptedValues` 同步与删云 |
 | **对话导入与导出** | 设置页标注「暂未开放」 | `DataAndSyncSettings.swift` | 实现标准对话导出/导入格式 |
+
+---
+
+## 5. 本轮 UI/UX 迭代遗留（2026-12-12 阶段审阅）
+
+> 本轮按 7 阶段计划推进：阶段 0–4 已落地（`5045745`、`0aa0cd0`、`62d1cdb`、`89821a6`；规格侧 `722bc9a`、`d1ac433`、`82f3753`）。以下为实施与实机走查中发现、尚未处理的问题，以及剩余阶段。
+
+| 遗留项 | 现象 / 原因 | 相关文件 / 符号 | 计划 |
+|---|---|---|---|
+| **侧栏底部状态与空状态措辞不一致** | 未安装任何模型时，主窗空状态写「尚未安装模型」，侧栏底部仍写「模型未载入」；规格要求两处一致（`desktop-surfaces.md`） | `ConversationSidebarView.plainReadiness`、`InstrumentText` | 阶段 6 文案整理时按「是否已有本机模型」区分 |
+| **续传跨重启不并入同一条联网记录** | `I7` 要求暂停后续传追加到同一下载任务；当前任务 ID 只在本次运行内保留，退出应用后再「继续下载」会新建一条记录 | `ModelDownloadCenter.logTaskIDs`、`NetworkActivityLog` | 将任务 ID 与未下完文件一同持久化（如写入 `.partial/<id>/` 旁的元数据） |
+| **全局快捷键无法发现跨应用冲突** | Carbon `RegisterEventHotKey` 对其他进程已注册的同一组合仍返回成功（实测两个实例同时注册 `⇧⌘L` 均成功），「已被其他应用占用」提示只在本进程注册失败时出现 | `GlobalHotKeyCenter.register` | 评估录制时比对系统符号热键（`CopySymbolicHotKeys`）给出提示；无法可靠检测时保持现状 |
+| **欢迎页第 1 步下方留白** | macOS fitted sheet 不随内容变化重新调整高度，两步改为共用同一布局按较高的第 2 步定高，第 1 步内容垂直居中后上下留白 | `WelcomeOnboardingSheet` | 阶段审阅时决定是否改为分步独立呈现或压缩第 2 步行高 |
+| **预览场景下模拟下载停在「下载完成」** | `PreviewDownloadTransport.install` 不写入模型文件，文件清单不变，该行一直显示完成标记；仅影响 DEBUG 预览与 `-preview-scenario`，真实安装后行会转为已安装状态 | `PreviewSupport.swift`、`ModelDownloadControl` | 预览 inventory 记录已安装 ID，或在 `.finished` 后自动确认 |
+| **`⌘K` 面板列表聚焦框贴边** | 模型列表获得键盘焦点后的系统聚焦框贴住「可用模型」分组标题左缘（既有问题，本轮走查观察到） | `ModelSwitcherSheet.modelList` | 阶段 6/7 视觉走查时调整内边距 |
+| **下载来源与正式清单** | 见 §1「托管模型下载来源与正式清单」：内置清单无来源，界面显示「下载暂未开放」；真实来源下载与校验 **[待实测]** | `ModelDownloadCatalog` | 另行讨论下载来源后补齐清单 |
+
+**剩余阶段**：
+
+- 阶段 5：实时通话陪伴态波形收窄居中并加入轻微呼吸起伏（遵循「减弱动态效果」），修正 HUD 提示句换行。
+- 阶段 6：按中性书面准则整理全部中文文案，再抽取到各 package 的 xcstrings（`bundle: .module`，以 `.stringsdata` 检查漏词），补齐英文并上线「界面语言」选择。
+- 阶段 7：用 `-preview-scenario` 按命名规范重拍 `minicpm-design/renders/` 基线并更新走查记录。
