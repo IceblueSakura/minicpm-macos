@@ -33,6 +33,7 @@ flowchart LR
     MAC -.->|"真实集成痛点登记至\n第 4 节反馈台账"| OMNI
 ```
 
+- **App / 引擎拆分开发决策（2026-12-12）**：引擎（`omni-duplex-helper`、`OmniSessionHost`，以及迁入后的 `sidelamp-turnbased-helper`）统一在 `../omni-duplex` 独立开发；本仓只通过 `vendor/omni-duplex` submodule 锁定源码版本并链接 `OmniSessionHost`，Helper 可执行文件由引擎仓预构建后经 `scripts/build-signed-app.sh --helper … --turnbased-helper …` 重签入包，本仓构建不再编译引擎。迁移待办：`Helpers/TurnBasedHelper/` 迁入 `omni-duplex`（同步更新其 `AGENTS.md` 中「非 Omni 模型留在 `minicpm-macos`」的引擎分工表述），随后移除 `build-signed-app.sh` 的 `LLAMA_CPP_OMNI_DIR` 源码构建回退。迁移完成前 `Helpers/TurnBasedHelper/` 按引擎代码对待、不再扩展。
 - **单仓唯一边界**：`App/MiniCPM/Adapter/OmniDuplexAdapter.swift` 是唯一允许 `import OmniSessionHost` 的文件；`DualEngineRuntimeRouter` / `TurnBasedSpecialistAdapter` / `TurnBasedHelperHost` 隔离于 `App/MiniCPM/Adapter/`；硬件采集与路由/会议竞争监控归 `MiniCPMMacMedia`；业务状态机、伴随流、提醒与预算估算归 `MiniCPMDuplexCore`；视图骨架归 `MiniCPMDuplexUI`。
 
 ---

@@ -31,7 +31,7 @@ Render with the `xcode` MCP server (user scope, `xcrun mcpbridge`; Xcode must be
   (this is what triggers the user's one-time agent approval) → keep the returned `workspaceIdentifier`.
 - `RenderPreview` takes project-organization paths, not filesystem paths: `MiniCPMDuplexUI/Sources/MiniCPMDuplexUI/…`
   (find them with `XcodeGlob`), plus `previewDefinitionIndexInFile` (0-based `#Preview` order in the file).
-  It returns a PNG path — `Read` it to look at the snapshot. Variants: `previewVariantOverrides`
+  It returns a PNG path — open that image to inspect the snapshot. Variants: `previewVariantOverrides`
   (`Color Scheme`, `Contrast`, `Control Borders`); locales `zh-Hans` / `en` / `zh-Hant-TW` / `zh-Hant-HK`.
 - `.task`-based async seeding is captured in static snapshots (verified 2026-12-12 on `主窗口 · 今日流`).
 

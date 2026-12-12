@@ -48,4 +48,4 @@ open ~/Library/Developer/Xcode/DerivedData/MiniCPM-*/Build/Products/Debug/MiniCP
 swift test --package-path Packages/MiniCPMDuplexUI
 ```
 
-**SwiftUI Preview**：`MiniCPMDuplexUI/Preview/PreviewSupport.swift`（仅 `DEBUG`）提供 `PreviewStage`（脚本化 `PreviewRuntime` 经真实 `RuntimeEvent` 驱动 `DuplexSessionStore`，纯内存零落盘）、`PreviewScenario`（`noModel` / `ready` / `conversation` / `generating` / `live`）、`PreviewThemeMatrix`（3 表面 × 4 强调色）与主窗双栏替身 `PreviewMainWindow`；各主要视图文件末尾附 `#Preview`。UI 迭代与验证流程见 `.claude/skills/sidelamp-ui-verify/SKILL.md`。
+**SwiftUI Preview**：`MiniCPMDuplexUI/Preview/PreviewSupport.swift`（仅 `DEBUG`）提供 `PreviewStage`（脚本化 `PreviewRuntime` 经真实 `RuntimeEvent` 驱动 `DuplexSessionStore`，纯内存零落盘）、`PreviewScenario`（`noModel` / `ready` / `conversation` / `generating` / `live`）、`PreviewThemeMatrix`（3 表面 × 4 强调色）与主窗双栏替身 `PreviewMainWindow`；各主要视图文件末尾附 `#Preview`。UI 迭代与验证流程见 `.agents/skills/sidelamp-ui-verify/SKILL.md`（[Agent Skills](https://agentskills.io/specification) 标准格式，任意支持该规范的 agent 可直接发现；`.claude/skills` 为指向它的软链接）。
