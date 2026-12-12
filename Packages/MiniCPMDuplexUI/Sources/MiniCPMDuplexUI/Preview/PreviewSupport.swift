@@ -99,6 +99,8 @@ public enum PreviewScenario: String, CaseIterable, Identifiable, Sendable {
     case generating
     /// Model loaded and a focused live voice session active.
     case live
+    /// Continuous ambient listening right after the companion answered: the 对话中 window is open.
+    case ambientConversation
 
     public var id: String { rawValue }
 }
@@ -145,6 +147,10 @@ public enum PreviewFixtures {
             )
         case .live:
             try? await store.startLiveSession()
+        case .ambientConversation:
+            try? await store.startAmbientListeningSession()
+            runtime.emit(.decision(kind: .speak, text: "在的，你说。", kv: nil, metrics: nil))
+            runtime.emit(.decision(kind: .listen, text: "", kv: nil, metrics: nil))
         }
     }
 

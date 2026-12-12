@@ -53,6 +53,14 @@ struct PreviewFixtureTests {
         #expect(store.messages.last?.text.isEmpty == false)
     }
 
+    @Test func ambientConversationOpensTheWindow() async {
+        let store = await seeded(.ambientConversation)
+        #expect(store.lifecycle == .active)
+        #expect(store.liveSessionKind == .ambientListening)
+        #expect(store.isConversationActive)
+        #expect(store.turnState == .listening)
+    }
+
     @Test func liveSessionIsActive() async {
         let store = await seeded(.live)
         #expect(store.lifecycle == .active)

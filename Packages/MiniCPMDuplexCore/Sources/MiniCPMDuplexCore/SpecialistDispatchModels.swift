@@ -12,6 +12,8 @@ public enum SpecialistReadinessState: String, Codable, Sendable, Equatable {
     case completed
     /// Specialist was unavailable or failed; companion fell back honestly (`I12`).
     case fallback
+    /// Subtask failed or timed out without fallback; shows reason and next step.
+    case failed
     /// Subtask was cancelled (`I4` / user stop).
     case cancelled
 }
@@ -61,6 +63,22 @@ public struct SpecialistDispatchStep: Identifiable, Codable, Sendable, Equatable
         self.completedAt = completedAt
     }
 
+    /// Still waiting (正在准备 / 正在请…). Every pending step must reach a terminal state (`information-architecture.md`
+    /// 对话拉起的浮层与卡片终态, rule 3).
+    public var isPending: Bool { readiness == .preparing || readiness == .running }
+
+    /// Whether this step ended in a non-happy path that should be highlighted in amber.
+    public var isFallbackOrFailed: Bool { readiness == .fallback || readiness == .failed }
+
+    /// Moves a pending step to a terminal state with a matching summary.
+    public mutating func settle(as terminal: SpecialistReadinessState, taskDescription: String, detail: String? = nil) {
+        guard isPending, terminal != .preparing, terminal != .running else { return }
+        readiness = terminal
+        actionSummary = Self.makeSummary(modelDisplayName: modelDisplayName, taskDescription: taskDescription, readiness: terminal)
+        if let detail { self.detail = detail }
+        completedAt = completedAt ?? .now
+    }
+
     /// Formats a calm plain-Chinese summary matching `I12` copy conventions
     /// (e.g. `"已请 MiniCPM-V 4.7 细看局部画面"`).
     public static func makeSummary(
@@ -78,6 +96,8 @@ public struct SpecialistDispatchStep: Identifiable, Codable, Sendable, Equatable
             return task.isEmpty ? "已请 \(modelDisplayName) 协助处理" : "已请 \(modelDisplayName) \(task)"
         case .fallback:
             return "\(modelDisplayName) 暂不可用，已由当前伴侣继续处理"
+        case .failed:
+            return task.isEmpty ? "\(modelDisplayName) 未能完成" : "\(modelDisplayName) 未能\(task)"
         case .cancelled:
             return task.isEmpty ? "已取消 \(modelDisplayName) 协助" : "已取消 \(modelDisplayName) \(task)"
         }
@@ -179,6 +199,7 @@ public struct ActionTraceItem: Identifiable, Codable, Sendable, Equatable {
                 "已完成"
             }
         case .fallback: "已回退"
+        case .failed: "未完成"
         case .cancelled: "已取消"
         }
         let resolvedDetail: String

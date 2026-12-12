@@ -41,6 +41,7 @@ public enum RuntimeCopy {
         case .preparing: "正在准备"
         case .listening: "聆听中"
         case .userSpeaking: "正在接收语音"
+        case .thinking: "正在想…"
         case .responding: "正在回应"
         case .forceListen: "等待说完"
         case .overlap: "已打断"

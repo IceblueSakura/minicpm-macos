@@ -25,35 +25,6 @@ struct LaunchArguments {
     }
 }
 
-struct PersonaPresetItem: Identifiable, Codable, Equatable, Sendable {
-    var id: String
-    var title: String
-    var callName: String
-    var systemPrompt: String
-    var replyLanguage: String
-    var defaultVoice: String
-    var proactiveCooldownSeconds: Int
-    var routingPreference: String
-
-    static let defaults: [PersonaPresetItem] = [
-        PersonaPresetItem(id: "companion", title: "日常伴侣", callName: "",
-                          systemPrompt: "请以克制自然、清晰有用的中文陪我处理日常问题与桌面事务。",
-                          replyLanguage: "跟随输入", defaultVoice: "温和自然", proactiveCooldownSeconds: 45, routingPreference: "auto"),
-        PersonaPresetItem(id: "tutor", title: "口语陪练", callName: "",
-                          systemPrompt: "请用自然地道的外语/双语陪我练习对话，指出关键表达后让我继续开口。",
-                          replyLanguage: "英文优先", defaultVoice: "清澈明亮", proactiveCooldownSeconds: 12, routingPreference: "omni"),
-        PersonaPresetItem(id: "doc", title: "文档导读", callName: "",
-                          systemPrompt: "请重点提炼文档结构、关键条款、数字差异与需人工复核的条目。",
-                          replyLanguage: "简体中文", defaultVoice: "沉稳播报", proactiveCooldownSeconds: 0, routingPreference: "text"),
-        PersonaPresetItem(id: "screen", title: "看屏讨论搭档", callName: "",
-                          systemPrompt: "围绕我共享或圈注的画面局部直接给诊断建议，不确定就先问清范围。",
-                          replyLanguage: "跟随输入", defaultVoice: "温和自然", proactiveCooldownSeconds: 45, routingPreference: "vision"),
-        PersonaPresetItem(id: "direct", title: "简洁直答", callName: "",
-                          systemPrompt: "请用最少废话直接给结论和可执行清单。",
-                          replyLanguage: "简体中文", defaultVoice: "沉稳播报", proactiveCooldownSeconds: 0, routingPreference: "auto")
-    ]
-}
-
 @MainActor
 @Observable
 final class SettingsNavigationRouter {
@@ -217,18 +188,50 @@ final class AppPreferences {
         personaPresets.first { $0.id == selectedPersonaID }?.title ?? "日常伴侣"
     }
 
-    var effectiveLiveSystemPrompt: String {
-        let name = userCallName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let style = customSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        var parts: [String] = []
-        if !name.isEmpty { parts.append("请称呼用户为「\(name)」。") }
-        switch replyLanguagePreference {
-        case "简体中文": parts.append("请优先使用简体中文回答。")
-        case "英文优先": parts.append("Please reply in English unless asked otherwise.")
-        default: break
+    private var activePersonaIndex: Int? {
+        personaPresets.firstIndex { $0.id == selectedPersonaID } ?? personaPresets.indices.first
+    }
+
+    /// Natural-language attention notes ("可以主动开口的情况") owned by the active persona preset.
+    var activeAttentionNotes: [String] {
+        get {
+            guard let index = activePersonaIndex else { return [] }
+            return personaPresets[index].attentionNotes
         }
-        if !style.isEmpty { parts.append(style) }
-        return parts.joined(separator: "\n")
+        set {
+            guard let index = activePersonaIndex else { return }
+            personaPresets[index].attentionNotes = PersonaPresetItem.normalizedNotes(newValue)
+        }
+    }
+
+    func appendAttentionNoteToActivePersona(_ note: String) {
+        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let index = activePersonaIndex else { return }
+        personaPresets[index] = personaPresets[index].addingAttentionNote(trimmed)
+    }
+
+    func toggleAttentionNoteTemplate(_ template: AttentionNoteTemplate) {
+        guard let index = activePersonaIndex else { return }
+        if personaPresets[index].attentionNotes.contains(template.text) {
+            personaPresets[index].attentionNotes.removeAll { $0 == template.text }
+        } else {
+            personaPresets[index] = personaPresets[index].addingAttentionNote(template.text)
+        }
+    }
+
+    func removeAttentionNote(_ note: String) {
+        guard let index = activePersonaIndex else { return }
+        personaPresets[index].attentionNotes.removeAll { $0 == note }
+    }
+
+    var effectiveLiveSystemPrompt: String {
+        PersonaPresetItem.composeLiveSystemPrompt(
+            callName: userCallName,
+            replyLanguagePreference: replyLanguagePreference,
+            systemPrompt: customSystemPrompt,
+            attentionNotes: activeAttentionNotes,
+            proactivityLevel: proactivityLevel
+        )
     }
 
     func applyPersonaByTitle(_ title: String) {
@@ -237,6 +240,7 @@ final class AppPreferences {
         customSystemPrompt = item.systemPrompt
         replyLanguagePreference = item.replyLanguage
         selectedPresetVoice = item.defaultVoice
+        proactiveCooldownSeconds = item.proactiveCooldownSeconds
     }
 
     init(launch: LaunchArguments = LaunchArguments(), defaults: UserDefaults? = .standard) {
@@ -531,6 +535,9 @@ struct MiniCPMApp: App {
         createdStore.idleAutoUnloadPolicy = initialPrefs.idleAutoUnloadPolicy
         createdStore.ambient24hTextRecall = initialPrefs.ambient24hTextRecall
         createdStore.reminders.syncDurableToAppleReminders = initialPrefs.syncDurableToAppleReminders
+        createdStore.onAttentionNoteConfirmed = { [weak initialPrefs] note in
+            initialPrefs?.appendAttentionNoteToActivePersona(note)
+        }
         createdStore.restoreSavedTuning(preset: initialPrefs.preset, params: initialPrefs.tuningParams)
 
         if !isPreviewScenario {

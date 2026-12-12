@@ -49,13 +49,12 @@
 
 ## 3. 已实现但暂未挂载的 UI 组件清单
 
-以下组件已在代码库中保持可编译状态，待对应后端或采集能力接通后按需挂载（`ActionTraceGroupView` 与 `InlineReminderCardView` 已正式挂载至主对话流）：
+以下组件已在代码库中保持可编译状态，待对应后端或采集能力接通后按需挂载（`ActionTraceGroupView`、`InlineReminderCardView`、`ConversationOverlayStrip` 与 `LiveHandoffSuggestionBar` 已正式挂载至主对话区）：
 
 | 组件 / 文件 | 用途 | 挂载前提与接入点 |
 |---|---|---|
 | `PreferenceInlineStrip`（`ReviewCardComponents.swift`） | 对话内全局个人偏好胶囊条（行内编辑与随时撤销） | 「个人偏好记忆」引擎接通后，接入真实 `AppPreferences.globalPreferences` 读写 |
 | `OCRConfidenceCallout`（`ReviewCardComponents.swift`） | 扫描件/票据低把握琥珀标黄表格卡片 | `TurnBasedSpecialistAdapter` 输出结构化表格/数值 span 后，对 `MiniCPM-OCR 1.0` 结果挂载 |
-| `LiveHandoffSuggestionBar`（`ReviewCardComponents.swift`） | 实时通话话轮边界非阻塞专才转交建议条 | 结合话轮检测与 `F1-4` 转交能力，在 `LiveWorkspaceView` `LiveControlsBar` 上方按条件呈现 |
 | `PersonalActionProposalCard` / `BatchProposalReviewSheet`（`ReviewCardComponents.swift`） | 个人事务批量预览、逐项勾选微调与可撤回执行卡（相册整理、文件归档、日程/邮件草稿） | 接入相册 / 访达安全书签 / 日历与邮件草稿系统权限及真实执行器后挂载 |
 | `WebSearchConfirmationCard`（`ReviewCardComponents.swift`） | 每次联网搜索前明示确认卡（受 `I3` 离线模式拦截） | 接入受控端侧检索与 7 天联网记录后挂载 |
 | `AnnotateSheetView`（`AnnotateSheetView.swift`） | 极简圈注弹窗（矩形框选、自由画笔、撤销/清空） | 实现将标注路径合成为真实帧字节（overlay compositing）并随消息/实时帧发送后，在 `TurnComposerView` 与 `LiveControlsBar` 挂载 |
@@ -106,15 +105,15 @@
 
 ## 6. 交互规格调整带来的新缺口（2026-12-12，待排期）
 
-来源：`minicpm-design` 本轮依据课堂 Demo 录屏复盘的交互调整；引擎侧诉求见 [反馈台账 `FB-07`–`FB-12`](integration-and-roadmap.md#43-fb-07fb-12-详细需求说明2026-12-12-交互规格调整)。以下均未实现，里程碑归属待排期。
+来源：`minicpm-design` 本轮依据课堂 Demo 录屏复盘的交互调整；引擎侧诉求见 [反馈台账 `FB-07`–`FB-12`](integration-and-roadmap.md#43-fb-07fb-12-详细需求说明2026-12-12-交互规格调整)。
 
-| 缺口项 | 规格要点 | 相关文件 / 符号 | 下一步补全依赖 |
+| 缺口项 | 当前进展与规格要点 | 相关文件 / 符号 | 下一步补全依赖 |
 |---|---|---|---|
-| **旁路抽取与卡片先行** | 主实时模型只负责对话；提醒、延后/完成、偏好与伴随流条目在话轮边界由 `MiniCPM5` 从用户侧转写异步抽取，以卡片为准（口头确认与点击等效）；到点与回桌先出卡片，Omni 语音为增强，离开桌前或锁屏走系统通知；抽取不可用时如实说“未能记下” | `ReminderEngine.swift`、`DuplexSessionStore.swift`、`DualEngineRuntimeRouter.swift`、`TurnBasedSpecialistAdapter.swift`、`EventKitReminderSync.swift`、`PreferenceInlineStrip` | 用户侧转写（`FB-07` 先以 `SpeechAnalyzer` 流式退路实现）；并发与结构化输出（`FB-11`）；注入开口倾向（`FB-08`，非阻塞） |
-| **`I13` 用户侧事实归属** | 只有用户本人话轮能产生提醒、偏好、回溯依据与完成状态；模型输出与系统音不产生；归属不确定只出待确认卡；以实际记录为准 | `DuplexSessionStore.swift`、`ReminderEngine.swift`、`MiniCPMDuplexCore` 测试 | Core 内建模归属来源（麦克风 / 系统音 / 模型输出）并补 Swift Testing；Spike 5 的 TLA+ 模型纳入 `I13` |
-| **桌前感知（摄像头）** | 默认关、任意档位可开，开启即 `L1` 亮朱砂并标 `摄像头`；App 侧 `Vision` 判断在桌前 / 离开与人脸朝向；「持续倾听」档画面低频送入 Omni；帧纯内存 | `Packages/MiniCPMMacMedia`（新增摄像头采集）、`HardwareCaptureTruth`、`LiveSessionSettings.swift`、`PrivacyAndSecuritySettings.swift` | 先补 §4「摄像头实时采集」；长时低频送帧依赖 `FB-10`，此前沿用实时会话视觉节奏 |
-| **离开桌前软状态** | 只停开口与主动提醒、继续按档倾听，回到桌前自动恢复，有错过事项才衔接；不属于 `L2` 硬刹车（锁屏回来仍按 `L2`） | `PresenceModels.swift`、`MacWorkspaceController.swift`、`MacSystemLifecycleMonitor.swift`（`AwayReturnSummary`） | 桌前感知信号接入；未开启桌前感知时仅由锁屏/休眠触发（现有链路扩展） |
-| **对话活跃窗口、「正在想…」与「接着说」** | 活跃窗口内显示「对话中」；预期回应时说完到开口之间显示「正在想…」，超时静默回到「聆听中」；自动打断后「停下回应」原位短时变为「接着说」，截断回应定稿标「已打断」 | `LiveControlsBar.swift`、`CompanionHUDView`、`LiveConversationTimeline.swift`、`LiveModels.swift` | 「正在想…」可先用 App VAD 结束点实现（`FB-12` 非阻塞）；「接着说」依赖 `FB-09`，此前可用注入过渡 |
-| **关注说明（场景人设）** | 场景人设的「主动提醒偏好」含自然语言关注说明与默认模板（久坐与疲惫、手势与实物），口头追加需确认；积极搭话档据此主动开口 | `VoiceAndPersonaSettings.swift`、`PersonaPresetItem`（`MiniCPMApp.swift`） | 人设结构增加字段并随导出导入；注入方式与 `FB-08` 一致（只请求开口） |
-| **浮层终态** | 由对话拉起的卡片可用语音确认或关闭；处理后、话题转走或超时后收起；等待占位超时进入失败态并给出下一步 | `ReviewCardComponents.swift`、`ActionTraceGroupView`、`LiveHandoffSuggestionBar` | 统一卡片生命周期模型（Core）与超时 **[待实测]** |
-| **本机说话人 / 面容识别研究（Spike）** | 达标前只作 `I13` 归属的辅助线索 | 新 Spike（`Packages/MiniCPMMacMedia` 或独立探针） | 以真实书桌远场、短句、外放干扰录音评估开源说话人嵌入模型（CoreML）的误识率；达标后再开放可选录入 |
+| **旁路抽取与卡片先行** | 未接入抽取管线：主实时模型只负责对话；提醒、延后/完成、偏好与伴随流条目在话轮边界由 `MiniCPM5` 从用户侧转写异步抽取，以卡片为准（口头确认与点击等效）；到点与回桌先出卡片，Omni 语音为增强，离开桌前或锁屏走系统通知；抽取不可用时如实说“未能记下” | `ReminderEngine.swift`、`DuplexSessionStore.swift`、`DualEngineRuntimeRouter.swift`、`TurnBasedSpecialistAdapter.swift`、`EventKitReminderSync.swift`、`PreferenceInlineStrip` | 用户侧转写（`FB-07` 先以 `SpeechAnalyzer` 流式退路实现）；并发与结构化输出（`FB-11`）；注入开口倾向（`FB-08`，非阻塞） |
+| **`I13` 用户侧事实归属** | 部分落地：已在 Core 定义 `UtteranceAttribution` 并在 `handleSpokenOverlayResponse` 强制仅 `.userMicrophone` 可通过语音确认/操作浮层；提醒、偏好与回溯全链路归属校验仍待补齐 | `ConversationOverlayModels.swift`、`DuplexSessionStore.swift`、`ReminderEngine.swift` | 将归属来源贯通至旁路抽取与提醒/偏好写入并补全测试；Spike 5 的 TLA+ 模型纳入 `I13` |
+| **桌前感知（摄像头）** | 未实现：默认关、任意档位可开，开启即 `L1` 亮朱砂并标 `摄像头`；App 侧 `Vision` 判断在桌前 / 离开与人脸朝向；「持续倾听」档画面低频送入 Omni；帧纯内存 | `Packages/MiniCPMMacMedia`（新增摄像头采集）、`HardwareCaptureTruth`、`LiveSessionSettings.swift`、`PrivacyAndSecuritySettings.swift` | 先补 §4「摄像头实时采集」；长时低频送帧依赖 `FB-10`，此前沿用实时会话视觉节奏 |
+| **离开桌前软状态** | 未实现：只停开口与主动提醒、继续按档倾听，回到桌前自动恢复，有错过事项才衔接；不属于 `L2` 硬刹车（锁屏回来仍按 `L2`） | `PresenceModels.swift`、`MacWorkspaceController.swift`、`MacSystemLifecycleMonitor.swift`（`AwayReturnSummary`） | 桌前感知信号接入；未开启桌前感知时仅由锁屏/休眠触发（现有链路扩展） |
+| **对话活跃窗口、「正在想…」与「接着说」** | App 侧前两项已落地：`LiveTurnState.thinking`（「正在想…」，初始超时 8 秒 **[待实测]**）与 `conversationActiveSecondsRemaining`（「对话中」标记，持续倾听可见、专注会话不另标，初始 30 秒 **[待实测]**）已接入 Core、控制条、伴侣浮条与陪伴态；「接着说」与截断定稿标「已打断」尚未接入 | `LiveDuplexController.swift`、`LiveStatusComponents.swift`、`LiveControlsBar.swift`、`CompanionHUDView.swift`、`ConversationWindowTests.swift` | 「接着说」依赖 `FB-09`（此前可用注入过渡）；`FB-12` 落地后可进一步收紧「正在想…」判定 |
+| **关注说明（场景人设）** | App 侧已落地：`PersonaPresetItem`（含 `attentionNotes`、`AttentionNoteTemplate` 默认模板「久坐与疲惫 / 手势与实物」、兼容旧 JSON 解码、脱敏导出导入）、设置「声音与人设 › 可以主动开口的情况」、按开口尺度区分的提示词拼装与口头追加确认回调已贯通 | `PersonaPresetModels.swift`、`VoiceAndPersonaSettings.swift`、`LiveSessionSettings.swift`、`MiniCPMApp.swift`、`OverlayAndPersonaTests.swift` | 实时通话内口头触发抽取依赖旁路抽取与用户侧转写（`FB-07`）；主动开口注入时机待 `FB-08` 实机调优 **[待实测]** |
+| **浮层终态** | App 侧统一模型已落地：`ConversationOverlayController` + `DuplexSessionStore` 覆盖语音等价（含 `I13` 归属校验与 `L2` 硬刹车保护）、处理/转话题/超时自动收起（待确认绝不自动执行且在 `RetrievableCollapsedOverlaysStrip` 可找回）、等待占位超时转失败态，以及专才派发超时（初始 45 秒 **[待实测]**） / 故障 / 历史解码终态收口；`ConversationOverlayStrip` 与 `LiveHandoffSuggestionBar` 已挂载至主工作区 | `ConversationOverlayModels.swift`、`SpecialistDispatchModels.swift`、`DuplexSessionStore.swift`、`ReviewCardComponents.swift`、`LiveWorkspaceView.swift`、`OverlayAndPersonaTests.swift` | 各项超时阈值实机校准 **[待实测]**；用户侧实时转写接通后将语音输入直连 `handleSpokenOverlayResponse` |
+| **本机说话人 / 面容识别研究（Spike）** | 未启动：达标前只作 `I13` 归属的辅助线索 | 新 Spike（`Packages/MiniCPMMacMedia` 或独立探针） | 以真实书桌远场、短句、外放干扰录音评估开源说话人嵌入模型（CoreML）的误识率；达标后再开放可选录入 |

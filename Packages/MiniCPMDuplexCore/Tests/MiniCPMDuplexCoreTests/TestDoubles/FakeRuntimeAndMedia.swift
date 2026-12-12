@@ -337,6 +337,11 @@ final class FakeMediaHost: MediaHost {
 
     func reclaimRecording(_ ref: DualTrackRecordingRef) { reclaimedRecordings.append(ref) }
 
+    /// Delivers one voice-level sample, as the real capture tap does about every 100 ms.
+    func emitWave(you: Double, model: Double = 0) {
+        onWaveSample?(WaveLevelSample(you: you, model: model, overlap: you > 0.2 && model > 0.2))
+    }
+
     func simulateRouteChange(to next: AudioOutputRoute) {
         let transition = AudioRouteTransition.classify(from: currentOutputRoute, to: next)
         currentOutputRoute = next

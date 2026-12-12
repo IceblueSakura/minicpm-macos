@@ -334,5 +334,41 @@ struct SidelampDuplexUITests {
         let sidebarSize = sidebarHost.fittingSize
         #expect(sidebarSize.width >= 200)
         #expect(sidebarSize.height >= 200)
+
+        // Overlay strip + failed waiting/dispatch terminal states + retrievable collapsed confirmation strip.
+        let now = Date.now
+        store.presentOverlay(.attentionNoteProposal(note: "我分心刷手机时，轻声提醒我回到手头的事。"), at: now)
+        _ = store.presentOverlay(
+            .waitingTask(title: "正在整理要点", nextStepHint: "可以重试，或换用其他模型。"),
+            timeoutSeconds: 5,
+            at: now.addingTimeInterval(-10)
+        )
+        _ = store.presentOverlay(
+            .reminderProposal(title: "提交周报", fireAt: now.addingTimeInterval(3600), tier: .shortContextual, contextSnippet: nil),
+            timeoutSeconds: 5,
+            at: now.addingTimeInterval(-10)
+        )
+        store.expireTimedOutOverlays(at: now)
+        let failedTrace = TurnActionTrace(specialistDispatches: [
+            SpecialistDispatchStep.forProfile(
+                ModelCatalog.ocr10,
+                taskDescription: "识别表格",
+                detail: "等待超时，已停止等待。可以重试，或换用其他模型。",
+                readiness: .failed
+            )
+        ])
+        let overlayHost = NSHostingView(
+            rootView: VStack(alignment: .leading, spacing: 10) {
+                ConversationOverlayStrip(store: store, onFailure: { _ in }, onOpenModelSwitcher: {})
+                ActionTraceGroupView(trace: failedTrace, onOpenModelSwitcher: {})
+                RetrievableCollapsedOverlaysStrip(store: store)
+            }
+            .padding(16)
+            .frame(width: 520)
+            .minicpmTheme(surfaceID: "plain", accentID: "celadon", appearance: .light)
+        )
+        let overlaySize = overlayHost.fittingSize
+        #expect(overlaySize.width > 200)
+        #expect(overlaySize.height > 80)
     }
 }

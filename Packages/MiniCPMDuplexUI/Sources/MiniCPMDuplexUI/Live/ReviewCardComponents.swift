@@ -29,16 +29,19 @@ public struct ActionTraceGroupView: View {
     @ScaledMetric(relativeTo: .caption2) private var dotDiameter: CGFloat = 5
     let summary: String
     let steps: [StepRow]
+    let onOpenModelSwitcher: (() -> Void)?
     @State private var expanded = false
 
-    public init(summary: String, steps: [(icon: String, label: String, detail: String)]) {
+    public init(summary: String, steps: [(icon: String, label: String, detail: String)], onOpenModelSwitcher: (() -> Void)? = nil) {
         self.summary = summary
         self.steps = steps.map { StepRow(icon: $0.icon, label: $0.label, detail: $0.detail, readiness: .completed) }
+        self.onOpenModelSwitcher = onOpenModelSwitcher
     }
 
-    public init(trace: TurnActionTrace, summary: String? = nil) {
+    public init(trace: TurnActionTrace, summary: String? = nil, onOpenModelSwitcher: (() -> Void)? = nil) {
         self.summary = summary ?? trace.collapsedSummary ?? ""
         self.steps = Self.stepRows(from: trace)
+        self.onOpenModelSwitcher = onOpenModelSwitcher
     }
 
     static func stepRows(from trace: TurnActionTrace) -> [StepRow] {
@@ -47,8 +50,12 @@ public struct ActionTraceGroupView: View {
         }
     }
 
+    private var failedStep: StepRow? {
+        steps.last { $0.readiness == .failed }
+    }
+
     private var indicatorColor: Color {
-        if steps.last?.readiness == .fallback { return theme.amber }
+        if steps.contains(where: { $0.readiness == .failed || $0.readiness == .fallback }) { return theme.amber }
         return theme.jade
     }
 
@@ -65,7 +72,7 @@ public struct ActionTraceGroupView: View {
                         .accessibilityHidden(true)
                     Text(summary)
                         .font(.caption)
-                        .foregroundStyle(theme.ink3)
+                        .foregroundStyle(failedStep != nil ? theme.amber : theme.ink3)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     if !steps.isEmpty {
@@ -82,13 +89,28 @@ public struct ActionTraceGroupView: View {
             .accessibilityLabel(summary)
             .accessibilityHint(steps.isEmpty ? "" : (expanded ? "收起专才协作详情" : "展开查看专才协作详情"))
 
+            if !expanded, let failed = failedStep, !failed.detail.isEmpty {
+                HStack(spacing: 8) {
+                    Text(failed.detail)
+                        .font(.caption2)
+                        .foregroundStyle(theme.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let onOpenModelSwitcher {
+                        Button("换用其他模型", action: onOpenModelSwitcher)
+                            .minicpmTextAction(theme.jade)
+                            .font(.caption2)
+                    }
+                }
+                .padding(.leading, 11)
+            }
+
             if expanded, !steps.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
                     ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Image(systemName: step.icon)
                                 .font(.caption2)
-                                .foregroundStyle(step.readiness == .fallback ? theme.amber : theme.ink3)
+                                .foregroundStyle((step.readiness == .fallback || step.readiness == .failed) ? theme.amber : theme.ink3)
                                 .frame(width: 14)
                             Text(step.label)
                                 .font(.caption.weight(.medium))
@@ -99,6 +121,12 @@ public struct ActionTraceGroupView: View {
                                     .foregroundStyle(theme.ink3)
                             }
                         }
+                    }
+                    if failedStep != nil, let onOpenModelSwitcher {
+                        Button("换用其他模型", action: onOpenModelSwitcher)
+                            .minicpmTextAction(theme.jade)
+                            .font(.caption2)
+                            .padding(.top, 2)
                     }
                 }
                 .padding(.leading, 12)
@@ -296,7 +324,7 @@ public struct LiveHandoffSuggestionBar: View {
                 .help("将交给 \(targetModelName) 处理")
             Spacer(minLength: 6)
             Button("继续聊", action: onDismiss)
-                .buttonStyle(.bordered)
+                .minicpmSecondaryPill()
                 .controlSize(.small)
             Button("转交处理", action: onHandoff)
                 .minicpmProminentPill()
@@ -305,6 +333,318 @@ public struct LiveHandoffSuggestionBar: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .sidebandCard(cornerRadius: 12, fill: theme.raised, borderColor: theme.jade.opacity(0.35))
+    }
+}
+
+/// Renders active dialogue-triggered overlay cards with explicit terminal states
+/// (`information-architecture.md`: 对话拉起的浮层与卡片终态).
+public struct ConversationOverlayStrip: View {
+    @Environment(\.minicpmTheme) private var theme
+    let store: DuplexSessionStore
+    let onFailure: (String) -> Void
+    let onOpenModelSwitcher: (() -> Void)?
+    @State private var busyCardIDs: Set<UUID> = []
+
+    public init(
+        store: DuplexSessionStore,
+        onFailure: @escaping (String) -> Void,
+        onOpenModelSwitcher: (() -> Void)? = nil
+    ) {
+        self.store = store
+        self.onFailure = onFailure
+        self.onOpenModelSwitcher = onOpenModelSwitcher
+    }
+
+    public var body: some View {
+        let cards = store.visibleOverlays
+        if !cards.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(cards) { card in
+                    cardView(card)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: cards.map(\.id))
+        }
+    }
+
+    @ViewBuilder
+    private func cardView(_ card: ConversationOverlayCard) -> some View {
+        let isBusy = busyCardIDs.contains(card.id)
+        switch card.state {
+        case .waiting:
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.mini)
+                Text(card.kind.headline)
+                    .font(.caption)
+                    .foregroundStyle(theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+                Spacer(minLength: 6)
+                Button(card.kind.secondaryActionTitle) {
+                    store.dismissOverlay(id: card.id)
+                }
+                .minicpmSecondaryPill()
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .sidebandCard(cornerRadius: 11, fill: theme.raised, borderColor: theme.line)
+
+        case .failed(let reason, let nextStepHint):
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(theme.amber)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(card.kind.headline)：\(reason)")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(theme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !nextStepHint.isEmpty {
+                        Text(nextStepHint)
+                            .font(.caption2)
+                            .foregroundStyle(theme.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .layoutPriority(1)
+                Spacer(minLength: 6)
+                HStack(spacing: 6) {
+                    if let onOpenModelSwitcher, !store.isLiveNonEnded {
+                        Button("换用其他模型", action: onOpenModelSwitcher)
+                            .minicpmSecondaryPill()
+                    }
+                    Button("知道了") {
+                        store.dismissOverlay(id: card.id)
+                    }
+                    .minicpmProminentPill()
+                }
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .sidebandCard(cornerRadius: 11, fill: theme.amberSoft, borderColor: theme.amber.opacity(0.45))
+
+        case .active:
+            activeCardView(card, isBusy: isBusy)
+
+        case .confirmed, .dismissed, .collapsed:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func activeCardView(_ card: ConversationOverlayCard, isBusy: Bool) -> some View {
+        switch card.kind {
+        case .liveHandoff(_, let modelName, let reason):
+            LiveHandoffSuggestionBar(
+                targetModelName: modelName,
+                reason: reason,
+                onHandoff: { runAsync(card.id) { try await store.confirmOverlay(id: card.id) } },
+                onDismiss: { store.dismissOverlay(id: card.id) }
+            )
+            .disabled(isBusy)
+
+        case .dueReminder(_, let title):
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: "bell.badge.fill")
+                    .font(.callout)
+                    .foregroundStyle(theme.amber)
+                Text("提醒到点：\(title)")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+                Spacer(minLength: 6)
+                HStack(spacing: 6) {
+                    Button("延后 10 分钟") {
+                        runAsync(card.id) { try await store.snoozeDueReminderOverlay(id: card.id) }
+                    }
+                    .minicpmSecondaryPill()
+                    Button("完成") {
+                        runAsync(card.id) { try await store.confirmOverlay(id: card.id) }
+                    }
+                    .minicpmProminentPill()
+                    Button("取消提醒") {
+                        runAsync(card.id) {
+                            if case .dueReminder(let reminderID, _) = card.kind {
+                                await store.reminders.cancelReminder(id: reminderID)
+                            }
+                            store.dismissOverlay(id: card.id)
+                        }
+                    }
+                    .minicpmTextAction(theme.ink3)
+                }
+                .controlSize(.small)
+                .disabled(isBusy)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .sidebandCard(cornerRadius: 11, fill: theme.amberSoft.opacity(0.85), borderColor: theme.amber.opacity(0.45))
+
+        case .reminderProposal(_, _, _, let snippet):
+            confirmationRow(
+                icon: "bell.and.waves.left.and.right",
+                tint: theme.amber,
+                headline: card.kind.headline,
+                detail: snippet,
+                primaryTitle: card.kind.primaryActionTitle ?? "确认",
+                secondaryTitle: card.kind.secondaryActionTitle,
+                isBusy: isBusy,
+                onConfirm: { runAsync(card.id) { try await store.confirmOverlay(id: card.id) } },
+                onDismiss: { store.dismissOverlay(id: card.id) }
+            )
+
+        case .attentionNoteProposal:
+            confirmationRow(
+                icon: "sparkles",
+                tint: theme.jade,
+                headline: card.kind.headline,
+                detail: "确认后会写入当前场景人设的「可以主动开口的情况」。",
+                primaryTitle: card.kind.primaryActionTitle ?? "添加",
+                secondaryTitle: card.kind.secondaryActionTitle,
+                isBusy: isBusy,
+                onConfirm: { runAsync(card.id) { try await store.confirmOverlay(id: card.id) } },
+                onDismiss: { store.dismissOverlay(id: card.id) }
+            )
+
+        case .informationalNotice(let headline, let detail):
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: "info.circle")
+                    .font(.callout)
+                    .foregroundStyle(theme.jade)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(headline)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(theme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let detail, !detail.isEmpty {
+                        Text(detail)
+                            .font(.caption2)
+                            .foregroundStyle(theme.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .layoutPriority(1)
+                Spacer(minLength: 6)
+                Button("知道了") {
+                    store.dismissOverlay(id: card.id)
+                }
+                .minicpmSecondaryPill()
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .sidebandCard(cornerRadius: 11, fill: theme.raised, borderColor: theme.line)
+
+        case .waitingTask:
+            EmptyView()
+        }
+    }
+
+    private func confirmationRow(
+        icon: String,
+        tint: Color,
+        headline: String,
+        detail: String?,
+        primaryTitle: String,
+        secondaryTitle: String,
+        isBusy: Bool,
+        onConfirm: @escaping () -> Void,
+        onDismiss: @escaping () -> Void
+    ) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: icon)
+                .font(.callout)
+                .foregroundStyle(tint)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(headline)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let detail, !detail.isEmpty {
+                    Text(detail)
+                        .font(.caption2)
+                        .foregroundStyle(theme.ink2)
+                        .lineLimit(2)
+                }
+            }
+            .layoutPriority(1)
+            Spacer(minLength: 6)
+            HStack(spacing: 6) {
+                Button(secondaryTitle, action: onDismiss)
+                    .minicpmSecondaryPill()
+                Button(primaryTitle, action: onConfirm)
+                    .minicpmProminentPill()
+            }
+            .controlSize(.small)
+            .disabled(isBusy)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .sidebandCard(cornerRadius: 11, fill: theme.raised, borderColor: tint.opacity(0.4))
+        .accessibilityHint("也可以直接口头说“好”或“不用”")
+    }
+
+    private func runAsync(_ id: UUID, _ operation: @escaping () async throws -> Void) {
+        guard !busyCardIDs.contains(id) else { return }
+        busyCardIDs.insert(id)
+        Task {
+            defer { busyCardIDs.remove(id) }
+            do {
+                try await operation()
+            } catch {
+                onFailure(error.localizedDescription)
+            }
+        }
+    }
+}
+
+/// Collapsed unhandled confirmation cards kept retrievable inside the owning conversation / Today stream
+/// (`information-architecture.md` rule 2: never auto-executed, recoverable after auto-collapse).
+struct RetrievableCollapsedOverlaysStrip: View {
+    @Environment(\.minicpmTheme) private var theme
+    let store: DuplexSessionStore
+    @State private var expanded = false
+
+    var body: some View {
+        let collapsed = store.retrievableCollapsedOverlays
+        if !collapsed.isEmpty {
+            DisclosureGroup(isExpanded: $expanded) {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(collapsed) { card in
+                        HStack(spacing: 8) {
+                            Text(card.kind.headline)
+                                .font(.caption)
+                                .foregroundStyle(theme.ink2)
+                                .lineLimit(2)
+                                .layoutPriority(1)
+                            Spacer(minLength: 6)
+                            Button("重新打开") {
+                                store.reopenCollapsedOverlay(id: card.id)
+                            }
+                            .minicpmSecondaryPill()
+                            .controlSize(.small)
+                        }
+                    }
+                }
+                .padding(.top, 6)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "tray")
+                        .font(.caption)
+                        .foregroundStyle(theme.amber)
+                    Text("已收起 \(collapsed.count) 条未处理的确认卡片")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(theme.ink2)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .sidebandCard(cornerRadius: 10, fill: theme.sunken, borderColor: theme.line)
+        }
     }
 }
 
@@ -638,3 +978,54 @@ public struct WebSearchConfirmationCard: View {
         .sidebandCard(borderColor: (isOffline ? theme.cinnabar : theme.amber).opacity(0.45))
     }
 }
+
+#if DEBUG
+#Preview("浮层与卡片终态 · 确认、转交与超时失败", traits: .sizeThatFitsLayout) {
+    PreviewStage(.ready) { store in
+        VStack(alignment: .leading, spacing: 12) {
+            ConversationOverlayStrip(store: store, onFailure: { _ in }, onOpenModelSwitcher: {})
+            ActionTraceGroupView(
+                trace: TurnActionTrace(specialistDispatches: [
+                    SpecialistDispatchStep(
+                        modelID: ModelCatalog.ocr10.id,
+                        modelDisplayName: "MiniCPM-OCR",
+                        actionSummary: SpecialistDispatchStep.makeSummary(
+                            modelDisplayName: "MiniCPM-OCR",
+                            taskDescription: "识别表格",
+                            readiness: .failed
+                        ),
+                        detail: "等待超时，已停止等待。可以重试，或换用其他模型。",
+                        readiness: .failed
+                    )
+                ]),
+                onOpenModelSwitcher: {}
+            )
+            RetrievableCollapsedOverlaysStrip(store: store)
+        }
+        .padding(20)
+        .frame(idealWidth: 560)
+        .task {
+            let now = Date.now
+            store.presentOverlay(.attentionNoteProposal(note: "我分心刷手机时，轻声提醒我回到手头的事。"), at: now)
+            let waitCard = store.presentOverlay(
+                .waitingTask(title: "正在整理刚才的文档要点", nextStepHint: "可以重试，或换用其他模型。"),
+                timeoutSeconds: 10,
+                at: now.addingTimeInterval(-30)
+            )
+            _ = waitCard
+            let collapsed = store.presentOverlay(
+                .reminderProposal(
+                    title: "给张总回电话",
+                    fireAt: now.addingTimeInterval(1800),
+                    tier: .shortContextual,
+                    contextSnippet: "提到 15:00 给张总回电话"
+                ),
+                timeoutSeconds: 10,
+                at: now.addingTimeInterval(-30)
+            )
+            _ = collapsed
+            store.expireTimedOutOverlays(at: now)
+        }
+    }
+}
+#endif

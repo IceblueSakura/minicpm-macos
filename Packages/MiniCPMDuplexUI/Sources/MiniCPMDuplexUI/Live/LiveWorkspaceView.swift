@@ -60,7 +60,7 @@ public struct LiveWorkspaceView: View {
         defaultDeepThinking: Bool = false,
         liveListenMode: Binding<String>? = nil,
         activePersonaTitle: String = "日常伴侣",
-        availablePersonaTitles: [String] = ["日常伴侣", "口语陪练", "文档导读", "看屏讨论搭档", "简洁直答"],
+        availablePersonaTitles: [String] = PersonaPresetItem.defaults.map(\.title),
         onSelectPersona: ((String) -> Void)? = nil,
         savedModelFolderName: String? = nil,
         onLoadSavedModel: (() -> Void)? = nil,
@@ -148,6 +148,15 @@ public struct LiveWorkspaceView: View {
                     acquisition: acquisition,
                     onLoadSavedModel: onLoadSavedModel,
                     onReloadModel: onReloadModel
+                )
+
+                ConversationOverlayStrip(
+                    store: store,
+                    onFailure: { failure = $0 },
+                    onOpenModelSwitcher: {
+                        guard !store.isLiveNonEnded else { return }
+                        showsModelSwitcher = true
+                    }
                 )
 
                 if store.isViewingOtherConversationDuringLive {

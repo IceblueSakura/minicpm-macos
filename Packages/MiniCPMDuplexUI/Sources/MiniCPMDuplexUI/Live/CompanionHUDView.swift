@@ -545,6 +545,12 @@ public struct CompanionHUDView: View {
         .padding()
 }
 
+#Preview("HUD · 持续倾听 · 对话中", traits: .sizeThatFitsLayout) {
+    @Previewable @State var expanded = true
+    PreviewStage(.ambientConversation) { CompanionHUDView(store: $0, isExpanded: $expanded, onOpenMainWindow: {}) }
+        .padding()
+}
+
 #Preview("HUD · 主题矩阵 · 浅色", traits: .sizeThatFitsLayout) {
     PreviewStage(.live) { store in
         PreviewThemeMatrix(.light) { CompanionHUDView(store: store, isExpanded: .constant(false), onOpenMainWindow: {}) }

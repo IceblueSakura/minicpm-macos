@@ -59,6 +59,12 @@ struct LiveSessionSettingsPage: View {
                     Text("积极搭话").tag(ProactivityLevel.proactive)
                 }
 
+                Text(prefs.proactivityLevel == .proactive
+                     ? "会按「声音与人设」中的「可以主动开口的情况」寻找时机简短开口，并遵守冷却与专注模式。"
+                     : "只在你明确对它说话、到点提醒或对话窗口内开口；关注说明仅用于理解语境。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
                 Toggle("会议与通话时自动退让静音", isOn: $prefs.autoYieldOnMeetingContention)
 
                 if store.isYieldedForAudioContention {

@@ -15,6 +15,7 @@ struct VoiceAndPersonaSettingsPage: View {
 
     @State private var newPresetTitle = ""
     @State private var newPresetPrompt = ""
+    @State private var newAttentionNote = ""
     @State private var showsImportPreset = false
     @State private var showsNewPreset = false
 
@@ -95,6 +96,70 @@ struct VoiceAndPersonaSettingsPage: View {
             }
 
             Section {
+                if prefs.activeAttentionNotes.isEmpty {
+                    Text("尚未添加条件。可点下方默认模板快速加入，或直接写下希望它主动开口的情况。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(prefs.activeAttentionNotes, id: \.self) { note in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: "sparkles")
+                                .font(.caption2)
+                                .foregroundStyle(theme.jade)
+                                .accessibilityHidden(true)
+                            Text(note)
+                                .font(.callout)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 8)
+                            Button {
+                                prefs.removeAttentionNote(note)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help("移除这条说明")
+                            .accessibilityLabel("移除：\(note)")
+                        }
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    TextField(
+                        "添加一条自然语言说明",
+                        text: $newAttentionNote,
+                        prompt: Text("例如：我分心刷手机时，轻声提醒我")
+                    )
+                    .onSubmit(addDraftAttentionNote)
+                    Button("添加", action: addDraftAttentionNote)
+                        .disabled(newAttentionNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+
+                HStack(spacing: 8) {
+                    Text("默认模板")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    ForEach(AttentionNoteTemplate.defaults) { template in
+                        let included = prefs.activeAttentionNotes.contains(template.text)
+                        Button {
+                            prefs.toggleAttentionNoteTemplate(template)
+                        } label: {
+                            Label(template.label, systemImage: included ? "checkmark" : "plus")
+                                .font(.caption)
+                        }
+                        .minicpmSecondaryPill(highlighted: included)
+                        .controlSize(.small)
+                        .help(template.text)
+                    }
+                    Spacer(minLength: 0)
+                }
+            } header: {
+                Text("可以主动开口的情况（\(prefs.activePersonaTitle)）")
+            } footer: {
+                Text(attentionNotesFooterText)
+            }
+
+            Section {
                 // Clicking a row selects it; export/delete live in the row's menu and context menu.
                 ForEach(prefs.personaPresets) { item in
                     let isSelected = prefs.selectedPersonaID == item.id
@@ -104,7 +169,14 @@ struct VoiceAndPersonaSettingsPage: View {
                             .opacity(isSelected ? 1 : 0)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(item.title).fontWeight(isSelected ? .semibold : .regular)
+                            HStack(spacing: 6) {
+                                Text(item.title).fontWeight(isSelected ? .semibold : .regular)
+                                if !item.attentionNotes.isEmpty {
+                                    Text("含 \(item.attentionNotes.count) 条关注说明")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
                             Text(item.systemPrompt)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
@@ -158,7 +230,8 @@ struct VoiceAndPersonaSettingsPage: View {
                             replyLanguage: prefs.replyLanguagePreference,
                             defaultVoice: prefs.selectedPresetVoice,
                             proactiveCooldownSeconds: prefs.proactiveCooldownSeconds,
-                            routingPreference: prefs.routingMode
+                            routingPreference: prefs.routingMode,
+                            attentionNotes: prefs.activeAttentionNotes
                         )
                         prefs.personaPresets.append(created)
                         prefs.selectedPersonaID = created.id
@@ -186,15 +259,29 @@ struct VoiceAndPersonaSettingsPage: View {
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             do {
                 let data = try Data(contentsOf: url)
-                var imported = try JSONDecoder().decode(PersonaPresetItem.self, from: data)
-                imported.id = UUID().uuidString
-                imported.callName = ""
+                let imported = try JSONDecoder().decode(PersonaPresetItem.self, from: data).sanitizedForImport()
                 prefs.personaPresets.append(imported)
                 prefs.applyPersonaByTitle(imported.title)
             } catch {
                 onReportError("无法读取人设文件：\(error.localizedDescription)")
             }
         }
+    }
+
+    private var attentionNotesFooterText: String {
+        switch prefs.proactivityLevel {
+        case .proactive:
+            "当前为「积极搭话」档，伴侣会按以上说明在合适时机简短开口。关注说明会随人设导出分享；口头说“以后看到我……就……”会在你确认后写入。"
+        case .quietObserver:
+            "当前为「克制观察」档，以上说明只用于理解语境，不会据此主动开口。如需主动提醒，可在「实时与在场」切到「积极搭话」。"
+        }
+    }
+
+    private func addDraftAttentionNote() {
+        let trimmed = newAttentionNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        prefs.appendAttentionNoteToActivePersona(trimmed)
+        newAttentionNote = ""
     }
 
     @ViewBuilder private func personaActions(_ item: PersonaPresetItem) -> some View {
@@ -210,9 +297,8 @@ struct VoiceAndPersonaSettingsPage: View {
     }
 
     private func exportPersonaPreset(_ item: PersonaPresetItem) {
-        var sanitized = item
         // Strictly exclude personal call name, conversations, global preferences, and custom voices (I10).
-        sanitized.callName = ""
+        let sanitized = item.sanitizedForExport()
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "\(item.title)-preset.json"
         panel.title = "导出场景人设预设（不含个人对话与自定义音色）"

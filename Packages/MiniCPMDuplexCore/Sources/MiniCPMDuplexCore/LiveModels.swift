@@ -15,6 +15,8 @@ public enum LiveTurnState: String, CaseIterable, Identifiable, Sendable, Equatab
     case preparing
     case listening
     case userSpeaking
+    /// 正在想…: the user finished speaking where a reply is expected, and the model has not started yet.
+    case thinking
     case responding
     case forceListen
     case overlap
@@ -25,7 +27,7 @@ public enum LiveTurnState: String, CaseIterable, Identifiable, Sendable, Equatab
 
     public var allowsCapture: Bool {
         switch self {
-        case .listening, .userSpeaking, .responding, .forceListen, .overlap: true
+        case .listening, .userSpeaking, .thinking, .responding, .forceListen, .overlap: true
         case .preparing, .paused, .restarting: false
         }
     }

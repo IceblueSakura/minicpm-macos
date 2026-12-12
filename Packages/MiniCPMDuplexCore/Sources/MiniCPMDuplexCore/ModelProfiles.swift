@@ -324,6 +324,12 @@ public struct TurnMessage: Identifiable, Codable, Sendable, Equatable {
             dispatchSteps: try c.decodeIfPresent([SpecialistDispatchStep].self, forKey: .dispatchSteps) ?? [],
             actionTrace: try c.decodeIfPresent(TurnActionTrace.self, forKey: .actionTrace)
         )
+        // A decoded message is a record, never a turn in flight: a turn cut short by quitting must not
+        // reopen as an endless spinner or 正在准备… row.
+        isStreaming = false
+        for index in dispatchSteps.indices where dispatchSteps[index].isPending {
+            dispatchSteps[index].settle(as: .cancelled, taskDescription: "")
+        }
     }
 
     public func encode(to encoder: any Encoder) throws {

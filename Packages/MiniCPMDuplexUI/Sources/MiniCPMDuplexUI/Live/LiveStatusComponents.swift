@@ -21,8 +21,14 @@ struct LiveTurnBadge: View {
         switch store.turnState {
         case .preparing, .paused, .restarting: return theme.amber
         case .userSpeaking, .overlap: return theme.ink
-        case .listening, .responding, .forceListen: return theme.jade
+        case .listening, .thinking, .responding, .forceListen: return theme.jade
         }
+    }
+
+    /// 对话中 marks the ambient conversation-active window: follow-ups need no addressing until it fades.
+    /// A focused call is a conversation throughout, so it carries no marker.
+    private var showsConversationMarker: Bool {
+        store.lifecycle == .active && store.liveSessionKind == .ambientListening && store.isConversationActive
     }
 
     private var formattedElapsed: String {
@@ -36,10 +42,21 @@ struct LiveTurnBadge: View {
             }
             StatusDot(turnLightColor)
             Text(statusWord).font(.caption.weight(.medium)).foregroundStyle(.primary)
+            if showsConversationMarker {
+                Text("对话中")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(theme.jade)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(theme.jadeSoft.opacity(0.8), in: .capsule)
+                    .help("这段时间内接着说不用叫它")
+                    .transition(.opacity)
+            }
             if store.isLiveNonEnded {
                 Text(formattedElapsed).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
         }
+        .animation(.easeOut(duration: 0.6), value: showsConversationMarker)
         .fixedSize(horizontal: true, vertical: false)
     }
 }
@@ -57,7 +74,8 @@ struct LiveWaveformStrip: View {
             ? Self.idleBars
             : raw.map { WaveBarSample(you: $0.you, model: $0.model, overlap: $0.overlap, frameTick: $0.frameTick) }
         DualTrackWaveformView(samples: bars, style: style,
-                              isPaused: store.lifecycle != .active || (dimsWhenMuted && !store.micOn))
+                              isPaused: store.lifecycle != .active
+                                  || (dimsWhenMuted && !store.micOn && store.turnState != .thinking && store.turnState != .responding))
     }
 }
 
@@ -84,7 +102,7 @@ struct LivePresenceStage: View {
 
     /// Only an attentive, open microphone breathes; muted or paused stays a still, dimmed baseline.
     private var isBreathing: Bool {
-        store.lifecycle == .active && store.turnState == .listening && store.micOn
+        store.lifecycle == .active && (store.turnState == .thinking || (store.turnState == .listening && store.micOn))
     }
 
     private var headline: String {

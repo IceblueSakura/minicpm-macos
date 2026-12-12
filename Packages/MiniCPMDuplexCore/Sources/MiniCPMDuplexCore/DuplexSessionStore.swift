@@ -59,16 +59,24 @@ public final class DuplexSessionStore {
     public let telemetry: TelemetryStore
     public let reminders: ReminderStore
     public let ambientRecall: Ambient24hRecallStore
+    public let overlays: ConversationOverlayController
 
     /// 开发者模式: model names, runtime readings and technical notes in the UI, plus local directory import.
     public var isDeveloperMode: Bool = false
     public var hardwareProfile = DeviceHardwareProfile()
     public private(set) var lastRuntimeError: String?
     public private(set) var activeLiveSessionUUID: UUID?
+    /// How long a pending specialist dispatch may stay in 正在准备/正在请… before transitioning to `.failed`. **[待实测]**
+    public var specialistDispatchTimeoutSeconds: TimeInterval = 45
+    /// Auto-collapse timeout for non-hard-brake informational banners (`AmbientReturnPrompt`, non-confirm `AwayReturnSummary`). **[待实测]**
+    public var informationalBannerTimeoutSeconds: TimeInterval = 90
     @ObservationIgnored public var onWillStartLiveSession: (@MainActor () -> Void)?
+    /// Called when the user explicitly confirms an oral attention-note addition (`live-session.md` §1).
+    @ObservationIgnored public var onAttentionNoteConfirmed: (@MainActor (String) -> Void)?
     @ObservationIgnored private var liveCaptureStarted = false
     @ObservationIgnored private let undoDeletionDelay: Duration
     @ObservationIgnored private(set) var deletionTask: Task<Void, Never>?
+    @ObservationIgnored private var dispatchTimeoutTask: Task<Void, Never>?
     @ObservationIgnored private var activeDispatchTasks: [UUID: (modelDisplayName: String, taskDescription: String)] = [:]
 
     public init(
@@ -106,6 +114,7 @@ public final class DuplexSessionStore {
         self.telemetry = TelemetryStore()
         self.reminders = ReminderStore(persistenceURL: remindersPersistenceURL, systemSync: systemReminderSync)
         self.ambientRecall = Ambient24hRecallStore(isEnabled: false, persistenceURL: ambientRecallPersistenceURL)
+        self.overlays = ConversationOverlayController()
         wireCallbacks()
     }
 
@@ -176,6 +185,8 @@ public final class DuplexSessionStore {
     public var micOn: Bool { live.micOn }
     public var visionChannel: LiveVisionChannel { live.visionChannel }
     public var forceListen: Bool { live.forceListen }
+    /// Visible conversation-active window (对话中); see `LiveDuplexController.conversationActiveSecondsRemaining`.
+    public var isConversationActive: Bool { live.isConversationActive }
     public var pauseReason: LivePauseReason? { live.pauseReason }
     public var currentPressure: PressureLevel { live.currentPressure }
     public var visionState: VisionRuntimeState? { live.visionState }
@@ -254,10 +265,22 @@ public final class DuplexSessionStore {
 
     // MARK: - Conversation Management
 
+    private func handleConversationSwitchOverlays(leaving previousID: UUID, wasTemporary: Bool) {
+        if wasTemporary {
+            // I5: temporary chat leaves zero trace in overlay history.
+            overlays.clearConversation(previousID)
+        } else {
+            overlays.collapseForTopicShift(in: previousID)
+        }
+    }
+
     public func createNewConversation(isTemporary: Bool = false) throws {
         guard !conversation.isGeneratingTurn else { throw StoreActionRejection.invalidState }
         if isTemporary && live.isLiveNonEnded { throw StoreActionRejection.liveSessionBlocksGlobalSwitch }
+        let leavingID = conversation.activeConversationID
+        let wasTemp = conversation.isTemporary
         conversation.createNewConversation(isTemporary: isTemporary)
+        handleConversationSwitchOverlays(leaving: leavingID, wasTemporary: wasTemp)
         modelSlot.capabilityGapPrompt = nil
     }
 
@@ -265,20 +288,25 @@ public final class DuplexSessionStore {
     public func toggleTemporaryConversation() throws {
         guard !conversation.isGeneratingTurn else { throw StoreActionRejection.invalidState }
         guard !live.isLiveNonEnded else { throw StoreActionRejection.liveSessionBlocksGlobalSwitch }
+        let leavingID = conversation.activeConversationID
+        let wasTemp = conversation.isTemporary
         if conversation.isTemporary {
             conversation.exitTemporaryConversation()
         } else {
             conversation.createNewConversation(isTemporary: true)
         }
+        handleConversationSwitchOverlays(leaving: leavingID, wasTemporary: wasTemp)
         modelSlot.capabilityGapPrompt = nil
     }
 
     public func clearAllConversations(makeTemporary: Bool = false) throws {
         guard !live.isLiveNonEnded else { throw StoreActionRejection.liveSessionBlocksGlobalSwitch }
         guard !conversation.isGeneratingTurn else { throw StoreActionRejection.invalidState }
+        let idsToClear = conversation.conversations.map(\.id) + [conversation.activeConversationID]
         try conversation.clearAllConversations(makeTemporary: makeTemporary) { [mediaHost] rec in
             mediaHost.reclaimRecording(rec)
         }
+        for id in Set(idsToClear) { overlays.clearConversation(id) }
         ambientRecall.clearAll()
         deletionTask?.cancel()
         deletionTask = nil
@@ -291,13 +319,23 @@ public final class DuplexSessionStore {
 
     public func selectConversation(_ id: UUID) throws {
         guard !conversation.isGeneratingTurn else { throw StoreActionRejection.invalidState }
+        let leavingID = conversation.activeConversationID
+        let wasTemp = conversation.isTemporary
         conversation.selectConversation(id)
+        if leavingID != conversation.activeConversationID {
+            handleConversationSwitchOverlays(leaving: leavingID, wasTemporary: wasTemp)
+        }
         modelSlot.capabilityGapPrompt = nil
     }
 
     public func selectAmbientStream() throws {
         guard !conversation.isGeneratingTurn else { throw StoreActionRejection.invalidState }
+        let leavingID = conversation.activeConversationID
+        let wasTemp = conversation.isTemporary
         conversation.selectAmbientStream()
+        if leavingID != conversation.activeConversationID {
+            handleConversationSwitchOverlays(leaving: leavingID, wasTemporary: wasTemp)
+        }
         modelSlot.capabilityGapPrompt = nil
     }
 
@@ -515,7 +553,12 @@ public final class DuplexSessionStore {
         live.micOn = !muted
         if live.lifecycle == .active, !live.liveClosing { mediaHost.setMicMuted(muted) }
         if muted { live.pendingAudioUnit = nil }
-        if muted && (live.turnState == .userSpeaking || live.turnState == .overlap) { live.setTurnState(.listening) }
+        if muted && live.turnState == .userSpeaking {
+            // Push-to-listen release (or muting mid-sentence) ends the user's turn.
+            live.userFinishedSpeaking()
+        } else if muted && live.turnState == .overlap {
+            live.setTurnState(.listening)
+        }
     }
 
     public func pauseForSystemReason(_ reason: LivePauseReason) async {
@@ -683,7 +726,14 @@ public final class DuplexSessionStore {
         let previous = live.pushToTalk.previousPresenceMode
         live.pushToTalk = PushToTalkState(isActive: false, previousPresenceMode: previous, startedAt: nil)
         if live.lifecycle == .active && !live.liveClosing {
-            if live.micMutedBeforePushToTalk == true { setMicMuted(true) }
+            let wasSpeaking = live.turnState == .userSpeaking
+            if live.micMutedBeforePushToTalk == true {
+                setMicMuted(true)
+            }
+            if wasSpeaking && live.turnState != .thinking {
+                // Releasing push-to-talk explicitly addressed the companion, so a reply is expected.
+                live.userFinishedSpeaking(forceExpectReply: true)
+            }
             live.micMutedBeforePushToTalk = nil
         } else if !live.isLiveNonEnded {
             if live.presenceMode != .continuousAmbient || live.isYieldedForAudioContention || live.requiresManualPresenceResume {
@@ -892,6 +942,208 @@ public final class DuplexSessionStore {
         return ambientRecall.activeEntries(isTemporaryConversation: isTemp, now: now)
     }
 
+    // MARK: - Dialogue Overlay & Card Terminal-State Facade (`information-architecture.md`)
+
+    public var visibleOverlays: [ConversationOverlayCard] {
+        overlays.visibleCards(for: conversation.activeConversationID)
+    }
+
+    public var retrievableCollapsedOverlays: [ConversationOverlayCard] {
+        guard !conversation.isTemporary else { return [] }
+        return overlays.retrievableCollapsedCards(for: conversation.activeConversationID)
+    }
+
+    public var activeLiveHandoffOverlay: ConversationOverlayCard? {
+        overlays.activeLiveHandoff(for: conversation.activeConversationID)
+    }
+
+    @discardableResult
+    public func presentOverlay(
+        _ kind: ConversationOverlayKind,
+        in conversationID: UUID? = nil,
+        timeoutSeconds: Int? = nil,
+        at now: Date = .now
+    ) -> ConversationOverlayCard {
+        overlays.present(kind, in: conversationID ?? conversation.activeConversationID, timeoutSeconds: timeoutSeconds, at: now)
+    }
+
+    /// Confirms an overlay card via click or user-attributed voice, running the exact same underlying action.
+    public func confirmOverlay(
+        id: UUID,
+        by source: OverlayResolutionSource = .click,
+        at now: Date = .now
+    ) async throws {
+        guard let card = overlays.card(id: id), card.state == .active else { return }
+        switch card.kind {
+        case .liveHandoff(let targetModelID, _, _):
+            if live.isLiveNonEnded {
+                await endLiveSession()
+            }
+            if let profile = modelSlot.availableModels.first(where: { $0.id == targetModelID }),
+               profile.id != modelSlot.selectedModel.id {
+                try await switchModel(to: profile)
+            }
+            overlays.settle(id: id, confirmed: true, by: source, at: now)
+
+        case .reminderProposal(let title, let fireAt, let tier, let snippet):
+            guard !conversation.isTemporary else {
+                throw StoreActionRejection.temporaryConversationForbidsReminders
+            }
+            _ = try await scheduleReminder(
+                title: title,
+                contextSnippet: snippet,
+                tier: tier,
+                fireAt: fireAt,
+                conversationID: card.conversationID,
+                now: now
+            )
+            overlays.settle(id: id, confirmed: true, by: source, at: now)
+
+        case .attentionNoteProposal(let note):
+            guard !conversation.isTemporary else {
+                throw StoreActionRejection.invalidState
+            }
+            let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { throw StoreActionRejection.invalidState }
+            onAttentionNoteConfirmed?(trimmed)
+            overlays.settle(id: id, confirmed: true, by: source, at: now)
+
+        case .dueReminder(let reminderID, _):
+            _ = try await reminders.completeReminder(id: reminderID, now: now)
+            overlays.settle(id: id, confirmed: true, by: source, at: now)
+
+        case .waitingTask, .informationalNotice:
+            overlays.settle(id: id, confirmed: true, by: source, at: now)
+        }
+    }
+
+    /// Dismisses an overlay card without executing any pending side effect.
+    public func dismissOverlay(
+        id: UUID,
+        by source: OverlayResolutionSource = .click,
+        at now: Date = .now
+    ) {
+        overlays.settle(id: id, confirmed: false, by: source, at: now)
+    }
+
+    /// Snoozes a due-reminder overlay by `bySeconds` (default 10 minutes) and closes the card.
+    public func snoozeDueReminderOverlay(
+        id: UUID,
+        bySeconds: TimeInterval = 600,
+        by source: OverlayResolutionSource = .click,
+        at now: Date = .now
+    ) async throws {
+        guard let card = overlays.card(id: id), card.state == .active,
+              case .dueReminder(let reminderID, _) = card.kind else { return }
+        _ = try await reminders.snoozeReminder(id: reminderID, by: bySeconds, now: now)
+        overlays.settle(id: id, confirmed: true, by: source, at: now)
+    }
+
+    /// Re-opens an unhandled confirmation card that previously collapsed into conversation history.
+    @discardableResult
+    public func reopenCollapsedOverlay(id: UUID, at now: Date = .now) -> ConversationOverlayCard? {
+        overlays.reopenCollapsedCard(id: id, at: now)
+    }
+
+    /// Applies a spoken response ("好" / "不用" / "知道了" / "延后") to the top active overlay.
+    /// Enforces `I13` (only `.userMicrophone` attribution may act) and `L2` (never bypasses safety hard brakes).
+    @discardableResult
+    public func handleSpokenOverlayResponse(
+        _ utterance: String,
+        attribution: UtteranceAttribution,
+        at now: Date = .now
+    ) async -> Bool {
+        guard attribution.allowsUserFactOrAction else { return false }
+        guard let intent = SpokenOverlayIntent.parse(utterance) else { return false }
+
+        if let activeCard = visibleOverlays.last(where: { $0.state == .active }) {
+            switch intent {
+            case .confirm:
+                do {
+                    try await confirmOverlay(id: activeCard.id, by: .voiceUser, at: now)
+                    return true
+                } catch {
+                    lastRuntimeError = error.localizedDescription
+                    return false
+                }
+            case .dismiss:
+                if case .dueReminder(let reminderID, _) = activeCard.kind {
+                    await reminders.cancelReminder(id: reminderID, now: now)
+                }
+                dismissOverlay(id: activeCard.id, by: .voiceUser, at: now)
+                return true
+            case .acknowledge:
+                if activeCard.category == .informational {
+                    dismissOverlay(id: activeCard.id, by: .voiceUser, at: now)
+                    return true
+                }
+                if case .dueReminder = activeCard.kind {
+                    dismissOverlay(id: activeCard.id, by: .voiceUser, at: now)
+                    return true
+                }
+                return false
+            case .snooze:
+                if case .dueReminder = activeCard.kind {
+                    do {
+                        try await snoozeDueReminderOverlay(id: activeCard.id, by: .voiceUser, at: now)
+                        return true
+                    } catch {
+                        lastRuntimeError = error.localizedDescription
+                        return false
+                    }
+                }
+                return false
+            }
+        }
+
+        // Fall back to top non-hard-brake presence banners (`L2`: hard brakes strictly require manual click).
+        if live.pendingAmbientReturnPrompt != nil, !live.requiresManualPresenceResume {
+            switch intent {
+            case .confirm:
+                do {
+                    try confirmReturnToContinuousAmbient()
+                    return true
+                } catch {
+                    lastRuntimeError = error.localizedDescription
+                    return false
+                }
+            case .dismiss, .acknowledge:
+                dismissAmbientReturnPrompt()
+                return true
+            case .snooze:
+                return false
+            }
+        }
+
+        if let summary = live.pendingAwayReturnSummary,
+           !summary.requiresManualResume,
+           !live.requiresManualPresenceResume,
+           (intent == .acknowledge || intent == .dismiss) {
+            dismissAwayReturnSummary()
+            return true
+        }
+
+        return false
+    }
+
+    /// Expires timed-out overlays and non-hard-brake informational banners (`information-architecture.md` rules 2–3).
+    /// `L2` safety hard-brake banners never auto-expire or auto-execute.
+    public func expireTimedOutOverlays(at now: Date = .now) {
+        overlays.expireTimedOutCards(at: now)
+        if informationalBannerTimeoutSeconds > 0 {
+            if let prompt = live.pendingAmbientReturnPrompt,
+               now.timeIntervalSince(prompt.createdAt) >= informationalBannerTimeoutSeconds {
+                live.pendingAmbientReturnPrompt = nil
+            }
+            if let summary = live.pendingAwayReturnSummary,
+               !summary.requiresManualResume,
+               !live.requiresManualPresenceResume,
+               now.timeIntervalSince(summary.returnedAt) >= informationalBannerTimeoutSeconds {
+                live.pendingAwayReturnSummary = nil
+            }
+        }
+    }
+
     // MARK: - Hybrid Two-Tier Reminder Facade (I5 / I8 / I9)
 
     @discardableResult
@@ -971,6 +1223,7 @@ public final class DuplexSessionStore {
         live.idleSilentSeconds = 0
         live.idleCountdownSeconds = nil
         pauseLiveHardwareAndBuffers()
+        live.clearConversationClock()
         live.setTurnState(.paused)
         return true
     }
@@ -1187,6 +1440,8 @@ public final class DuplexSessionStore {
         conversation.appendTurnMessage(assistant)
         conversation.activeTurnID = assistant.id
         activeDispatchTasks[step.id] = (step.modelDisplayName, taskDescription)
+        overlays.collapseForTopicShift(in: conversation.activeConversationID)
+        scheduleDispatchTimeoutWatchdog(for: assistant.id)
         telemetry.lastTelemetrySource = .turn
         lastRuntimeError = nil
         if usedDraft {
@@ -1197,6 +1452,7 @@ public final class DuplexSessionStore {
         do {
             try await runtime.dispatchSpecialistTurn(request, specialist: specialist)
         } catch {
+            cancelDispatchTimeoutWatchdog()
             activeDispatchTasks.removeValue(forKey: step.id)
             if conversation.activeTurnID == assistant.id, let index = conversation.activeTurnIndex(for: assistant.id) {
                 conversation.activeTurnID = nil
@@ -1209,15 +1465,7 @@ public final class DuplexSessionStore {
                 } else {
                     conversation.mutateTurnMessage(at: index) { msg in
                         msg.isStreaming = false
-                        for idx in msg.dispatchSteps.indices where msg.dispatchSteps[idx].id == step.id {
-                            msg.dispatchSteps[idx].readiness = .fallback
-                            msg.dispatchSteps[idx].actionSummary = SpecialistDispatchStep.makeSummary(
-                                modelDisplayName: step.modelDisplayName,
-                                taskDescription: taskDescription,
-                                readiness: .fallback
-                            )
-                            msg.dispatchSteps[idx].completedAt = .now
-                        }
+                        self.settlePendingDispatchSteps(&msg, as: .fallback, detail: error.localizedDescription)
                     }
                 }
             }
@@ -1300,6 +1548,7 @@ public final class DuplexSessionStore {
                                                    text: text, attachments: attachments))
         conversation.appendTurnMessage(assistant)
         conversation.activeTurnID = assistant.id
+        overlays.collapseForTopicShift(in: conversation.activeConversationID)
         telemetry.lastTelemetrySource = .turn
         lastRuntimeError = nil
         conversation.draftText = ""
@@ -1316,34 +1565,76 @@ public final class DuplexSessionStore {
                     conversation.draftText = originalText
                     conversation.draftAttachments = attachments
                 } else {
-                    conversation.mutateTurnMessage(at: index) { $0.isStreaming = false }
+                    conversation.mutateTurnMessage(at: index) { msg in
+                        msg.isStreaming = false
+                        self.settlePendingDispatchSteps(&msg, as: .fallback, detail: error.localizedDescription)
+                    }
                 }
             }
             throw error
         }
     }
 
+    /// Settles every still-pending dispatch step of `msg` (fault, failed send, cancel, timeout), so no row waits forever.
+    private func settlePendingDispatchSteps(_ msg: inout TurnMessage, as terminal: SpecialistReadinessState, detail: String? = nil) {
+        for index in msg.dispatchSteps.indices where msg.dispatchSteps[index].isPending {
+            let meta = activeDispatchTasks.removeValue(forKey: msg.dispatchSteps[index].id)
+            msg.dispatchSteps[index].settle(as: terminal, taskDescription: meta?.taskDescription ?? "", detail: detail)
+        }
+    }
+
+    private func scheduleDispatchTimeoutWatchdog(for messageID: UUID) {
+        cancelDispatchTimeoutWatchdog()
+        guard specialistDispatchTimeoutSeconds > 0 else { return }
+        let timeout = specialistDispatchTimeoutSeconds
+        dispatchTimeoutTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(timeout)) } catch { return }
+            guard let self, self.conversation.activeTurnID == messageID else { return }
+            self.expireTimedOutDispatches(at: .now)
+        }
+    }
+
+    private func cancelDispatchTimeoutWatchdog() {
+        dispatchTimeoutTask?.cancel()
+        dispatchTimeoutTask = nil
+    }
+
+    /// Transitions any still-pending specialist dispatch on the active turn into `.failed` once past timeout,
+    /// guaranteeing no "正在准备 / 正在请…" placeholder waits indefinitely (`information-architecture.md` rule 3).
+    @discardableResult
+    public func expireTimedOutDispatches(at now: Date = .now) -> Bool {
+        guard specialistDispatchTimeoutSeconds > 0,
+              let id = conversation.activeTurnID,
+              let index = conversation.activeTurnIndex(for: id),
+              case .turnMessage(let existing) = conversation.timeline[index] else {
+            return false
+        }
+        let hasExpiredStep = existing.dispatchSteps.contains { step in
+            step.isPending && now.timeIntervalSince(step.startedAt) >= specialistDispatchTimeoutSeconds
+        }
+        guard hasExpiredStep else { return false }
+
+        cancelDispatchTimeoutWatchdog()
+        conversation.activeTurnID = nil
+        let reason = "等待超时，已停止等待。可以重试，或换用其他模型。"
+        conversation.mutateTurnMessage(at: index) { msg in
+            msg.isStreaming = false
+            self.settlePendingDispatchSteps(&msg, as: .failed, detail: reason)
+        }
+        lastRuntimeError = reason
+        Task { await self.runtime.cancelTurnGeneration() }
+        return true
+    }
+
     public func cancelTurnGeneration() async {
         guard let id = conversation.activeTurnID, let index = conversation.activeTurnIndex(for: id) else { return }
+        cancelDispatchTimeoutWatchdog()
         conversation.isCancellingTurn = true
         conversation.activeTurnID = nil
         conversation.mutateTurnMessage(at: index) { msg in
             msg.isStreaming = false
             msg.wasCancelled = true
-            for stepIdx in msg.dispatchSteps.indices
-                where msg.dispatchSteps[stepIdx].readiness == .preparing || msg.dispatchSteps[stepIdx].readiness == .running {
-                let stepID = msg.dispatchSteps[stepIdx].id
-                let meta = activeDispatchTasks.removeValue(forKey: stepID)
-                msg.dispatchSteps[stepIdx].readiness = .cancelled
-                if let meta {
-                    msg.dispatchSteps[stepIdx].actionSummary = SpecialistDispatchStep.makeSummary(
-                        modelDisplayName: meta.modelDisplayName,
-                        taskDescription: meta.taskDescription,
-                        readiness: .cancelled
-                    )
-                }
-                msg.dispatchSteps[stepIdx].completedAt = .now
-            }
+            self.settlePendingDispatchSteps(&msg, as: .cancelled)
         }
         await runtime.cancelTurnGeneration()
         conversation.isCancellingTurn = false
@@ -1387,13 +1678,16 @@ public final class DuplexSessionStore {
     }
 
     public func advanceElapsedSecond() {
+        expireTimedOutOverlays(at: .now)
         if live.lifecycle == .active || live.lifecycle == .paused {
             live.elapsedSeconds += 1
         }
         guard live.lifecycle == .active, !live.liveClosing else {
             live.idleCountdownSeconds = nil
+            live.clearConversationClock()
             return
         }
+        live.advanceConversationClock()
         // Continuous ambient mode never triggers the 10-minute silence auto-pause.
         guard !live.shouldSuppressIdleSilencePause else {
             live.idleSilentSeconds = 0
@@ -1703,8 +1997,9 @@ public final class DuplexSessionStore {
 
     private func wireCallbacks() {
         conversation.onDidDeleteConversationInternal = { [weak self] deletedID in
-            // I9: deleting a linked topic chat cancels pending reminders for that topic.
+            // I9: deleting a linked topic chat cancels pending reminders and discards overlays for that topic.
             self?.reminders.cancelPendingRemindersSchedulingSystemCleanup(forConversationID: deletedID)
+            self?.overlays.clearConversation(deletedID)
         }
 
         mediaHost.onCaptureTruthChanged = { [weak self] truth in
@@ -1834,9 +2129,13 @@ public final class DuplexSessionStore {
 
         case .faulted(let quarantined, let reason):
             lastRuntimeError = reason
+            cancelDispatchTimeoutWatchdog()
             if live.isLiveNonEnded { closeLivePipeline() }
             if let id = conversation.activeTurnID, let index = conversation.activeTurnIndex(for: id) {
-                conversation.mutateTurnMessage(at: index) { $0.isStreaming = false }
+                conversation.mutateTurnMessage(at: index) { msg in
+                    msg.isStreaming = false
+                    self.settlePendingDispatchSteps(&msg, as: .fallback, detail: RuntimeCopy.faultReason(reason, technical: false))
+                }
             }
             conversation.activeTurnID = nil
             modelSlot.residentModelIDs.removeAll()
@@ -1888,7 +2187,8 @@ public final class DuplexSessionStore {
         case .interrupted(let epoch):
             guard live.isLiveNonEnded, !live.liveClosing, epoch > live.currentEpoch else { return }
             mediaHost.flushPlaybackImmediately()
-            live.resetPipeline(epoch: epoch)
+            // Interrupting mid-conversation keeps the ambient conversation-active window open.
+            live.resetPipeline(epoch: epoch, clearConversationWindow: false)
             if live.lifecycle == .active { live.setTurnState(live.forceListen ? .forceListen : .listening) }
 
         case .suspended(let kv, let epoch):
@@ -1938,9 +2238,15 @@ public final class DuplexSessionStore {
             }
             switch kind {
             case .listen:
-                live.setTurnState(live.forceListen ? .forceListen : .listening)
+                if live.forceListen {
+                    live.setTurnState(.forceListen)
+                } else if live.turnState != .thinking {
+                    // The engine reports listen every unit; 正在想… holds until it speaks or the timeout lapses.
+                    live.setTurnState(.listening)
+                }
             case .speak, .listenWithTail:
                 live.setTurnState(.responding)
+                live.refreshConversationWindow()
                 telemetry.lastTelemetrySource = .live
                 live.keepLiveSessionAlive()
                 if !text.isEmpty { appendLiveEntry(.model(text: text, interrupted: false)) }
@@ -2016,6 +2322,7 @@ public final class DuplexSessionStore {
                 return modelSlot.selectedModel
             }()
             conversation.activeTurnID = nil
+            cancelDispatchTimeoutWatchdog()
             telemetry.recordTurnCompletion(metrics: metrics, selectedModel: servedProfile,
                                            helperBytes: bytes, pressure: live.currentPressure)
             for step in completedSteps {
@@ -2024,8 +2331,10 @@ public final class DuplexSessionStore {
             conversation.recordTurnCompletion(id: id)
 
         case .specialistDispatchUpdated(let id, let step):
-            if step.readiness == .completed || step.readiness == .fallback || step.readiness == .cancelled {
+            if !step.isPending {
                 activeDispatchTasks.removeValue(forKey: step.id)
+            } else if conversation.activeTurnID == id, dispatchTimeoutTask == nil {
+                scheduleDispatchTimeoutWatchdog(for: id)
             }
             conversation.upsertSpecialistDispatch(step, forMessageID: id)
 

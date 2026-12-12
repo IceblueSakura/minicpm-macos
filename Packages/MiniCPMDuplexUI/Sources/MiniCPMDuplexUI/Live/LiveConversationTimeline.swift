@@ -13,7 +13,7 @@ struct LiveConversationTimeline: View {
     var replyFont: ReplyFont = .system
     var customReplyFontFamily: String? = nil
     var activePersonaTitle: String = "日常伴侣"
-    var availablePersonaTitles: [String] = ["日常伴侣", "口语陪练", "文档导读", "看屏讨论搭档", "简洁直答"]
+    var availablePersonaTitles: [String] = PersonaPresetItem.defaults.map(\.title)
     var onSelectPersona: ((String) -> Void)? = nil
     var savedModelFolderName: String? = nil
     var onLoadSavedModel: (() -> Void)? = nil
@@ -86,6 +86,10 @@ struct LiveConversationTimeline: View {
 
         return LazyVStack(alignment: .leading, spacing: 16) {
             PresenceTimelineBannerStrip(store: store, onFailure: onFailure)
+
+            if !store.isTemporary {
+                RetrievableCollapsedOverlaysStrip(store: store)
+            }
 
             if !store.isTemporary, !activeReminders.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
@@ -334,7 +338,11 @@ struct LiveConversationTimeline: View {
                 // Default-visible single-line collapsed specialist dispatch row (I12, decoupled from isDeveloperMode).
                 if let trace = message.effectiveActionTrace, trace.isVisibleByDefault,
                    let summary = message.visibleDispatchSummary {
-                    ActionTraceGroupView(trace: trace, summary: summary)
+                    ActionTraceGroupView(
+                        trace: trace,
+                        summary: summary,
+                        onOpenModelSwitcher: store.isLiveNonEnded ? nil : onOpenModelSwitcher
+                    )
                 }
                 if let thinking = message.thinkingText, !thinking.isEmpty {
                     DisclosureGroup("已思考") {

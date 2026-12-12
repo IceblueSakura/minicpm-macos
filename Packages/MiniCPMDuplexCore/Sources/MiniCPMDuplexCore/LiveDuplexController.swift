@@ -51,6 +51,21 @@ public final class LiveDuplexController {
     public var customSystemPrompt: String = ""
     public internal(set) var idleCountdownSeconds: Int?
 
+    /// Seconds left in the visible conversation-active window (`conversationActiveUntil` in the spec), counted on
+    /// the one-second live tick. While it runs a follow-up needs no addressing, and ambient surfaces show 对话中.
+    public internal(set) var conversationActiveSecondsRemaining: Int?
+    /// Window length after an exchange. Tuning value **[待实测]**.
+    public var conversationActiveWindowSeconds = 30
+    /// How long 正在想… may wait for the model to start before quietly returning to 聆听中. **[待实测]**
+    public var thinkingTimeoutSeconds = 8
+    @ObservationIgnored var thinkingSecondsRemaining: Int?
+
+    public var isConversationActive: Bool { conversationActiveSecondsRemaining != nil }
+
+    /// A reply is expected after the user speaks in a focused call (the user started it to talk) or inside the
+    /// ambient conversation-active window; otherwise ambient speech may be meant for someone else.
+    var expectsReply: Bool { liveSessionKind == .focusedCall || isConversationActive }
+
     @ObservationIgnored public internal(set) var nextCreditSeq: UInt64?
     public var hasInputCredit: Bool { nextCreditSeq != nil }
     @ObservationIgnored public internal(set) var currentEpoch: UInt64 = 0
@@ -166,7 +181,45 @@ public final class LiveDuplexController {
 
     func setTurnState(_ next: LiveTurnState) {
         guard turnState != next else { return }
+        if next != .thinking { thinkingSecondsRemaining = nil }
         turnState = next
+    }
+
+    /// The user stopped speaking (voice level fell, or push-to-listen / push-to-talk released).
+    func userFinishedSpeaking(forceExpectReply: Bool = false) {
+        guard (expectsReply || forceExpectReply), thinkingTimeoutSeconds > 0 else {
+            setTurnState(.listening)
+            return
+        }
+        setTurnState(.thinking)
+        thinkingSecondsRemaining = thinkingTimeoutSeconds
+    }
+
+    /// Opens or refreshes the conversation-active window after the model speaks or the user follows up inside it.
+    func refreshConversationWindow() {
+        guard conversationActiveWindowSeconds > 0 else { return }
+        conversationActiveSecondsRemaining = conversationActiveWindowSeconds
+    }
+
+    /// One-second tick while the session is active: expires 正在想… and the conversation-active window.
+    func advanceConversationClock() {
+        if let remaining = thinkingSecondsRemaining {
+            if remaining <= 1 {
+                thinkingSecondsRemaining = nil
+                if turnState == .thinking { setTurnState(.listening) }
+            } else {
+                thinkingSecondsRemaining = remaining - 1
+            }
+        }
+        if let remaining = conversationActiveSecondsRemaining {
+            conversationActiveSecondsRemaining = remaining <= 1 ? nil : remaining - 1
+        }
+    }
+
+    func clearConversationClock() {
+        thinkingSecondsRemaining = nil
+        conversationActiveSecondsRemaining = nil
+        if turnState == .thinking { setTurnState(.listening) }
     }
 
     public func keepLiveSessionAlive() {
@@ -174,7 +227,7 @@ public final class LiveDuplexController {
         idleCountdownSeconds = nil
     }
 
-    func resetPipeline(epoch: UInt64) {
+    func resetPipeline(epoch: UInt64, clearConversationWindow: Bool = true) {
         currentEpoch = epoch
         nextCreditSeq = nil
         lastConsumedCredit = nil
@@ -187,6 +240,10 @@ public final class LiveDuplexController {
         userSpeechHoldTicks = 0
         idleSilentSeconds = 0
         idleCountdownSeconds = nil
+        thinkingSecondsRemaining = nil
+        if clearConversationWindow {
+            conversationActiveSecondsRemaining = nil
+        }
     }
 
     func isLater(_ position: PlaybackPosition, than previous: PlaybackPosition) -> Bool {
@@ -213,14 +270,15 @@ public final class LiveDuplexController {
         }
         let userActive = userSpeechHoldTicks > 0
         if userActive {
+            if isConversationActive { refreshConversationWindow() }
             if (turnState == .responding || turnState == .overlap) && (modelTalking || sample.overlap) {
                 setTurnState(.overlap)
-            } else if turnState == .listening || turnState == .userSpeaking {
+            } else if turnState == .listening || turnState == .userSpeaking || turnState == .thinking {
                 setTurnState(.userSpeaking)
             }
         } else {
             if turnState == .userSpeaking {
-                setTurnState(.listening)
+                userFinishedSpeaking()
             } else if turnState == .overlap {
                 setTurnState(modelTalking ? .responding : .listening)
             }
