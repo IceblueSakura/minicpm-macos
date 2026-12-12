@@ -28,12 +28,12 @@
 ```mermaid
 flowchart LR
     DESIGN["minicpm-design\n产品规格 · I1–I12 / L1–L5\n1,600 组 OKLCH 门禁 Tokens"] -->|"scripts/sync-tokens.sh\n单向导出 Colors.xcassets"| MAC["minicpm-macos\nSidelamp macOS 27 原生桌面壳\n单一 SwiftUI 渲染 · 双 Helper 常驻"]
-    OMNI["omni-duplex (2073c3b)\n锁定 llama.cpp-omni 7bee433\nMiniCPM-o 全双工与 TLA+ 内核"] == "vendor/omni-duplex\nSubmodule" ==> MAC
-    LCPP["tc-mb/llama.cpp-omni (7bee433 · tag b301)\n已内置 LES MiniCPM5 / V 4.7 / OCR"] ==>|"静态链接 Helpers/TurnBasedHelper\nsidelamp-turnbased-helper"| MAC
+    LCPP["tc-mb/llama.cpp-omni (7bee433 · tag b301)\n已内置 LES MiniCPM5 / V 4.7 / OCR"] ==>|"锁定上游"| OMNI
+    OMNI["omni-duplex\nMiniCPM-o 全双工 · TLA+ 内核\nmacos/TurnBasedHelper 专才 Helper"] == "vendor/omni-duplex Submodule（OmniSessionHost）\n+ 预构建双 Helper 重签入包" ==> MAC
     MAC -.->|"真实集成痛点登记至\n第 4 节反馈台账"| OMNI
 ```
 
-- **App / 引擎拆分开发决策（2026-12-12）**：引擎（`omni-duplex-helper`、`OmniSessionHost`，以及迁入后的 `sidelamp-turnbased-helper`）统一在 `../omni-duplex` 独立开发；本仓只通过 `vendor/omni-duplex` submodule 锁定源码版本并链接 `OmniSessionHost`，Helper 可执行文件由引擎仓预构建后经 `scripts/build-signed-app.sh --helper … --turnbased-helper …` 重签入包，本仓构建不再编译引擎。迁移待办：`Helpers/TurnBasedHelper/` 迁入 `omni-duplex`（同步更新其 `AGENTS.md` 中「非 Omni 模型留在 `minicpm-macos`」的引擎分工表述），随后移除 `build-signed-app.sh` 的 `LLAMA_CPP_OMNI_DIR` 源码构建回退。迁移完成前 `Helpers/TurnBasedHelper/` 按引擎代码对待、不再扩展。
+- **App / 引擎拆分开发决策（2026-12-12）**：引擎（`omni-duplex-helper`、`OmniSessionHost`，以及迁入后的 `sidelamp-turnbased-helper`）统一在 `../omni-duplex` 独立开发；本仓只通过 `vendor/omni-duplex` submodule 锁定源码版本并链接 `OmniSessionHost`，Helper 可执行文件由引擎仓预构建后经 `scripts/build-signed-app.sh --helper … --turnbased-helper …` 重签入包，本仓构建不再编译引擎。已于同日完成迁移：`Helpers/TurnBasedHelper/` 迁至 `omni-duplex/macos/TurnBasedHelper/`（引擎仓 `AGENTS.md` 同步改为单一本地推理引擎定位），`build-signed-app.sh` 移除 `LLAMA_CPP_OMNI_DIR` 源码构建回退、默认取 `../omni-duplex/build/{native,turnbased}/` 预构建产物。当前锁定版本以 `vendor/omni-duplex` submodule 指针为准。
 - **单仓唯一边界**：`App/MiniCPM/Adapter/OmniDuplexAdapter.swift` 是唯一允许 `import OmniSessionHost` 的文件；`DualEngineRuntimeRouter` / `TurnBasedSpecialistAdapter` / `TurnBasedHelperHost` 隔离于 `App/MiniCPM/Adapter/`；硬件采集与路由/会议竞争监控归 `MiniCPMMacMedia`；业务状态机、伴随流、提醒与预算估算归 `MiniCPMDuplexCore`；视图骨架归 `MiniCPMDuplexUI`。
 
 ---
@@ -47,7 +47,7 @@ flowchart LR
 | **Sidelamp 品牌资产 / 3 表面 × 4 强调色 / 字体 / 圆润波形** | `MiniCPMDesign`、`BrandMark`、`SidelampMenuBarIcon`、`AppIcon.icon`、`FontRegistry` | **已真机闭环** | 方案 A 矢量弧罩 Logo、Liquid Glass `AppIcon.icon`、三档菜单栏图标、`.round` 圆润双轨波形与 1,600 组 OKLCH 门禁已落地；`3 表面 × 4 强调色` 与系统强调色正交解耦（零 `AppleAccentColor` 探测）；用户可见 `Sideband` 文案已全面迁移为 `Sidelamp` |
 | **置顶「今日（伴随流）」+ 专题对话 + 7 秒撤销** | `ConversationPersistenceStore`、`ConversationSidebarView`、`AmbientTimelineComponents` | **已真机闭环** | 侧栏固定置顶「今日（伴随流）」（禁止普通删除 `I9`，仅允许清空/清理旧记录），按时段柔和分隔（上午/中午/下午/晚间），支持 `I5` 临时旁路、`I9` 7 秒撤销与会话级存储管理 |
 | **音频 AEC / `L3` 路由暂停 / RAM 伴随听 / 会议退让 / 三轨录播** | `MiniCPMMacMedia`、`MacAudioHostAdapter`、`MacWorkspaceController` | **核心闭环（离线转写真机权重待测）** | 已落地 `.ambientRAMOnly` 零落盘伴随采集与 30s RAM 环形缓冲（锁屏/退让清零）、专注通话独立三轨开关（`AudioTrackRetentionPolicy` + `I5` 物理旁路）、CoreAudio `AudioContentionMonitor` 外部会议/通话检测与显式 `resumeAfterContention()`、`VoiceProcessingIO` 9 声道混缩修复与 `L3` 切外放瞬停；真实权重下中文离线 `SpeechAnalyzer` **[待实测]** |
-| **双引擎常驻路由（`Omni` × `sidelamp-turnbased-helper` LES 三专才）** | `DualEngineRuntimeRouter`、`OmniDuplexAdapter`、`TurnBasedSpecialistAdapter`、`Helpers/TurnBasedHelper` | **主链已落地（单引擎 M5 32 GiB 已实测；双 Helper 同跑与下载器待补）** | `MiniCPMApp` 已以 `DualEngineRuntimeRouter(omni:turnBased:)` 驱动 `DuplexSessionStore`（`supportsCoResidentSpecialists = true`，开启 `.turnBasedText` / `.turnBasedVisionDocs`）；支持导入 Omni 目录及 `MiniCPM5` / `V 4.7` / `OCR` 专才目录或 `.gguf` 文件并分模型记忆书签；`MiniCPM-SALA 9B` 诚实标注 `后续版本开放`；`build-signed-app.sh --turnbased-helper` 非沙盒双 Helper 签名实测通过；托管在线下载器与复杂路由启发式待补齐 |
+| **双引擎常驻路由（`Omni` × `sidelamp-turnbased-helper` LES 三专才）** | `DualEngineRuntimeRouter`、`OmniDuplexAdapter`、`TurnBasedSpecialistAdapter`、`omni-duplex/macos/TurnBasedHelper` | **主链已落地（单引擎 M5 32 GiB 已实测；双 Helper 同跑与下载器待补）** | `MiniCPMApp` 已以 `DualEngineRuntimeRouter(omni:turnBased:)` 驱动 `DuplexSessionStore`（`supportsCoResidentSpecialists = true`，开启 `.turnBasedText` / `.turnBasedVisionDocs`）；支持导入 Omni 目录及 `MiniCPM5` / `V 4.7` / `OCR` 专才目录或 `.gguf` 文件并分模型记忆书签；`MiniCPM-SALA 9B` 诚实标注 `后续版本开放`；`build-signed-app.sh --turnbased-helper` 非沙盒双 Helper 签名实测通过；托管在线下载器与复杂路由启发式待补齐 |
 | **三档在场 + 混合双轨提醒 + EventKit + 按需 HUD** | `MacMenuBarView`、`MacCompanionPanelController`、`CompanionHUDView`、`EventKitReminderSync`、`MacSystemLifecycleMonitor` | **v0.5 主线已闭环（本地声学唤醒模型归入 `v1.0`）** | 菜单栏、设置页与伴侣 HUD 统一走 `MacWorkspaceController.selectPresenceMode` 与 `confirmReturnToContinuousAmbient`；支持 IOKit 供电 / `thermalState` 降档、锁屏/解锁离座汇总（`AwayReturnSummary`、`L2`/`I8`）、纯内存 24h 纯文本回顾开关（默认关）、短时本机提醒 + `EventKit` 长期/周期写入 + `UNUserNotificationCenter` 锁屏脱敏通知；极低功耗本地「轻量唤醒」声学门控留待 `v1.0` |
 | **回答上方默认单行折叠专才派发行** | `ActionTraceGroupView`、`LiveConversationTimeline`、`TurnBasedSpecialistAdapter` | **已接通并默认展示** | 与 `showsTechInfo` 解耦（`I12`），默认呈现轻盈单行折叠派发行（如 `已请 MiniCPM-V 4.7 细看局部画面`、`已请 MiniCPM-OCR 提取表格`、`已请 MiniCPM5 深度思考`）及 OCR 低把握数值提示；`tok/s` 与耗时仍严格受 `showsTechInfo` 门控 |
 | **极简双栏主窗 + `⌥⌘P` 诊断与性能窗** | `MacMainWindowView`、`PerformanceMonitorView` | **已真机闭环** | 主窗无右侧 `.inspector`；工具栏与菜单栏统一使用指针负载仪表 `LoadGaugeSymbol`；`⌥⌘P` 聚合展示真实 Mach `phys_footprint`（缺失省略不补 `0`）并导出 3 文件脱敏诊断目录 |
@@ -60,7 +60,7 @@ flowchart LR
 
 ### 3.1 `sidelamp-turnbased-helper` 实机测量结果（Apple M5 · 32 GiB UMA）
 
-基于 `tc-mb/llama.cpp-omni`（`7bee433` / `tag: b301`）静态构建的独立进程 `Helpers/TurnBasedHelper`（`BUILD_SHARED_LIBS=OFF`、`GGML_METAL=ON`、`GGML_METAL_EMBED_LIBRARY=ON`，产物为 `8.3 MB` 单文件 arm64 Mach-O，`otool -L` 仅依赖 Apple 系统库，与 `omni-duplex-helper` 零动态库冲突），已在 Apple M5 32 GiB 真机完成全部 3 类专才端到端实测（均以 exit code `0` 退出）：
+基于 `tc-mb/llama.cpp-omni`（`7bee433` / `tag: b301`）静态构建的独立进程 `sidelamp-turnbased-helper`（源码现位于 `omni-duplex/macos/TurnBasedHelper`）（`BUILD_SHARED_LIBS=OFF`、`GGML_METAL=ON`、`GGML_METAL_EMBED_LIBRARY=ON`，产物为 `8.3 MB` 单文件 arm64 Mach-O，`otool -L` 仅依赖 Apple 系统库，与 `omni-duplex-helper` 零动态库冲突），已在 Apple M5 32 GiB 真机完成全部 3 类专才端到端实测（均以 exit code `0` 退出）：
 
 | 实测模型（权重形态） | 加载耗时 / 加载后 `phys_footprint` | 生成速度 & 编码耗时 | `park_expert_memory()` / 峰值与卸载实测 | 关键工程观察 |
 |---|---|---|---|---|

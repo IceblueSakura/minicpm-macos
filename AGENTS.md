@@ -11,8 +11,8 @@ full-experience baseline; do not add 16 GiB degraded choreography. Keep the repo
   (`AGENTS.md`, `docs/{style,product,platforms/macos}/`). Read the relevant spec before changing a surface; when a UX
   change diverges from it, update the spec first. Do not restate product rules here.
 - **Inference engine:** `../omni-duplex`, its own repository with its own `AGENTS.md`. It owns `omni-duplex-helper`
-  (MiniCPM-o full duplex), the `OmniSessionHost` Swift host package and the engine pin of `../llama.cpp-omni`
-  (read-only upstream). Engine work happens there, never in this repository.
+  (MiniCPM-o full duplex), `sidelamp-turnbased-helper` (non-Omni specialists), the `OmniSessionHost` Swift host
+  package and the engine pin of `../llama.cpp-omni` (read-only upstream). Engine work happens there, never in this repository.
 - **This repository:** app shell, SwiftUI surfaces, media I/O, product state machines and engine adapters.
   Package boundaries, commands and launch flags: [README.md](README.md). Implementation status, Spike plan, pinned
   engine revisions and the engine feedback register: [docs/integration-and-roadmap.md](docs/integration-and-roadmap.md).
@@ -24,11 +24,11 @@ full-experience baseline; do not add 16 GiB degraded choreography. Keep the repo
 - **Consumption:** the `vendor/omni-duplex` submodule pins the engine source, and Xcode links only `OmniSessionHost`
   from `vendor/omni-duplex/macos/SessionHost`. Helper executables are built in the engine repository and passed in
   prebuilt: `scripts/build-signed-app.sh --helper … --turnbased-helper …` restages and re-signs them with
-  `App/MiniCPMHelper.entitlements`. Do not add engine compilation to the app build; the script's from-source
-  fallback (`LLAMA_CPP_OMNI_DIR`) is transitional and goes away with the split.
-- **Engine-owned paths here:** `vendor/omni-duplex/**` is never edited in place; only its submodule pointer changes.
-  `Helpers/TurnBasedHelper/**` (`sidelamp-turnbased-helper`: MiniCPM5 / MiniCPM-V / OCR on `llama.cpp-omni`) is
-  scheduled to move into `omni-duplex`; until then treat it as engine code under the same rules and do not grow it.
+  `App/MiniCPMHelper.entitlements` (defaults: `../omni-duplex/build/{native,turnbased}/`). Do not add engine
+  compilation to the app build.
+- **Engine-owned paths here:** only `vendor/omni-duplex/**`, never edited in place; only its submodule pointer
+  changes. Both Helpers live in the engine: `omni-duplex-helper` and `sidelamp-turnbased-helper`
+  (`macos/TurnBasedHelper/`: MiniCPM5 / MiniCPM-V / OCR on `llama.cpp-omni`). No C++ belongs in this repository.
 - **App-owned contract:** `MiniCPMDuplexCore` defines the engine-agnostic `AssistantRuntime` / `MediaHost` /
   `RuntimeEvent` contract. `App/MiniCPM/Adapter/` translates engines into it: `OmniDuplexAdapter.swift` is the only
   file that imports `OmniSessionHost`, `TurnBasedHelperHost.swift` is the only speaker of the TurnBased JSON-lines

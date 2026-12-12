@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Dual-mode lightweight signed macOS App builder:
-#   Mode 1 (fast / multi-worktree): pass an already-built `omni-duplex-helper` via --helper PATH
-#   Mode 2 (build from submodule):  set LLAMA_CPP_OMNI_DIR=/path/to/llama.cpp-omni (pinned rev)
+# Lightweight signed macOS App builder. Helpers are built in the engine repository (../omni-duplex)
+# and passed in prebuilt; this script only stages and re-signs them (no engine compilation here).
+# Defaults: ../omni-duplex/build/native/omni-duplex-helper and ../omni-duplex/build/turnbased/sidelamp-turnbased-helper.
 #
 # Usage:
 #   OMNI_SIGN_IDENTITY="<Apple Development or Developer ID identity>" bash scripts/build-signed-app.sh \
@@ -43,21 +43,17 @@ if [[ -z ${OMNI_SIGN_IDENTITY:-} ]]; then
     exit 2
 fi
 
+ENGINE_BUILD="$REPO_ROOT/../omni-duplex/build"
 if [[ -z "$HELPER_PATH" ]]; then
-    if [[ -n ${LLAMA_CPP_OMNI_DIR:-} ]]; then
-        BUILD_DIR="$OMNI_DIR/build/native"
-        cmake -S "$OMNI_DIR" -B "$BUILD_DIR" -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DOMNI_LLAMA_CPP_OMNI_SOURCE="$LLAMA_CPP_OMNI_DIR" \
-            -DENABLE_COREML=OFF
-        cmake --build "$BUILD_DIR" --target omni-duplex-helper --parallel
-        HELPER_PATH="$BUILD_DIR/omni-duplex-helper"
-    elif [[ -x "$REPO_ROOT/../omni-duplex/build/native/omni-duplex-helper" ]]; then
-        HELPER_PATH="$REPO_ROOT/../omni-duplex/build/native/omni-duplex-helper"
+    if [[ -x "$ENGINE_BUILD/native/omni-duplex-helper" ]]; then
+        HELPER_PATH="$ENGINE_BUILD/native/omni-duplex-helper"
     else
-        printf 'Pass --helper PATH or set LLAMA_CPP_OMNI_DIR to build omni-duplex-helper.\n' >&2
+        printf 'Pass --helper PATH (build omni-duplex-helper in ../omni-duplex first).\n' >&2
         exit 2
     fi
+fi
+if [[ -z "$TURNBASED_HELPER_PATH" && -x "$ENGINE_BUILD/turnbased/sidelamp-turnbased-helper" ]]; then
+    TURNBASED_HELPER_PATH="$ENGINE_BUILD/turnbased/sidelamp-turnbased-helper"
 fi
 
 [[ -x "$HELPER_PATH" ]] || { printf 'Helper is not executable: %s\n' "$HELPER_PATH" >&2; exit 2; }
