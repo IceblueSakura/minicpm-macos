@@ -144,7 +144,7 @@ struct DataAndSyncSettingsPage: View {
     private func reminderRow(_ item: ReminderItem) -> some View {
         LabeledContent {
             HStack(spacing: 6) {
-                Button("延后") {
+                Button("延后 10 分钟") {
                     Task {
                         do {
                             _ = try await store.reminders.snoozeReminder(id: item.id, by: 600)
@@ -170,7 +170,7 @@ struct DataAndSyncSettingsPage: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
 
-                Button("取消", role: .destructive) {
+                Button("取消提醒", role: .destructive) {
                     Task {
                         await store.reminders.cancelReminder(id: item.id)
                         workspace.reminderSync.cancelLocalNotification(reminderID: item.id)

@@ -23,6 +23,37 @@ public enum RuntimeCopy {
         }
     }
 
+    /// One readiness vocabulary for the toolbar dot help, the sidebar footer and the companion HUD.
+    public static func readiness(_ state: ModelBundleState, hasInstalledModels: Bool = true) -> String {
+        switch state {
+        case .loaded: "已就绪"
+        case .loading: "正在准备…"
+        case .unloading: "正在释放内存…"
+        case .quarantined: "正在重启…"
+        case .failed: "模型载入失败"
+        case .unloaded: hasInstalledModels ? "模型未载入" : "尚未安装模型"
+        }
+    }
+
+    /// One live status vocabulary for the control bar badge, the companion HUD and the empty-call stage.
+    public static func turnStatus(_ state: LiveTurnState) -> String {
+        switch state {
+        case .preparing: "正在准备"
+        case .listening: "聆听中"
+        case .userSpeaking: "正在接收语音"
+        case .responding: "正在回应"
+        case .forceListen: "等待说完"
+        case .overlap: "已打断"
+        case .paused: "已暂停"
+        case .restarting: "正在重启"
+        }
+    }
+
+    /// In-call listen mode titles (the 更多 menu and Settings). Deliberately not 持续倾听, which names a presence mode.
+    public static func liveListenModeTitle(pushToTalk: Bool) -> String {
+        pushToTalk ? "按住说话" : "一直在听"
+    }
+
     public static func proactivityLevelTitle(_ level: ProactivityLevel) -> String {
         switch level {
         case .quietObserver: "克制观察者"

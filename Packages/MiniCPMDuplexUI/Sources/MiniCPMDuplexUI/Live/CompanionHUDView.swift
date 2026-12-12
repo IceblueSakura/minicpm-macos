@@ -62,19 +62,14 @@ public struct CompanionHUDView: View {
         for entry in store.transcript.reversed() {
             if case .model(let text, _) = entry.kind { return text }
         }
-        return "可直接开口，或回到主窗口继续。"
+        return "可直接开口，或回主窗继续。"
     }
 
     private var idleStatusText: String {
         if store.requiresManualPresenceResume { return "需手动继续" }
         if store.isYieldedForAudioContention { return "已退让静音" }
-        switch store.bundleState {
-        case .loaded: return RuntimeCopy.presenceModeTitle(store.presenceMode)
-        case .loading: return "加载中"
-        case .unloading: return "释放中"
-        case .failed, .quarantined: return "需处理"
-        case .unloaded: return "未加载"
-        }
+        if case .loaded = store.bundleState { return RuntimeCopy.presenceModeTitle(store.presenceMode) }
+        return RuntimeCopy.readiness(store.bundleState)
     }
 
     private var collapsedPresenceTitle: String {

@@ -152,11 +152,10 @@ struct LiveConversationTimeline: View {
             switch store.bundleState {
             case .unloaded:
                 // The empty state is the single place that explains a missing model.
+                Text(RuntimeCopy.readiness(.unloaded, hasInstalledModels: acquisition.hasInstalledModels))
+                    .font(.title3.weight(.semibold))
                 if !acquisition.hasInstalledModels {
-                    Text("尚未安装模型").font(.title3.weight(.semibold))
                     Text("安装模型后即可开始对话。").font(.callout).foregroundStyle(theme.ink2)
-                } else {
-                    Text("模型未载入").font(.title3.weight(.semibold))
                 }
                 modelLoadButtons
             case .failed(let reason):

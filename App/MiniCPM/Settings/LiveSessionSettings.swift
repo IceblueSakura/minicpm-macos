@@ -111,9 +111,9 @@ struct LiveSessionSettingsPage: View {
             }
 
             Section {
-                Picker("专注通话倾听方式", selection: $prefs.liveListenMode) {
-                    Text("自由对话（一直在听）").tag("freeTalk")
-                    Text("按键倾听（按住才听）").tag("pushToListen")
+                Picker("倾听方式", selection: $prefs.liveListenMode) {
+                    Text(RuntimeCopy.liveListenModeTitle(pushToTalk: false)).tag("freeTalk")
+                    Text(RuntimeCopy.liveListenModeTitle(pushToTalk: true)).tag("pushToListen")
                 }
 
                 let unitLabel = store.isDeveloperMode ? "单元" : "秒"
@@ -131,13 +131,13 @@ struct LiveSessionSettingsPage: View {
                     }
                 }
             } header: {
-                Text("专注通话")
+                Text("实时会话")
             } footer: {
                 Text("通话中也可以在「更多」里切换。麦克风和扬声器跟随系统默认设备；耳机拔出、锁屏或温度过高时会立即硬暂停并需手动恢复（L2/L3）。")
             }
 
             Section {
-                Picker("专注通话无语音自动暂停", selection: Binding(
+                Picker("实时会话无语音自动暂停", selection: Binding(
                     get: { store.idleTimeoutSeconds ?? 0 },
                     set: { raw in
                         let resolved: Int? = raw > 0 ? raw : nil
@@ -155,7 +155,7 @@ struct LiveSessionSettingsPage: View {
             } header: {
                 Text("暂停与伴侣浮条")
             } footer: {
-                Text("自动暂停仅作用于主动发起的专注通话（前 30 秒提示，暂停后需手动继续）；插电「持续倾听」常驻态不受 10 分钟静默暂停限制。")
+                Text("自动暂停仅作用于主动发起的实时会话（前 30 秒提示，暂停后需手动继续）；插电「持续倾听」常驻态不受 10 分钟静默暂停限制。")
             }
         }
         .formStyle(.grouped)

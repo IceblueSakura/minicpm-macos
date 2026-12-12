@@ -25,7 +25,7 @@ struct MacMenuBarView: View {
         if store.isModelLoaded {
             return RuntimeCopy.presenceModeTitle(store.presenceMode)
         }
-        return "未加载"
+        return RuntimeCopy.readiness(store.bundleState)
     }
 
     private var isMutedNow: Bool {
@@ -318,7 +318,7 @@ struct MacMenuBarView: View {
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                 Spacer(minLength: 8)
-                Button("延后") {
+                Button("延后 10 分钟") {
                     Task {
                         _ = try? await store.reminders.snoozeReminder(id: reminder.id, by: 600)
                         workspace.syncReminderNotifications()

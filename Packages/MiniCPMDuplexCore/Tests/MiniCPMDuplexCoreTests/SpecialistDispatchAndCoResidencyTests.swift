@@ -181,4 +181,15 @@ struct SpecialistDispatchAndCoResidencyTests {
         #expect(!RuntimeCopy.stepDownMessage(.audioContention(source: "Zoom")).contains("Sideband"))
         #expect(RuntimeCopy.stepDownMessage(.audioContention(source: "Zoom")).contains("Sidelamp"))
     }
+
+    @Test("Readiness words separate a missing install from an unloaded model; listen modes avoid the presence-mode name")
+    func testSharedReadinessAndListenModeCopy() {
+        #expect(RuntimeCopy.readiness(.unloaded, hasInstalledModels: false) == "尚未安装模型")
+        #expect(RuntimeCopy.readiness(.unloaded) == "模型未载入")
+        #expect(RuntimeCopy.readiness(.failed(reason: "x"), hasInstalledModels: false) == "模型载入失败")
+        #expect(RuntimeCopy.readiness(.loaded(modelName: "o", helperFootprintBytes: nil), hasInstalledModels: false) == "已就绪")
+        let modes = [RuntimeCopy.liveListenModeTitle(pushToTalk: false), RuntimeCopy.liveListenModeTitle(pushToTalk: true)]
+        #expect(!modes.contains(RuntimeCopy.presenceModeTitle(.continuousAmbient)))
+        #expect(Set(LiveTurnState.allCases.map(RuntimeCopy.turnStatus)).count == LiveTurnState.allCases.count)
+    }
 }

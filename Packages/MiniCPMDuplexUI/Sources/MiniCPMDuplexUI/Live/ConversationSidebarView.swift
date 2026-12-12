@@ -15,6 +15,9 @@ public struct ConversationSidebarView: View {
     private let onToggleTemporary: (() -> Void)?
     private let onDeleteConversation: (UUID) -> Void
     private let mediaBridge: WorkspaceMediaBridge
+    /// Distinguishes 尚未安装模型 from 模型未载入, matching the empty state.
+    private let installedModels: ModelSwitcherDirectoryAccess?
+    @Environment(\.modelDownloads) private var downloads
     @State private var renameTarget: ConversationSummary?
     @State private var showsRename = false
     @State private var proposedTitle = ""
@@ -33,7 +36,8 @@ public struct ConversationSidebarView: View {
         onNewConversation: ((Bool) -> Void)? = nil,
         onToggleTemporary: (() -> Void)? = nil,
         onDeleteConversation: @escaping (UUID) -> Void,
-        mediaBridge: WorkspaceMediaBridge = .init()
+        mediaBridge: WorkspaceMediaBridge = .init(),
+        installedModels: ModelSwitcherDirectoryAccess? = nil
     ) {
         self.store = store
         self._pinnedIDs = pinnedIDs
@@ -44,6 +48,7 @@ public struct ConversationSidebarView: View {
         self.onToggleTemporary = onToggleTemporary
         self.onDeleteConversation = onDeleteConversation
         self.mediaBridge = mediaBridge
+        self.installedModels = installedModels
     }
 
     public var body: some View {
@@ -554,14 +559,9 @@ public struct ConversationSidebarView: View {
     }
 
     private var plainReadiness: String {
-        switch store.bundleState {
-        case .loaded: "已就绪"
-        case .loading: "正在准备…"
-        case .unloading: "正在释放内存…"
-        case .quarantined: "正在重启…"
-        case .failed: "模型载入失败"
-        case .unloaded: "模型未载入"
-        }
+        _ = downloads?.installRevision
+        let installed = installedModels.map { !$0.readFiles().isEmpty } ?? true
+        return RuntimeCopy.readiness(store.bundleState, hasInstalledModels: installed)
     }
 
     private func memoryStatusHelp(reading: String, fit: MemoryFitAssessment, helperBytes: UInt64?) -> String {

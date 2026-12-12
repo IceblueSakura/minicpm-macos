@@ -245,12 +245,9 @@ struct ModelSettingsPage: View {
     private var bundleStatusText: String {
         if store.pendingReloadRequired { return "需重载" }
         switch store.bundleState {
-        case .unloaded: return "未加载"
         case .loading(let stage, _): return RuntimeCopy.loadingStage(stage, technical: store.isDeveloperMode)
-        case .loaded: return "已就绪"
-        case .unloading: return "释放中"
         case .quarantined(_, let waiting): return waiting ? "正在重置服务" : "服务已重置"
-        case .failed: return "加载失败"
+        case .unloaded, .loaded, .unloading, .failed: return RuntimeCopy.readiness(store.bundleState)
         }
     }
 

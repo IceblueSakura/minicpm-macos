@@ -170,10 +170,13 @@ struct LiveControlsBar: View {
             }
             .help("按住按键期间才收听你说话；松开后不听，但它仍会继续说完")
         } else {
-            Button(store.forceListen ? "取消先听我说" : "先听我说") {
+            // Fixed label so the row does not jump; the highlighted pill and accessibility value carry the state.
+            Button("先听我说") {
                 runLiveAction { try await store.setForceListen(!store.forceListen) }
             }
             .minicpmSecondaryPill(highlighted: store.forceListen)
+            .accessibilityValue(store.forceListen ? "已开启" : "")
+            .help(store.forceListen ? "说完前它不会开口；再点一次恢复" : "让它先等你说完再回应")
             .disabled(store.lifecycle != .active)
             Button { store.setMicMuted(store.micOn) } label: {
                 Label(store.micOn ? "静音" : "取消静音", systemImage: store.micOn ? "mic" : "mic.slash.fill")
@@ -200,8 +203,8 @@ struct LiveControlsBar: View {
     private var moreMenu: some View {
         Menu {
             Picker("倾听方式", selection: listenModeBinding) {
-                Text("自由对话（一直在听）").tag("freeTalk")
-                Text("按键倾听（按住才听）").tag("pushToListen")
+                Text(RuntimeCopy.liveListenModeTitle(pushToTalk: false)).tag("freeTalk")
+                Text(RuntimeCopy.liveListenModeTitle(pushToTalk: true)).tag("pushToListen")
             }
             .pickerStyle(.inline)
         } label: {

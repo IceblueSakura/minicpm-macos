@@ -309,15 +309,15 @@ public struct InlineReminderCardView: View {
     private var actionButtons: some View {
         HStack(spacing: 6) {
             Button("延后 10 分钟", action: onSnoozeTenMinutes)
-                .buttonStyle(.bordered)
+                .minicpmSecondaryPill()
             if isUrgent {
-                Button("已完成", action: onComplete)
+                Button("完成", action: onComplete)
                     .minicpmProminentPill()
             } else {
-                Button("已完成", action: onComplete)
+                Button("完成", action: onComplete)
                     .minicpmSecondaryPill()
             }
-            Button("取消", action: onCancel)
+            Button("取消提醒", action: onCancel)
                 .minicpmTextAction(theme.ink3)
         }
         .controlSize(.small)
@@ -408,7 +408,7 @@ struct PresenceTimelineBannerStrip: View {
                     Button("暂不恢复") {
                         store.dismissAwayReturnSummary()
                     }
-                    .buttonStyle(.bordered)
+                    .minicpmSecondaryPill()
                     .disabled(isResuming)
 
                     Button(isResuming ? "恢复中…" : resumeLabel) {
@@ -420,7 +420,7 @@ struct PresenceTimelineBannerStrip: View {
                     Button("知道了") {
                         store.dismissAwayReturnSummary()
                     }
-                    .buttonStyle(.bordered)
+                    .minicpmSecondaryPill()
                 }
             }
             .controlSize(.small)

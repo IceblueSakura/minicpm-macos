@@ -13,16 +13,7 @@ struct LiveTurnBadge: View {
         if store.turnState == .listening && !store.micOn && !store.visionChannel.isSendingFrames {
             return "麦克风已关闭"
         }
-        switch store.turnState {
-        case .preparing: return "正在准备"
-        case .listening: return "聆听中"
-        case .userSpeaking: return "正在接收语音"
-        case .responding: return "正在回应"
-        case .forceListen: return "等待说完"
-        case .overlap: return "已打断"
-        case .paused: return "已暂停"
-        case .restarting: return "正在重启"
-        }
+        return RuntimeCopy.turnStatus(store.turnState)
     }
 
     private var turnLightColor: Color {
@@ -74,6 +65,8 @@ struct LiveWaveformStrip: View {
 /// one plain status sentence and at most one hint about what the user can do right now.
 struct LivePresenceStage: View {
     @Environment(\.minicpmTheme) private var theme
+    @Environment(\.minicpmMetrics) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let store: DuplexSessionStore
     let isPushToListen: Bool
 
@@ -89,19 +82,15 @@ struct LivePresenceStage: View {
 
     private var isMicOff: Bool { store.turnState == .listening && !store.micOn }
 
+    /// Only an attentive, open microphone breathes; muted or paused stays a still, dimmed baseline.
+    private var isBreathing: Bool {
+        store.lifecycle == .active && store.turnState == .listening && store.micOn
+    }
+
     private var headline: String {
         if store.lifecycle == .paused { return "已暂停" }
         if isMicOff { return isPushToListen ? "按住说话" : "麦克风已关闭" }
-        return switch store.turnState {
-        case .preparing: "正在准备…"
-        case .listening: "聆听中"
-        case .userSpeaking: "正在接收语音…"
-        case .responding: "正在回应"
-        case .forceListen: "等待说完"
-        case .overlap: "已打断"
-        case .paused: "已暂停"
-        case .restarting: "正在重新连接…"
-        }
+        return RuntimeCopy.turnStatus(store.turnState)
     }
 
     private var hint: String? {
@@ -119,7 +108,10 @@ struct LivePresenceStage: View {
 
     var body: some View {
         VStack(spacing: 10) {
+            // Narrowed to about half the reading column so the stage reads as a calm presence, not a meter.
             LiveWaveformStrip(store: store, style: .stage, dimsWhenMuted: true)
+                .frame(maxWidth: metrics.readingMaxWidth / 2)
+                .modifier(BreathingModifier(isActive: isBreathing && !reduceMotion))
             VStack(spacing: 6) {
                 Text(headline)
                     .font(.title3.weight(.semibold))
@@ -139,6 +131,21 @@ struct LivePresenceStage: View {
         }
         .padding(.horizontal, 40)
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// A slow, slight vertical swell (about 4 s per breath). Callers turn it off for Reduce Motion.
+private struct BreathingModifier: ViewModifier {
+    let isActive: Bool
+
+    func body(content: Content) -> some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !isActive)) { context in
+            // 0…1 on a 4 s sine: inhale → exhale.
+            let phase = (sin(context.date.timeIntervalSinceReferenceDate * .pi / 2) + 1) / 2
+            content
+                .scaleEffect(x: 1, y: isActive ? 1 + 0.15 * phase : 1, anchor: .center)
+                .opacity(isActive ? 0.75 + 0.25 * phase : 1)
+        }
     }
 }
 

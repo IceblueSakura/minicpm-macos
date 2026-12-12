@@ -9,9 +9,13 @@ public struct ModelReadinessDot: View {
     @Environment(\.minicpmTheme) private var theme
     private let store: DuplexSessionStore
     private let action: () -> Void
+    /// Distinguishes 尚未安装模型 from 模型未载入, matching the empty state and the sidebar footer.
+    private let installedModels: ModelSwitcherDirectoryAccess?
+    @Environment(\.modelDownloads) private var downloads
 
-    public init(store: DuplexSessionStore, action: @escaping () -> Void) {
+    public init(store: DuplexSessionStore, installedModels: ModelSwitcherDirectoryAccess? = nil, action: @escaping () -> Void) {
         self.store = store
+        self.installedModels = installedModels
         self.action = action
     }
 
@@ -36,11 +40,12 @@ public struct ModelReadinessDot: View {
 
     private var statusText: String {
         switch readiness {
-        case .ready: "已就绪"
-        case .preparing: "正在准备…"
-        case .answering: "正在回答"
-        case .live: "实时通话中"
-        case .unavailable: "暂无可用模型"
+        case .answering: return "正在回答"
+        case .live: return "实时通话中"
+        case .ready, .preparing, .unavailable:
+            _ = downloads?.installRevision
+            let installed = installedModels.map { !$0.readFiles().isEmpty } ?? true
+            return RuntimeCopy.readiness(store.bundleState, hasInstalledModels: installed)
         }
     }
 

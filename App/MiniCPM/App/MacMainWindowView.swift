@@ -49,7 +49,8 @@ struct MacMainWindowView: View {
                     try? store.toggleTemporaryConversation()
                 },
                 onDeleteConversation: deleteConversation,
-                mediaBridge: workspace.mediaBridge
+                mediaBridge: workspace.mediaBridge,
+                installedModels: modelSwitcherDirectories
             )
             .navigationSplitViewColumnWidth(min: 208, ideal: 236, max: 280)
         } detail: {
@@ -110,7 +111,7 @@ struct MacMainWindowView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 HStack(spacing: 10) {
-                    ModelReadinessDot(store: store) {
+                    ModelReadinessDot(store: store, installedModels: modelSwitcherDirectories) {
                         guard !store.isLiveNonEnded else { return }
                         showsModelSwitcher = true
                     }
