@@ -18,7 +18,7 @@ struct WorkspaceReplayCard: View {
     let conversationID: ConversationSummary.ID
     let replay: WorkspaceReplayPresentation
     let isLive: Bool
-    let showsTechInfo: Bool
+    let isDeveloperMode: Bool
 
     private var active: RecordingPlaybackProgress? { replay.progress?.recordingID == recording.id ? replay.progress : nil }
     private var isPlaying: Bool { active?.isPlaying == true }
@@ -74,7 +74,7 @@ struct WorkspaceReplayCard: View {
     }
 
     private var technicalBrief: String? {
-        guard showsTechInfo, let summary = recording.summary else { return nil }
+        guard isDeveloperMode, let summary = recording.summary else { return nil }
         let latency = summary.unitTotalP50Ms.map { "单元 P50 \(InstrumentText.ms($0))" }
             ?? summary.decisionP50Ms.map { "决策 P50 \(InstrumentText.ms($0))" }
         let metrics = [summary.firstAudioMs.map { "首音 \(InstrumentText.ms($0))" }, latency,

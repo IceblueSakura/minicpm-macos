@@ -7,7 +7,7 @@ import SwiftUI
 struct LiveConversationTimeline: View {
     @Environment(\.minicpmTheme) private var theme
     let store: DuplexSessionStore
-    let onChooseModelDirectory: () -> Void
+    let acquisition: ModelAcquisition
     let onOpenModelSwitcher: () -> Void
     let onQuoteText: (String) -> Void
     var replyFont: ReplyFont = .system
@@ -152,7 +152,7 @@ struct LiveConversationTimeline: View {
             switch store.bundleState {
             case .unloaded:
                 // The empty state is the single place that explains a missing model.
-                if savedModelFolderName == nil {
+                if !acquisition.hasInstalledModels {
                     Text("尚未安装模型").font(.title3.weight(.semibold))
                     Text("安装模型后即可开始对话。").font(.callout).foregroundStyle(theme.ink2)
                 } else {
@@ -162,19 +162,19 @@ struct LiveConversationTimeline: View {
             case .failed(let reason):
                 Text("\(store.selectedModel.displayName) 载入失败").font(.title3.weight(.semibold))
                 // Amber: a recoverable configuration problem; cinnabar stays reserved for capture (L1).
-                Text(RuntimeCopy.faultReason(reason, technical: store.showsTechInfo))
+                Text(RuntimeCopy.faultReason(reason, technical: store.isDeveloperMode))
                     .font(.callout).foregroundStyle(theme.amber)
                     .multilineTextAlignment(.center)
                 modelLoadButtons
             case .loading(let stage, let progress):
                 ProgressView(value: progress).frame(maxWidth: 260)
-                Text("\(RuntimeCopy.loadingStage(stage, technical: store.showsTechInfo))…")
+                Text("\(RuntimeCopy.loadingStage(stage, technical: store.isDeveloperMode))…")
                     .font(.callout).foregroundStyle(theme.ink2)
             case .unloading:
                 ProgressView("正在释放模型内存…")
             case .quarantined(let reason, let waiting):
                 Text(waiting
-                     ? "模型服务正在重启（\(RuntimeCopy.faultReason(reason, technical: store.showsTechInfo))）…"
+                     ? "模型服务正在重启（\(RuntimeCopy.faultReason(reason, technical: store.isDeveloperMode))）…"
                      : "模型服务已重启，请重新载入模型。")
                     .font(.callout).foregroundStyle(theme.amber)
                 if !waiting { modelLoadButtons }
@@ -190,7 +190,7 @@ struct LiveConversationTimeline: View {
                         .font(.callout)
                         .foregroundStyle(theme.ink2)
                 }
-                if store.showsTechInfo {
+                if store.isDeveloperMode {
                     Text("\(store.selectedModel.displayName) · 已就绪").font(.footnote).foregroundStyle(theme.ink2)
                 }
                 if let onSelectPersona {
@@ -223,25 +223,25 @@ struct LiveConversationTimeline: View {
 
     @ViewBuilder
     private var modelLoadButtons: some View {
-        let importsOmni = store.selectedModel.id == ModelCatalog.omni45.id &&
-            store.capabilities.allows(.localDirectoryImport)
-        if importsOmni, let folder = savedModelFolderName, let loadSaved = onLoadSavedModel {
-            HStack(spacing: 10) {
-                Button("载入上次模型（\(folder)）", action: loadSaved)
+        let disabled = !store.canReloadOrStartModel || store.isGeneratingTurn
+        HStack(spacing: 10) {
+            if store.selectedModel.id == ModelCatalog.omni45.id,
+               let folder = savedModelFolderName, let loadSaved = onLoadSavedModel {
+                Button("载入", action: loadSaved)
                     .minicpmProminentPill()
-                    .disabled(!store.canReloadOrStartModel || store.isGeneratingTurn)
-                Button("更换目录", action: onChooseModelDirectory)
-                    .buttonStyle(.bordered)
-                    .disabled(!store.canReloadOrStartModel || store.isGeneratingTurn)
+                    .help(folder)
+            } else {
+                acquisition.primaryButton()
+                    .minicpmProminentPill()
             }
-            .controlSize(.regular)
-        } else {
-            Button(importsOmni ? "选择模型目录" : "选择模型",
-                   action: importsOmni ? onChooseModelDirectory : onOpenModelSwitcher)
-                .minicpmProminentPill()
-                .controlSize(.regular)
-                .disabled(!store.canReloadOrStartModel || store.isGeneratingTurn)
+            // Developer mode: local directory import beside the main path.
+            if let importDirectory = acquisition.importDirectory {
+                Button(acquisition.hasInstalledModels ? "更换目录…" : "从本地目录导入…", action: importDirectory)
+                    .buttonStyle(.bordered)
+            }
         }
+        .controlSize(.regular)
+        .disabled(disabled)
     }
 
     private func replayCard(_ recording: DualTrackRecordingRef) -> some View {
@@ -250,7 +250,7 @@ struct LiveConversationTimeline: View {
             conversationID: media.scope.conversationID,
             replay: replay,
             isLive: store.isLiveNonEnded,
-            showsTechInfo: store.showsTechInfo
+            isDeveloperMode: store.isDeveloperMode
         )
     }
 
@@ -314,11 +314,11 @@ struct LiveConversationTimeline: View {
             let shownModel = (alt?.showingAlternate == true) ? (alt?.modelName ?? message.modelShortName) : message.modelShortName
 
             // Participating models are disclosed in step rows; the per-answer model name is technical small print (I12).
-            let showsHeader = store.showsTechInfo || alt != nil || message.wasCancelled || message.isStreaming
+            let showsHeader = store.isDeveloperMode || alt != nil || message.wasCancelled || message.isStreaming
 
             VStack(alignment: .leading, spacing: 6) {
                 if showsHeader { HStack(spacing: 8) {
-                    if store.showsTechInfo || alt != nil {
+                    if store.isDeveloperMode || alt != nil {
                         Text(ModelCatalog.all.first { $0.shortName == shownModel }?.displayName ?? shownModel)
                             .font(.caption.weight(.semibold)).foregroundStyle(theme.jade)
                     }
@@ -332,7 +332,7 @@ struct LiveConversationTimeline: View {
                     if message.wasCancelled { Text("已停止").font(.caption2).foregroundStyle(theme.ink2) }
                     else if message.isStreaming { ProgressView().controlSize(.mini) }
                 } }
-                // Default-visible single-line collapsed specialist dispatch row (I12, decoupled from showsTechInfo).
+                // Default-visible single-line collapsed specialist dispatch row (I12, decoupled from isDeveloperMode).
                 if let trace = message.effectiveActionTrace, trace.isVisibleByDefault,
                    let summary = message.visibleDispatchSummary {
                     ActionTraceGroupView(trace: trace, summary: summary)
@@ -389,7 +389,7 @@ struct LiveConversationTimeline: View {
                         .opacity(revealsActions(message) ? 1 : 0)
                         .allowsHitTesting(revealsActions(message))
                     }
-                    if store.showsTechInfo, let metrics = message.metrics {
+                    if store.isDeveloperMode, let metrics = message.metrics {
                         let values = [metrics.ttftMs.map { "首字 \(InstrumentText.ms($0))" },
                                       metrics.tokensPerSec.map(InstrumentText.rate),
                                       metrics.visionEncodeMs.map { "视觉 \(InstrumentText.ms($0))" },

@@ -13,7 +13,7 @@
 
 - **Sidelamp 品牌资产与视觉微调**：`Sidelamp · by OpenBMB` 全仓用户文案迁移、方案 A 弧罩微光 `BrandMark` 与 Liquid Glass `AppIcon.icon`、`SidelampMenuBarIcon` 三档图标、`.round` 圆润双轨波形与 `ThemeSwatchGrid` 护眼暖纸提示。
 - **侧栏置顶「今日（伴随流）」**：独立常驻容器（`I9` 不可删除，支持清空与按期清理）、上午/中午/下午/晚间时段柔和分隔、HUD 截屏自动交付至伴随流（`I5` 临时会话严格隔离）。
-- **默认可见轻盈单行折叠专才派发行**：`ActionTraceGroupView` 与 `showsTechInfo` 解耦（`I12`），在 `LiveConversationTimeline` 回答上方默认渲染并接入 `TurnBasedSpecialistAdapter` 实时派发状态与 OCR 低把握数值提示。
+- **默认可见轻盈单行折叠专才派发行**：`ActionTraceGroupView` 与 `isDeveloperMode`（开发者模式） 解耦（`I12`），在 `LiveConversationTimeline` 回答上方默认渲染并接入 `TurnBasedSpecialistAdapter` 实时派发状态与 OCR 低把握数值提示。
 - **持续倾听纯内存边界 + 24h 纯文本回顾 + 主动通话三轨开关**：`MiniCPMMacMedia` `.ambientRAMOnly` 零落盘与 30s RAM 环形缓冲、可开关的 `Ambient24hRecallStore`（默认关闭、满 24h 焚毁、关闭即清、`I5` 隔离）、以及专注通话三轨留存开关（`AudioTrackRetentionPolicy`）。
 - **宿主侧混合双轨时间提醒与 Apple Reminders 基础同步**：`ReminderStore` + `EventKitReminderSync`（长期/周期写入 Apple Reminders，短时语境留本机）+ `UNUserNotificationCenter` 锁屏脱敏通知（`I8`）+ 菜单栏/伴随流/设置页内联提醒卡与离座汇总（`AwayReturnSummary`）。
 - **菜单栏三档在场 + 按需浮现 Liquid Glass HUD + 会议退让与供电/温控降档**：`MacMenuBarView`、`MacCompanionPanelController`、`CompanionHUDView`、`MacWorkspaceController`、`MacSystemLifecycleMonitor` 与 `AudioContentionMonitor` 全链打通（菜单栏、设置页、HUD 三端共用同一套在场切换与竞争恢复逻辑）。
@@ -25,12 +25,12 @@
 
 | 缺口项 | 当前状态 | 相关文件 / 符号 | 下一步补全依赖 |
 |---|---|---|---|
-| **托管模型在线下载、校验与断点续传** | 已支持 Omni 目录及专才目录/单 `.gguf` 本地导入与书签记忆，但未实现模型在线下载、暂停/继续与 SHA 完整性校验 | `ModelSettingsPage.swift`、`ModelSwitcherView.swift`、`SavedModelDirectoryStore.swift`、`RuntimeCapability.resumableDownload` | 接入模型仓库清单、断点续传下载器、校验与托管目录写入（严格受 `I3` 离线模式门禁约束） |
+| **托管模型下载来源与正式清单** | 下载器已落地：`ModelDownloadCenter`（Core 状态机：离线阻断 `I3`、联网记录 `I7`、未下完文件保留与清理、两次校验失败才删除、滑动窗口速度与剩余时间）+ `URLSessionModelDownloadTransport`（HEAD 探测校验文件长度、`Range` 断点续传、断流换源续传、SHA-256 校验、托管目录与 `.partial` 排除出 Time Machine）；设置、`⌘K` 面板、空状态与欢迎页均以下载为主。内置清单尚无下载来源，界面显示「下载暂未开放」；DEBUG 可用 `-model-catalog <json>` 指向本地模拟清单 | `ModelDownloads.swift`、`ModelDownloadTransport.swift`、`ModelDownloadViews.swift` | 确定正式下载来源与各模型发布文件清单（路径、字节数、SHA-256），真实来源下载与校验 **[待实测]** |
 | **高阶自动派发路由启发式与实时转交** | `DualEngineRuntimeRouter` 当前按附件/关键词自动派发专才（纯文本优先已驻留或 `MiniCPM5`，带图/文档优先 `V 4.7` / `OCR`），尚未接入复杂多步路由启发式与实时通话话轮边界非阻塞转交 | `DualEngineRuntimeRouter.swift`、`LiveHandoffSuggestionBar`（`ReviewCardComponents.swift`） | 补齐意图复杂度路由与实时话轮边界专才转交建议条挂载 |
 | **OCR 低把握数值表格专卡 & 换模型重答对照** | OCR 低把握数值已通过 `TurnBasedSpecialistAdapter` 写入派发详情与 `ActionTraceItem`；但专用琥珀标黄表格卡片 `OCRConfidenceCallout` 尚未挂载，回答溢出菜单「换用其他模型重新生成」仍回退打开 `ModelSwitcherSheet` | `LiveConversationTimeline.swift`、`ReviewCardComponents.swift` | 将结构化 OCR 表格/span 元数据绑定至 `OCRConfidenceCallout`，并补齐单消息同上下文重答与原/备选对照切换 |
 | **实时/图文圈注离屏合成** | `AnnotateSheetView` 画布仅记录内存笔画，未将标注路径合成到实际帧字节 | `AnnotateSheetView.swift`、`LiveWorkspaceView.swift` | 实现离屏 `CGContext` 合成带标注 JPEG 后在 `TurnComposerView` 与 `LiveControlsBar` 挂载入口 |
 | **双 Helper 同跑全权重真机压测与音频校准** | `sidelamp-turnbased-helper` 3 模型已在 M5 32 GiB 单测通过，但与 `omni-duplex-helper` 载入真实 `MiniCPM-o 4.5` 全模态权重同时运行的长期 UMA 压测、外放 AEC 播放前沿校准（`FB-01`）与中文离线 `SpeechAnalyzer` 均 **[待实测]** | `docs/integration-and-roadmap.md`、`MiniCPMMacMedia`、`OmniDuplexAdapter.swift` | 真机挂载完整 Omni 4.5 + LES 专才权重完成 Spike 1 联合压测、`FB-01` 校准与中文离线转写验收 |
-| **正式发布法律链接与欢迎页模型初始化流转** | `AppLinks` 当前仍为占位 URL（`AppLinks.isPlaceholder == true`）；`WelcomeOnboardingSheet` Step 2 已按真实引擎能力开放专才选择，但选中后尚不能直接触发在线下载 | `AppLinks.swift`、`OnboardingAndLockViews.swift`、`AdvancedAndAboutSettings.swift` | 正式发布前替换隐私政策/条款/支持 URL，并在下载器就绪后衔接欢迎页一键下载 |
+| **正式发布法律链接与欢迎页模型初始化流转** | `AppLinks` 当前仍为占位 URL（`AppLinks.isPlaceholder == true`）；`WelcomeOnboardingSheet` 第 2 步已改为就地下载 / 「直接使用」/「先不下载」，不卡在下载步骤 | `AppLinks.swift`、`OnboardingAndLockViews.swift`、`AdvancedAndAboutSettings.swift` | 正式发布前替换隐私政策/条款/支持 URL |
 
 ---
 

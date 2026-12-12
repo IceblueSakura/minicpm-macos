@@ -17,7 +17,7 @@ public enum SpecialistReadinessState: String, Codable, Sendable, Equatable {
 }
 
 /// Per-turn specialist dispatch metadata always available for lightweight collapsed rendering
-/// above assistant replies (intentionally decoupled from `showsTechInfo`, `I12`).
+/// above assistant replies (intentionally decoupled from `isDeveloperMode`, `I12`).
 public struct SpecialistDispatchStep: Identifiable, Codable, Sendable, Equatable {
     public let id: UUID
     /// Participating OpenBMB specialist model identifier (e.g. `"minicpm-v-4.7-35b-a3b"`).
@@ -202,7 +202,7 @@ public struct ActionTraceItem: Identifiable, Codable, Sendable, Equatable {
 }
 
 /// Per-turn transparent dispatch and action trace container.
-/// Always visible by default when non-empty, decoupled from `showsTechInfo` (`I12`).
+/// Always visible by default when non-empty, decoupled from `isDeveloperMode` (`I12`).
 public struct TurnActionTrace: Codable, Sendable, Equatable {
     public var specialistDispatches: [SpecialistDispatchStep]
     public var actionItems: [ActionTraceItem]
@@ -216,7 +216,7 @@ public struct TurnActionTrace: Codable, Sendable, Equatable {
         specialistDispatches.isEmpty && actionItems.isEmpty
     }
 
-    /// Always `true` whenever a specialist dispatch or companion action occurred, regardless of `showsTechInfo`.
+    /// Always `true` whenever a specialist dispatch or companion action occurred, regardless of `isDeveloperMode`.
     public var isVisibleByDefault: Bool { !isEmpty }
 
     /// Single-line collapsed summary rendered above the assistant reply (`I12`).

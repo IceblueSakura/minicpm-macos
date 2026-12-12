@@ -9,29 +9,43 @@ public struct WelcomeOnboardingSheet: View {
     @Environment(\.minicpmTheme) private var theme
     @Environment(\.minicpmMetrics) private var metrics
 
+    @Environment(\.modelDownloads) private var downloads
+
     private let store: DuplexSessionStore
+    private let directoryAccess: ModelSwitcherDirectoryAccess
     private let onChooseModelDirectory: () -> Void
     private let onComplete: () -> Void
 
     @State private var step = 0
-    @State private var selectedStarterID: String = ModelCatalog.omni45.id
+    @State private var localFiles: [String: ModelWeightFiles] = [:]
+    @State private var usingID: String?
+    @State private var failure: String?
 
     public init(
         store: DuplexSessionStore,
+        directoryAccess: ModelSwitcherDirectoryAccess = .init(),
         onChooseModelDirectory: @escaping () -> Void,
         onComplete: @escaping () -> Void
     ) {
         self.store = store
+        self.directoryAccess = directoryAccess
         self.onChooseModelDirectory = onChooseModelDirectory
         self.onComplete = onComplete
     }
 
+    private var hasActiveDownload: Bool {
+        downloads?.statuses.values.contains { $0.isActive } ?? false
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            if step == 0 {
+            // Both steps share one layout so the fitted sheet is sized for the taller one at presentation;
+            // a sheet does not grow when its content changes.
+            ZStack(alignment: .topLeading) {
                 promiseStep
-            } else {
-                modelStep
+                    .frame(maxHeight: .infinity, alignment: .center)
+                    .stepVisibility(step == 0)
+                modelStep.stepVisibility(step == 1)
             }
             SidebandHairline()
             footer
@@ -103,69 +117,99 @@ public struct WelcomeOnboardingSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("选择模型")
                     .font(.title3.weight(.semibold))
-                Text("已根据这台 Mac（\(store.hardwareProfile.compactDescription(includesUnifiedMemoryLabel: true))）评估可运行的模型。系统权限会在首次使用时再说明并请求。")
+                Text(deviceLine)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(theme.ink2)
+                Text("可以先进入界面，下载会在后台继续。系统权限会在首次使用时再说明并请求。")
                     .font(.caption)
                     .foregroundStyle(theme.ink2)
             }
 
             VStack(spacing: 8) {
-                ForEach(store.availableModels.prefix(4)) { model in
-                    let fit = store.memoryFit(for: model)
-                    let supported = isEngineSupported(model)
-                    let selected = supported && selectedStarterID == model.id
-                    Button {
-                        selectedStarterID = model.id
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: model.family.symbolName)
-                                .foregroundStyle(selected ? theme.jade : (supported ? theme.ink2 : theme.ink3))
-                                .frame(width: 20)
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    Text(model.displayName)
-                                        .font(.callout.weight(.medium))
-                                    Text(model.family.roleTitle)
-                                        .font(.caption2)
-                                        .foregroundStyle(theme.ink2)
-                                }
-                                Text(supported ? fit.summaryText : (model.availabilityNote ?? "当前版本暂未开放"))
-                                    .font(.caption)
-                                    .foregroundStyle(theme.ink2)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 8)
-                            if supported {
-                                MemoryFitBadge(fit: fit)
-                                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(selected ? theme.jade : theme.ink3)
-                            } else {
-                                Text(model.availabilityNote ?? "暂未开放")
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(theme.ink3)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(theme.sunken, in: .capsule)
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .sidebandCard(
-                            fill: selected ? theme.jadeSoft.opacity(0.6) : theme.raised,
-                            borderColor: selected ? theme.jade.opacity(0.55) : theme.line
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!supported)
-                    .opacity(supported ? 1 : 0.65)
+                ForEach(store.availableModels.filter(isEngineSupported).prefix(4)) { model in
+                    starterRow(model)
                 }
             }
 
-            HStack(spacing: 10) {
-                Button("导入模型文件夹…") {
-                    onChooseModelDirectory()
+            if let failure {
+                Text(failure).font(.caption).foregroundStyle(theme.amber)
+            }
+        }
+        .task {
+            localFiles = directoryAccess.readFiles()
+            await downloads?.refreshDiskSpace()
+        }
+        .onChange(of: downloads?.installRevision) { localFiles = directoryAccess.readFiles() }
+    }
+
+    /// 「这台设备 · 统一内存 32 GB · 可用空间 84.5 GB」
+    private var deviceLine: String {
+        var parts = ["这台设备", "统一内存 \(ByteCountFormatter.string(fromByteCount: Int64(clamping: store.hardwareProfile.physicalMemoryBytes), countStyle: .memory))"]
+        if let free = downloads?.availableDiskBytes {
+            parts.append("可用空间 \(ByteCountFormatter.string(fromByteCount: free, countStyle: .file))")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func starterRow(_ model: ModelProfile) -> some View {
+        let fit = store.memoryFit(for: model)
+        let files = localFiles[model.id]
+        let resident = store.residentModelIDs.contains(model.id)
+        return HStack(alignment: .top, spacing: 10) {
+            Image(systemName: model.family.symbolName)
+                .foregroundStyle(theme.ink2)
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(model.displayName).font(.callout.weight(.medium))
+                    Text(model.family.roleTitle).font(.caption2).foregroundStyle(theme.ink2)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                Text(model.summary).font(.caption).foregroundStyle(theme.ink2)
+                if fit.level != .fits {
+                    Text(fit.summaryText).font(.caption).foregroundStyle(theme.amber)
+                }
+                if files == nil && !resident {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        ModelDownloadControl(profile: model)
+                        if store.isDeveloperMode && store.capabilities.allows(.localDirectoryImport) {
+                            Button("从本地目录导入…", action: onChooseModelDirectory)
+                                .minicpmTextAction(theme.ink2)
+                                .font(.caption)
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+            }
+            Spacer(minLength: 8)
+            if resident {
+                Text("运行中").font(.caption).foregroundStyle(theme.jade)
+            } else if let files {
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text("已在这台设备上").font(.caption).foregroundStyle(theme.ink2)
+                    Button(usingID == model.id ? "正在载入…" : "直接使用") { use(model, files: files) }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(usingID != nil || directoryAccess.load == nil
+                                  || !(fit.level == .fits || fit.level == .tight))
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .sidebandCard(fill: theme.raised, borderColor: theme.line)
+    }
+
+    private func use(_ model: ModelProfile, files: ModelWeightFiles) {
+        guard let load = directoryAccess.load else { return }
+        usingID = model.id
+        failure = nil
+        Task {
+            defer { usingID = nil }
+            if let message = await load(model, files) {
+                failure = message
+            } else {
+                onComplete()
+                dismiss()
             }
         }
     }
@@ -188,7 +232,8 @@ public struct WelcomeOnboardingSheet: View {
                 Button("上一步") { step = 0 }
                     .buttonStyle(.bordered)
                     .controlSize(.regular)
-                Button("先进入界面") {
+                // Never blocks on a download: 先不下载 always enters; once one runs, entering keeps it going.
+                Button(hasActiveDownload ? "进入主窗口" : "先不下载") {
                     onComplete()
                     dismiss()
                 }
@@ -376,7 +421,7 @@ public struct PermissionPrePromptSheet: View {
 
 #if DEBUG
 #Preview("首次引导", traits: .sizeThatFitsLayout) {
-    PreviewStage(.noModel) { WelcomeOnboardingSheet(store: $0, onChooseModelDirectory: {}, onComplete: {}) }
+    PreviewStage(.noModel) { WelcomeOnboardingSheet(store: $0, directoryAccess: .preview, onChooseModelDirectory: {}, onComplete: {}) }
 }
 
 #Preview("应用锁", traits: .fixedLayout(width: 720, height: 480)) {
@@ -387,3 +432,12 @@ public struct PermissionPrePromptSheet: View {
     PreviewStage(.ready) { _ in PermissionPrePromptSheet() }
 }
 #endif
+
+private extension View {
+    /// Keeps a hidden onboarding step in the layout (for sheet sizing) but out of sight, hit testing and VoiceOver.
+    func stepVisibility(_ visible: Bool) -> some View {
+        opacity(visible ? 1 : 0)
+            .allowsHitTesting(visible)
+            .accessibilityHidden(!visible)
+    }
+}

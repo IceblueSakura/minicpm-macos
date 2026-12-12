@@ -10,7 +10,7 @@ struct InspectorWaterfallSection: View {
     let store: DuplexSessionStore
 
     var body: some View {
-        let tech = store.showsTechInfo
+        let tech = store.isDeveloperMode
         let live = liveStages(technical: tech)
         let turn = turnStages(technical: tech)
         let hasTurnMetrics = !turn.isEmpty || store.latestTurnMetrics?.ttftMs != nil || store.latestTurnMetrics?.tokensPerSec != nil
@@ -76,7 +76,7 @@ struct InspectorSubsystemSection: View {
             let limit = "n_ctx \(store.params.nCtx.formatted()) token"
             inspectorReading("对话记忆上限", store.pendingReloadRequired ? "\(limit) · 待重载" : limit, theme: theme)
             if let kv = store.latestKv {
-                InspectorContextSection(kv: kv, showsTechInfo: store.showsTechInfo, isLive: store.isLiveNonEnded)
+                InspectorContextSection(kv: kv, isDeveloperMode: store.isDeveloperMode, isLive: store.isLiveNonEnded)
             }
         }
     }
@@ -101,7 +101,7 @@ struct InspectorSubsystemSection: View {
 private struct InspectorContextSection: View {
     @Environment(\.minicpmTheme) private var theme
     let kv: LiveKvTelemetry
-    let showsTechInfo: Bool
+    let isDeveloperMode: Bool
     let isLive: Bool
 
     var body: some View {
@@ -117,14 +117,14 @@ private struct InspectorContextSection: View {
         VStack(alignment: .leading, spacing: 7) {
             inspectorReading(isLive ? "已用 / 总容量" : "最近已用 / 总容量",
                              "\(kv.used.formatted()) / \(kv.capacity.formatted()) (\(pct)%)", theme: theme)
-            InstrumentStackChart(title: showsTechInfo ? "KV 上下文分配" : "对话记忆分配",
-                                 unit: showsTechInfo ? "token" : "字数容量", segments: segments)
+            InstrumentStackChart(title: isDeveloperMode ? "KV 上下文分配" : "对话记忆分配",
+                                 unit: isDeveloperMode ? "token" : "字数容量", segments: segments)
             if kv.droppedTurns > 0 {
                 Label("已丢弃 \(kv.droppedTurns.formatted()) 轮上下文", systemImage: "exclamationmark.circle")
                     .font(.caption.monospacedDigit()).foregroundStyle(theme.amber)
             }
             if let units = kv.rolledBackUnits, units > 0 { inspectorReading("打断回退", units.formatted(), theme: theme) }
-            if showsTechInfo, let revision = kv.revision, revision > 0 { inspectorReading("修订号", revision.formatted(), theme: theme) }
+            if isDeveloperMode, let revision = kv.revision, revision > 0 { inspectorReading("修订号", revision.formatted(), theme: theme) }
         }
     }
 }
@@ -139,7 +139,7 @@ struct InspectorVisionSection: View {
             inspectorReading("模型实际收看", status.isModelSeeingFrames ? "已收到画面" : "未发送画面", numeric: false, theme: theme)
         }
         if let slices = store.latestMetrics?.visionSlices {
-            inspectorReading(store.showsTechInfo ? "视觉切片" : "图片分块", "\(slices) 块", theme: theme)
+            inspectorReading(store.isDeveloperMode ? "视觉切片" : "图片分块", "\(slices) 块", theme: theme)
         }
         let pressure = store.visionState?.pressure ?? store.currentPressure
         inspectorReading("系统负载压力", pressure.instrumentLabel, numeric: false, theme: theme)

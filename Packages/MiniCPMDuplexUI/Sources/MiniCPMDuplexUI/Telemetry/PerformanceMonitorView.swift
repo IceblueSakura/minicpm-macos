@@ -499,7 +499,7 @@ private struct ActivityProcessTable: View {
                 Text("Sidelamp.app").fontWeight(.medium)
                 Text("桌面界面与媒体宿主").foregroundStyle(theme.ink2)
                 Text("运行中").foregroundStyle(theme.jade)
-                Text(store.showsTechInfo ? "实测 phys_footprint" : "实测").foregroundStyle(theme.ink2)
+                Text(store.isDeveloperMode ? "实测 phys_footprint" : "实测").foregroundStyle(theme.ink2)
                 Text(appMem).monospaced().monospacedDigit()
             }
 
@@ -511,7 +511,7 @@ private struct ActivityProcessTable: View {
                 Text(store.selectedModel.displayName).foregroundStyle(theme.ink2)
                 Text(store.isModelLoaded ? "运行中" : "未加载")
                     .foregroundStyle(store.isModelLoaded ? theme.jade : theme.ink3)
-                Text(store.showsTechInfo ? "实测 phys_footprint" : "实测").foregroundStyle(theme.ink2)
+                Text(store.isDeveloperMode ? "实测 phys_footprint" : "实测").foregroundStyle(theme.ink2)
                 Text(helperMem).monospaced().monospacedDigit()
             }
         }
@@ -529,7 +529,7 @@ private struct PerformanceMemoryMapSection: View {
     var body: some View {
         let fit = store.memoryFit(for: store.selectedModel)
         let memory = fit.breakdown
-        let tech = store.showsTechInfo
+        let tech = store.isDeveloperMode
         let overflowsBudget = fit.estimatedTotalBytes > memory.safeBudgetBytes
         let segments = [
             segment("权重内存", memory.weightsBytes, theme.jade),
@@ -573,7 +573,7 @@ private struct PerformanceTimelineSection: View {
     @Binding var timelineMode: PerformanceTimelineMode
 
     var body: some View {
-        let tech = store.showsTechInfo
+        let tech = store.isDeveloperMode
         VStack(alignment: .leading, spacing: 12) {
             Picker("时序指标", selection: $timelineMode) {
                 Text(tech ? "生成速率 / RTF" : "响应速度").tag(PerformanceTimelineMode.pace)
@@ -582,10 +582,10 @@ private struct PerformanceTimelineSection: View {
             .labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(maxWidth: 260, alignment: .leading)
             switch timelineMode {
             case .pace:
-                TelemetryTimelineChart(history: store.telemetryHistory, metric: .throughput, showsTechInfo: tech, showsPressure: true)
-                TelemetryTimelineChart(history: store.telemetryHistory, metric: .rtf, showsTechInfo: tech, showsPressure: true)
+                TelemetryTimelineChart(history: store.telemetryHistory, metric: .throughput, isDeveloperMode: tech, showsPressure: true)
+                TelemetryTimelineChart(history: store.telemetryHistory, metric: .rtf, isDeveloperMode: tech, showsPressure: true)
             case .memory:
-                TelemetryTimelineChart(history: store.telemetryHistory, metric: .memory, showsTechInfo: tech, showsPressure: true, height: 145)
+                TelemetryTimelineChart(history: store.telemetryHistory, metric: .memory, isDeveloperMode: tech, showsPressure: true, height: 145)
             }
             if store.telemetryHistory.contains(where: { $0.pressure != .nominal }) {
                 HStack(spacing: 14) {
@@ -612,7 +612,7 @@ private struct PerformanceBenchmarkSection: View {
             Text("完成文字对话或实时通话后显示对比数据。")
                 .font(.caption).foregroundStyle(theme.ink2)
         } else {
-            let tech = store.showsTechInfo
+            let tech = store.isDeveloperMode
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 7) {
                 GridRow {
                     Text("模型")

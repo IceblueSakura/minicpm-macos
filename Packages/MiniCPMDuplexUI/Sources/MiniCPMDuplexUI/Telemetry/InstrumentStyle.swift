@@ -45,8 +45,8 @@ public enum InstrumentText {
         /// Memory reading for technical mode; omitted when there is nothing honest to show.
         public let technicalDetail: String?
 
-        public func help(showsTechInfo: Bool) -> String {
-            guard showsTechInfo, let technicalDetail else { return plainStatus }
+        public func help(isDeveloperMode: Bool) -> String {
+            guard isDeveloperMode, let technicalDetail else { return plainStatus }
             return "\(plainStatus) · \(technicalDetail)"
         }
     }
@@ -93,8 +93,8 @@ public enum InstrumentText {
         return "实测 \(memory(bytes))"
     }
 
-    static func processFootprintTitle(showsTechInfo: Bool) -> String {
-        showsTechInfo ? "实测进程占用 · phys_footprint" : "实测进程占用"
+    static func processFootprintTitle(isDeveloperMode: Bool) -> String {
+        isDeveloperMode ? "实测进程占用 · phys_footprint" : "实测进程占用"
     }
 }
 
@@ -130,9 +130,9 @@ public struct MemoryFitBadge: View {
 
     private var color: Color {
         switch fit.level {
+        // Cinnabar stays reserved for capture (`L1`); every limit reads amber.
         case .fits: theme.jade
-        case .tight: theme.amber
-        case .contextTooLong, .modelTooLarge: theme.cinnabar
+        case .tight, .contextTooLong, .modelTooLarge: theme.amber
         }
     }
 

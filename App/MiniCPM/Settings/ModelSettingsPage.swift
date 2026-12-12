@@ -6,6 +6,7 @@ import SwiftUI
 
 struct ModelSettingsPage: View {
     @Environment(\.minicpmTheme) private var theme
+    @Environment(\.modelDownloads) private var downloads
     @State private var switchingID: String?
     @State private var savedDirectorySize: DirectorySize = .estimating
     @State private var showAdvancedParams = false
@@ -61,7 +62,7 @@ struct ModelSettingsPage: View {
                 Text(store.selectedModel.displayName)
                     .fontWeight(.medium)
             }
-            if store.showsTechInfo {
+            if store.isDeveloperMode {
                 LabeledContent("能力角色") {
                     Text(store.selectedModel.family.roleTitle)
                         .foregroundStyle(.secondary)
@@ -71,7 +72,7 @@ struct ModelSettingsPage: View {
                 Text(bundleStatusText)
                     .foregroundStyle(store.isModelLoaded ? theme.jade : .secondary)
             }
-            if store.isModelLoaded, store.showsTechInfo {
+            if store.isModelLoaded, store.isDeveloperMode {
                 let profile = store.selectedModel
                 LabeledContent("运行内存") {
                     Text(InstrumentText.modelMemoryLabel(for: profile, fit: store.memoryFit(for: profile), in: store))
@@ -79,12 +80,14 @@ struct ModelSettingsPage: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            let showsLoadedOmniAction = savedModels.savedInfo != nil && !store.residentModelIDs.contains(ModelCatalog.omni45.id)
+            if canImportDirectories || showsLoadedOmniAction || store.isModelLoaded || store.pendingReloadRequired {
             HStack(spacing: 10) {
-                if store.capabilities.allows(.localDirectoryImport) {
+                if canImportDirectories {
                     Button(savedModels.savedInfo == nil ? "导入本地模型…" : "导入其他模型…", action: onChooseModelDirectory)
                         .disabled(store.isLiveNonEnded || store.isGeneratingTurn || !store.canReloadOrStartModel)
                 }
-                if savedModels.savedInfo != nil, !store.residentModelIDs.contains(ModelCatalog.omni45.id) {
+                if showsLoadedOmniAction {
                     Button("载入上次 Omni", action: onLoadSavedModel)
                         .disabled(store.isLiveNonEnded || store.isGeneratingTurn || !store.canReloadOrStartModel)
                 }
@@ -97,12 +100,15 @@ struct ModelSettingsPage: View {
                         .disabled(!store.canModifyLoadedModel)
                 }
             }
+            }
         } header: {
             Text("当前模型")
         } footer: {
-            Text(store.isLiveNonEnded
-                 ? "实时通话中无法切换或释放模型，结束后可再操作。"
-                 : "导入模型不会改动原文件。")
+            if store.isLiveNonEnded {
+                Text("实时通话中无法切换或释放模型，结束后可再操作。")
+            } else if canImportDirectories {
+                Text("导入模型不会改动原文件。")
+            }
         }
     }
 
@@ -142,6 +148,7 @@ struct ModelSettingsPage: View {
             guard let info = savedModels.savedSpecialists[profile.id] else { return nil }
             return (profile, info)
         }
+        let hasAssociations = savedModels.savedInfo != nil || !rememberedSpecialists.isEmpty
         return Section {
             if let info = savedModels.savedInfo {
                 LabeledContent("Omni 4.5 已记住目录") {
@@ -150,7 +157,7 @@ struct ModelSettingsPage: View {
                 LabeledContent("外部目录占用") {
                     Text(savedDirectorySize.label).monospacedDigit().foregroundStyle(.secondary)
                 }
-                if store.showsTechInfo {
+                if store.isDeveloperMode {
                     LabeledContent("模型文件") {
                         Text(info.modelFilename)
                             .font(.caption.monospaced())
@@ -158,8 +165,10 @@ struct ModelSettingsPage: View {
                     }
                 }
                 HStack(spacing: 12) {
-                    Button("导入或更换…", action: onChooseModelDirectory)
-                        .disabled(store.isLiveNonEnded || store.isGeneratingTurn || !store.canReloadOrStartModel)
+                    if canImportDirectories {
+                        Button("导入或更换…", action: onChooseModelDirectory)
+                            .disabled(store.isLiveNonEnded || store.isGeneratingTurn || !store.canReloadOrStartModel)
+                    }
                     Button("取消关联", role: .destructive) {
                         savedModels.clear()
                     }
@@ -183,15 +192,29 @@ struct ModelSettingsPage: View {
                     }
                 }
             }
-            if savedModels.savedInfo == nil && rememberedSpecialists.isEmpty {
+            if canImportDirectories && !hasAssociations {
                 Text("尚未导入外部模型目录或 GGUF 文件。支持导入 MiniCPM-o 4.5 目录及 MiniCPM5 / MiniCPM-V 4.7 / MiniCPM-OCR 1.0 专才目录或 .gguf 文件。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         } header: {
-            Text("已记住的本地模型目录")
+            if canImportDirectories || hasAssociations { Text("已记住的本地模型目录") }
         }
         .task(id: savedModels.associationRevision) { await estimateSavedDirectorySize() }
+    }
+
+    /// Local directory import is a developer-mode feature (`desktop-surfaces.md`); downloads are the main path.
+    private var canImportDirectories: Bool {
+        store.isDeveloperMode && store.capabilities.allows(.localDirectoryImport)
+    }
+
+    /// Weights are on this Mac: a managed download, a remembered import, or already resident.
+    private func hasFiles(_ profile: ModelProfile) -> Bool {
+        _ = downloads?.installRevision
+        if store.residentModelIDs.contains(profile.id) { return true }
+        if MacDesktopActions.managedModelDirectory(for: profile) != nil { return true }
+        if profile.id == ModelCatalog.omni45.id { return savedModels.savedInfo != nil }
+        return savedModels.savedSpecialists[profile.id] != nil
     }
 
     private func estimateSavedDirectorySize() async {
@@ -223,7 +246,7 @@ struct ModelSettingsPage: View {
         if store.pendingReloadRequired { return "需重载" }
         switch store.bundleState {
         case .unloaded: return "未加载"
-        case .loading(let stage, _): return RuntimeCopy.loadingStage(stage, technical: store.showsTechInfo)
+        case .loading(let stage, _): return RuntimeCopy.loadingStage(stage, technical: store.isDeveloperMode)
         case .loaded: return "已就绪"
         case .unloading: return "释放中"
         case .quarantined(_, let waiting): return waiting ? "正在重置服务" : "服务已重置"
@@ -242,7 +265,7 @@ struct ModelSettingsPage: View {
         } header: {
             Text("模型库")
         } footer: {
-            Text("已根据这台 Mac 的内存自动评估可运行性，未开放的模型将在后续版本提供。")
+            Text("下载的模型保存在本机，不会进入 Time Machine 备份；已根据这台 Mac 的内存自动评估可运行性。")
         }
     }
 
@@ -251,8 +274,9 @@ struct ModelSettingsPage: View {
         let fit = store.memoryFit(for: profile)
         let selected = store.selectedModel.id == profile.id
         let resident = store.residentModelIDs.contains(profile.id)
+        let installed = hasFiles(profile)
 
-        HStack(spacing: 10) {
+        HStack(alignment: .top, spacing: 10) {
             Image(systemName: profile.family.symbolName)
                 .foregroundStyle(available ? theme.ink2 : theme.ink3)
                 .frame(width: 20)
@@ -284,26 +308,40 @@ struct ModelSettingsPage: View {
                 Text(profile.summary)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                if store.showsTechInfo {
+                if store.isDeveloperMode {
                     Text("\(profile.family.roleTitle) · \(profile.parameterLabel) · \(profile.quantizationLabel)")
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.tertiary)
+                }
+                if available && !installed {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        ModelDownloadControl(profile: profile)
+                        if canImportDirectories {
+                            Button("从本地目录导入…", action: onChooseModelDirectory)
+                                .buttonStyle(.link)
+                                .font(.caption)
+                                .disabled(store.isLiveNonEnded || store.isGeneratingTurn || !store.canReloadOrStartModel)
+                        }
+                    }
+                    .padding(.top, 4)
                 }
             }
 
             Spacer()
 
             VStack(alignment: .trailing, spacing: 4) {
-                if store.showsTechInfo {
+                if store.isDeveloperMode {
                     Text(InstrumentText.modelMemoryLabel(for: profile, fit: fit, in: store))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(available ? .primary : .secondary)
                 }
-                MemoryFitBadge(fit: fit)
+                if fit.level != .fits {
+                    MemoryFitBadge(fit: fit)
+                }
             }
 
             Group {
-                if available {
+                if available && installed {
                     if switchingID == profile.id {
                         ProgressView().controlSize(.small)
                     } else if selected {
@@ -368,7 +406,7 @@ struct ModelSettingsPage: View {
     }
 
     private var collapsedAdvancedSection: some View {
-        let tech = store.showsTechInfo
+        let tech = store.isDeveloperMode
         let fit = store.memoryFit(for: store.selectedModel)
 
         return Section {
@@ -526,6 +564,12 @@ struct ModelSettingsPage: View {
         switchingID = profile.id
         Task {
             defer { switchingID = nil }
+            if MacDesktopActions.managedModelDirectory(for: profile) != nil {
+                if let message = await MacDesktopActions.loadManagedModel(profile, store: store) {
+                    onReportError(message)
+                }
+                return
+            }
             do {
                 try await store.switchModel(to: profile)
             } catch {

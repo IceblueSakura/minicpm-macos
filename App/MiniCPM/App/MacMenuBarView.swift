@@ -169,7 +169,7 @@ struct MacMenuBarView: View {
                 BrandMark().frame(width: 20, height: 20)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(RuntimeCopy.brandName).font(.headline)
-                    if store.showsTechInfo {
+                    if store.isDeveloperMode {
                         Text(store.selectedModel.displayName).font(.caption2).foregroundStyle(.secondary)
                     }
                 }
@@ -185,8 +185,8 @@ struct MacMenuBarView: View {
             }
 
             let footprint = store.footprint
-            // Memory readings stay gated behind `showsTechInfo`; default header remains quiet.
-            if store.showsTechInfo, footprint.appBytes != nil || footprint.helperBytes != nil {
+            // Memory readings stay gated behind `isDeveloperMode`; default header remains quiet.
+            if store.isDeveloperMode, footprint.appBytes != nil || footprint.helperBytes != nil {
                 HStack(spacing: 8) {
                     if let bytes = footprint.appBytes {
                         Text("App \(memorySize(bytes))")

@@ -10,6 +10,7 @@ import SwiftUI
 
 struct PrivacyAndSecuritySettingsPage: View {
     @Environment(\.minicpmTheme) private var theme
+    @Environment(\.modelDownloads) private var downloads
     @Bindable var prefs: AppPreferences
     let store: DuplexSessionStore
     let workspace: MacWorkspaceController
@@ -176,13 +177,20 @@ struct PrivacyAndSecuritySettingsPage: View {
                 Text("系统权限")
             }
 
-            Section("审计") {
-                LabeledContent("访问与联网记录") {
+            Section {
+                if let log = downloads?.networkLog {
+                    NetworkLogList(log: log)
+                }
+                LabeledContent("访问记录") {
                     Text("暂未开放").font(.caption).foregroundStyle(.secondary)
                 }
                 LabeledContent("隐私窗口自动遮蔽") {
                     Text("暂未开放").font(.caption).foregroundStyle(.secondary)
                 }
+            } header: {
+                Text("审计")
+            } footer: {
+                Text("推理与记忆始终只在这台 Mac 上进行。联网记录只列出真正发出的请求（如模型下载），被离线模式阻断或取消的请求不会出现。")
             }
         }
         .formStyle(.grouped)
@@ -262,5 +270,50 @@ struct PrivacyAndSecuritySettingsPage: View {
         case .denied: theme.amberSoft
         case .unavailable: theme.sunken
         }
+    }
+}
+
+
+/// `I7` network log: one row per download task with purpose, hosts, files and bytes actually transferred.
+private struct NetworkLogList: View {
+    @Environment(\.minicpmTheme) private var theme
+    let log: NetworkActivityLog
+    @State private var expanded = false
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            if log.entries.isEmpty {
+                Text("尚无联网记录。").font(.caption).foregroundStyle(.secondary)
+            } else {
+                ForEach(log.entries) { entry in
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text(title(entry)).font(.callout)
+                            Spacer()
+                            Text(entry.updatedAt.formatted(date: .abbreviated, time: .shortened))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Text("\(entry.purposes.map(\.label).joined(separator: "、")) · \(entry.hosts.joined(separator: "、"))")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text("\(entry.files.joined(separator: "、")) · \(ByteCountFormatter.string(fromByteCount: entry.bytes, countStyle: .file))")
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            .lineLimit(2).truncationMode(.middle)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                Button("清除记录", role: .destructive) { log.clear() }
+                    .buttonStyle(.link)
+                    .font(.caption)
+            }
+        } label: {
+            LabeledContent("联网记录") {
+                Text(log.entries.isEmpty ? "无" : "\(log.entries.count) 项")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func title(_ entry: NetworkLogEntry) -> String {
+        ModelCatalog.all.first { $0.id == entry.subject }.map { "下载 \($0.displayName)" } ?? entry.subject
     }
 }

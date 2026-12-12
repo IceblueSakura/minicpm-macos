@@ -187,9 +187,116 @@ public enum PreviewFixtures {
     }
 }
 
+/// Simulated download transport: kept partials and verification results per profile, progress over time.
+public final class PreviewDownloadTransport: ModelDownloadTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var partial: [String: Int64]
+    private var failingVerifications: [String: Int]
+    /// Fraction of the file streamed per 100 ms tick.
+    private let step: Double
+
+    public init(partial: [String: Int64] = [:], failingVerifications: [String: Int] = [:], step: Double = 0.01) {
+        self.partial = partial
+        self.failingVerifications = failingVerifications
+        self.step = step
+    }
+
+    public func partialBytes(for manifest: ModelDownloadManifest) async -> Int64 {
+        lock.withLock { partial[manifest.profileID] ?? 0 }
+    }
+
+    public func availableDiskBytes() async -> Int64? { 84_500_000_000 }
+
+    public func download(
+        _ manifest: ModelDownloadManifest,
+        progress: @escaping @Sendable (Int64) -> Void,
+        record: @escaping @Sendable (NetworkTransferRecord) -> Void
+    ) async throws {
+        let id = manifest.profileID
+        let total = manifest.totalBytes
+        let stride = max(1, Int64(Double(total) * step))
+        record(NetworkTransferRecord(purpose: .sourceProbe, host: "models.example", file: id, bytes: 0))
+        while true {
+            let received = lock.withLock { () -> Int64 in
+                let next = min(total, (partial[id] ?? 0) + stride)
+                partial[id] = next
+                return next
+            }
+            progress(received)
+            if received >= total { break }
+            do {
+                try await Task.sleep(for: .milliseconds(100))
+            } catch {
+                throw CancellationError()
+            }
+        }
+        record(NetworkTransferRecord(purpose: .modelDownload, host: "models.example", file: id, bytes: total))
+    }
+
+    public func verify(_ manifest: ModelDownloadManifest) async throws -> Bool {
+        lock.withLock {
+            let remaining = failingVerifications[manifest.profileID] ?? 0
+            failingVerifications[manifest.profileID] = max(0, remaining - 1)
+            return remaining == 0
+        }
+    }
+
+    public func install(_ manifest: ModelDownloadManifest) async throws {
+        lock.withLock { partial[manifest.profileID] = nil }
+    }
+
+    public func removePartial(_ manifest: ModelDownloadManifest) async {
+        lock.withLock { partial[manifest.profileID] = nil }
+    }
+}
+
+extension ModelSwitcherDirectoryAccess {
+    /// Preview inventory: MiniCPM-o 4.5 and MiniCPM-V 4.7 35B on disk; the rest download.
+    @MainActor public static var preview: ModelSwitcherDirectoryAccess { ModelSwitcherDirectoryAccess(readFiles: {
+        [ModelCatalog.omni45.id: .downloaded, ModelCatalog.vision35B.id: .downloaded]
+    }) }
+}
+
+extension PreviewFixtures {
+    /// Manifests sized from the catalog estimates, with a placeholder source so downloads can run.
+    public static var downloadManifests: [ModelDownloadManifest] {
+        ModelCatalog.all.filter { $0.availabilityNote == nil }.map { profile in
+            ModelDownloadManifest(
+                profileID: profile.id,
+                files: [ModelDownloadFile(path: "\(profile.id).gguf",
+                                          bytes: Int64(profile.estimatedWeightBytes + profile.estimatedVisionEncoderBytes))],
+                sources: [URL(string: "https://models.example/\(profile.id)")!]
+            )
+        }
+    }
+
+    /// A download center showing the main states: OCR paused with a kept partial, MiniCPM5 running,
+    /// MiniCPM-V 4.7 1B after a first failed verification.
+    public static func makeDownloadCenter(store: DuplexSessionStore) -> ModelDownloadCenter {
+        ModelDownloadCenter(
+            manifests: downloadManifests,
+            transport: PreviewDownloadTransport(
+                partial: [ModelCatalog.ocr10.id: 420_000_000, ModelCatalog.text15B.id: 3_480_000_000,
+                          ModelCatalog.vision1B.id: 2_000_000_000],
+                failingVerifications: [ModelCatalog.vision1B.id: 1],
+                step: 0.002
+            ),
+            networkLog: NetworkActivityLog(),
+            isOffline: { [weak store] in store?.offlineMode ?? false }
+        )
+    }
+
+    public static func seedDownloads(_ center: ModelDownloadCenter) async {
+        await center.refreshKeptPartials()
+        await center.start(ModelCatalog.text15B.id)
+        await center.start(ModelCatalog.vision1B.id)
+    }
+}
+
 /// Hosts preview content on a scenario-seeded store with an explicit theme.
 public struct PreviewStage<Content: View>: View {
     @State private var store: DuplexSessionStore
+    @State private var downloads: ModelDownloadCenter
     @State private var seeded = false
     private let scenario: PreviewScenario
     private let surfaceID: String
@@ -204,7 +311,9 @@ public struct PreviewStage<Content: View>: View {
         appearance: AppAppearance = .system,
         @ViewBuilder content: @escaping (DuplexSessionStore) -> Content
     ) {
-        _store = State(initialValue: PreviewFixtures.makeStore(scenario))
+        let store = PreviewFixtures.makeStore(scenario)
+        _store = State(initialValue: store)
+        _downloads = State(initialValue: PreviewFixtures.makeDownloadCenter(store: store))
         self.scenario = scenario
         self.surfaceID = surfaceID
         self.accentID = accentID
@@ -214,11 +323,13 @@ public struct PreviewStage<Content: View>: View {
 
     public var body: some View {
         content(store)
+            .environment(\.modelDownloads, downloads)
             .minicpmTheme(surfaceID: surfaceID, accentID: accentID, appearance: appearance)
             .task {
                 guard !seeded else { return }
                 seeded = true
                 await PreviewFixtures.seedAsync(scenario, into: store)
+                await PreviewFixtures.seedDownloads(downloads)
             }
     }
 }

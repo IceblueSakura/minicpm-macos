@@ -116,7 +116,7 @@ struct LiveSessionSettingsPage: View {
                     Text("按键倾听（按住才听）").tag("pushToListen")
                 }
 
-                let unitLabel = store.showsTechInfo ? "单元" : "秒"
+                let unitLabel = store.isDeveloperMode ? "单元" : "秒"
                 LabeledContent("开局先听") {
                     HStack(spacing: 8) {
                         Text("\(store.params.startupListenUnits) \(unitLabel)")

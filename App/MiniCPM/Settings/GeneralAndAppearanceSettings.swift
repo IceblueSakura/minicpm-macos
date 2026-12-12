@@ -41,7 +41,6 @@ struct GeneralSettingsPage: View {
             }
 
             Section {
-                Toggle("显示技术信息", isOn: $store.showsTechInfo)
                 Toggle("对话容量圆环", isOn: $prefs.showsContextRing)
                 Toggle("切换对话前确认停止生成", isOn: Binding(
                     get: { !skipsStopGenerationConfirmation },
@@ -50,7 +49,7 @@ struct GeneralSettingsPage: View {
             } header: {
                 Text("界面提示")
             } footer: {
-                Text("默认保持安静。技术信息显示模型名与运行数据；容量圆环显示在输入框里。负载随时可在工具栏右侧的仪表图标查看。")
+                Text("默认保持安静。容量圆环显示在输入框里；负载随时可在工具栏右侧的仪表图标查看。")
             }
 
             Section {
@@ -74,6 +73,12 @@ struct GeneralSettingsPage: View {
                 } else {
                     Text("全局只绑定这一组快捷键，点按可改；其余为窗口内快捷键。")
                 }
+            }
+
+            Section {
+                Toggle("开发者模式", isOn: $store.isDeveloperMode)
+            } footer: {
+                Text("显示模型名、运行读数与技术旁注，并开放从本地目录导入模型。")
             }
         }
         .formStyle(.grouped)

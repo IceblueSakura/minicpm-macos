@@ -15,7 +15,7 @@
   2. 现役 `MiniCPM-o` 实时陪伴（持续倾听 / 轻量唤醒态框架 / 静默待命 + 通用按住说话状态机；默认克制观察者 + 背景纯内存不落盘 + 可选 24h 纯文本回顾极客开关，**已落地**）；
   3. 独立 `sidelamp-turnbased-helper` 接入 `llama.cpp-omni` LES 三专才（`MiniCPM-V 4.7` / `MiniCPM-OCR 1.0` / `MiniCPM5`）+ `DualEngineRuntimeRouter` 常驻并发路由 + 回答上方默认轻盈单行折叠派发行 + 截屏交付（**主链已落地并完成 M5 32 GiB 三模型单测，自动路由启发式、圈注合成与双 Helper 同跑压测收口中**）；
   4. 宿主侧混合双轨定时提醒（短时本机语境提醒 + 长期/周期 Apple Reminders `EventKit` 写入与本机通知，**基础闭环已落地**）；
-  5. `⌥⌘P` 独立诊断与性能窗 + 脱敏诊断反馈包 + 本地模型目录/GGUF 导入与书签记忆（**已落地**；托管模型在线下载/断点续传待补齐）。
+  5. `⌥⌘P` 独立诊断与性能窗 + 脱敏诊断反馈包 + 托管模型下载器（暂停 / 继续、断点续传、校验、联网记录，**已落地**；正式下载来源待定，真实来源下载 **[待实测]**）+ 开发者模式下的本地模型目录/GGUF 导入与书签记忆（**已落地**）。
 - **阶段二 · `v1.0` 全天候时间感知旗舰版**：
   1. 极低功耗本地「轻量唤醒」声学门控管线与完整三档在场平滑切换（当前已具三档状态机、会议退让与供电/温控降档，声学唤醒模型待接入）；
   2. 接入下一代 **Time-Aware Omni**，落地全部 4 项高阶时间感知闭环（对话式延后/销项与礼貌时机、隐式承诺捕捉、离座回桌衔接、时间锚点回溯与节律感知）；
@@ -49,7 +49,7 @@ flowchart LR
 | **音频 AEC / `L3` 路由暂停 / RAM 伴随听 / 会议退让 / 三轨录播** | `MiniCPMMacMedia`、`MacAudioHostAdapter`、`MacWorkspaceController` | **核心闭环（离线转写真机权重待测）** | 已落地 `.ambientRAMOnly` 零落盘伴随采集与 30s RAM 环形缓冲（锁屏/退让清零）、专注通话独立三轨开关（`AudioTrackRetentionPolicy` + `I5` 物理旁路）、CoreAudio `AudioContentionMonitor` 外部会议/通话检测与显式 `resumeAfterContention()`、`VoiceProcessingIO` 9 声道混缩修复与 `L3` 切外放瞬停；真实权重下中文离线 `SpeechAnalyzer` **[待实测]** |
 | **双引擎常驻路由（`Omni` × `sidelamp-turnbased-helper` LES 三专才）** | `DualEngineRuntimeRouter`、`OmniDuplexAdapter`、`TurnBasedSpecialistAdapter`、`omni-duplex/macos/TurnBasedHelper` | **主链已落地（单引擎 M5 32 GiB 已实测；双 Helper 同跑与下载器待补）** | `MiniCPMApp` 已以 `DualEngineRuntimeRouter(omni:turnBased:)` 驱动 `DuplexSessionStore`（`supportsCoResidentSpecialists = true`，开启 `.turnBasedText` / `.turnBasedVisionDocs`）；支持导入 Omni 目录及 `MiniCPM5` / `V 4.7` / `OCR` 专才目录或 `.gguf` 文件并分模型记忆书签；`MiniCPM-SALA 9B` 诚实标注 `后续版本开放`；`build-signed-app.sh --turnbased-helper` 非沙盒双 Helper 签名实测通过；托管在线下载器与复杂路由启发式待补齐 |
 | **三档在场 + 混合双轨提醒 + EventKit + 按需 HUD** | `MacMenuBarView`、`MacCompanionPanelController`、`CompanionHUDView`、`EventKitReminderSync`、`MacSystemLifecycleMonitor` | **v0.5 主线已闭环（本地声学唤醒模型归入 `v1.0`）** | 菜单栏、设置页与伴侣 HUD 统一走 `MacWorkspaceController.selectPresenceMode` 与 `confirmReturnToContinuousAmbient`；支持 IOKit 供电 / `thermalState` 降档、锁屏/解锁离座汇总（`AwayReturnSummary`、`L2`/`I8`）、纯内存 24h 纯文本回顾开关（默认关）、短时本机提醒 + `EventKit` 长期/周期写入 + `UNUserNotificationCenter` 锁屏脱敏通知；极低功耗本地「轻量唤醒」声学门控留待 `v1.0` |
-| **回答上方默认单行折叠专才派发行** | `ActionTraceGroupView`、`LiveConversationTimeline`、`TurnBasedSpecialistAdapter` | **已接通并默认展示** | 与 `showsTechInfo` 解耦（`I12`），默认呈现轻盈单行折叠派发行（如 `已请 MiniCPM-V 4.7 细看局部画面`、`已请 MiniCPM-OCR 提取表格`、`已请 MiniCPM5 深度思考`）及 OCR 低把握数值提示；`tok/s` 与耗时仍严格受 `showsTechInfo` 门控 |
+| **回答上方默认单行折叠专才派发行** | `ActionTraceGroupView`、`LiveConversationTimeline`、`TurnBasedSpecialistAdapter` | **已接通并默认展示** | 与 `isDeveloperMode`（开发者模式） 解耦（`I12`），默认呈现轻盈单行折叠派发行（如 `已请 MiniCPM-V 4.7 细看局部画面`、`已请 MiniCPM-OCR 提取表格`、`已请 MiniCPM5 深度思考`）及 OCR 低把握数值提示；`tok/s` 与耗时仍严格受 `showsTechInfo` 门控 |
 | **极简双栏主窗 + `⌥⌘P` 诊断与性能窗** | `MacMainWindowView`、`PerformanceMonitorView` | **已真机闭环** | 主窗无右侧 `.inspector`；工具栏与菜单栏统一使用指针负载仪表 `LoadGaugeSymbol`；`⌥⌘P` 聚合展示真实 Mach `phys_footprint`（缺失省略不补 `0`）并导出 3 文件脱敏诊断目录 |
 | **独立隐私脱敏浮动窗（次级工具）** | `LocalRedactionView`、`local-redaction` SwiftUI 窗口 | **交互可用（视觉自动识别悬空）** | 独立 SwiftUI `.windowLevel(.floating)` 默认置顶可切换；支持文本正则脱敏 + 内存对照表、手动矩形遮罩与 EXIF/GPS 剥离导出；Apple `Vision` 自动识别遮罩待接通 |
 | **均衡 8 页原生设置** | `MacSettingsView` 及 7 个子页 | **与 `v0.5` 主线对齐** | `实时与在场` 含三档在场/开口尺度/会议退让/供电温控；`模型与运行` 含五款已开放模型 + `SALA 9B`（后续开放）+ 在场感知空闲自动释放；`隐私与安全` 含纯内存伴随说明、24h 纯文本回顾、主动通话三轨留存与 EventKit 权限只读查询；`数据与同步` 含 Apple 提醒同步、活跃提醒管理与伴随流清空；未接通项诚实标为「暂未开放」 |

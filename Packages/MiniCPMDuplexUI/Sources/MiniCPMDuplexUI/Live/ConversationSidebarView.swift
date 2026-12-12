@@ -453,7 +453,7 @@ public struct ConversationSidebarView: View {
                 fill = (min(1, ratio), ratio > 1 ? theme.cinnabar : ratio >= 0.85 ? theme.amber : theme.jade)
             } else { fill = nil }
         }
-        let tech = store.showsTechInfo
+        let tech = store.isDeveloperMode
         let isLoading = if case .loading = store.bundleState { true } else { false }
         let help = tech
             ? memoryStatusHelp(reading: reading, fit: fit, helperBytes: helperBytes)

@@ -23,6 +23,7 @@ public struct LiveWorkspaceView: View {
     @State private var lightbox: MediaLightboxSelection?
 
     private static let presenceStageAnchorID = "live-presence-stage"
+    @Environment(\.modelDownloads) private var downloads
 
     private let store: DuplexSessionStore
     private let onChooseModelDirectory: () -> Void
@@ -99,6 +100,21 @@ public struct LiveWorkspaceView: View {
         self.showsContextRing = showsContextRing
     }
 
+    /// How a missing model is obtained: download from Settings, or (developer mode) import a local directory.
+    private var acquisition: ModelAcquisition {
+        let imports = store.isDeveloperMode && store.capabilities.allows(.localDirectoryImport)
+        _ = downloads?.installRevision
+        return ModelAcquisition(
+            hasInstalledModels: savedModelFolderName != nil || !modelSwitcherDirectories.readFiles().isEmpty,
+            download: onOpenModelLibrary,
+            importDirectory: imports ? onChooseModelDirectory : nil,
+            openSwitcher: {
+                guard !store.isLiveNonEnded else { return }
+                showsModelSwitcher = true
+            }
+        )
+    }
+
     public var body: some View {
         let scope = WorkspaceScope(store)
         let media = WorkspaceMediaAccess(bridge: mediaBridge, store: store, scope: scope)
@@ -129,7 +145,7 @@ public struct LiveWorkspaceView: View {
                     store: store,
                     failure: $failure,
                     savedModelFolderName: savedModelFolderName,
-                    onChooseModelDirectory: onChooseModelDirectory,
+                    acquisition: acquisition,
                     onLoadSavedModel: onLoadSavedModel,
                     onReloadModel: onReloadModel
                 )
@@ -160,7 +176,7 @@ public struct LiveWorkspaceView: View {
                     LiveLaunchBar(
                         store: store,
                         savedModelFolderName: savedModelFolderName,
-                        onChooseModelDirectory: onChooseModelDirectory,
+                        acquisition: acquisition,
                         onLoadSavedModel: onLoadSavedModel,
                         onFailure: { failure = $0 }
                     )
@@ -214,7 +230,7 @@ public struct LiveWorkspaceView: View {
                             media: media,
                             replay: replay,
                             isLive: store.isLiveNonEnded,
-                            showsTechInfo: store.showsTechInfo
+                            isDeveloperMode: store.isDeveloperMode
                         ) { id in
                             displayMode = .conversation
                             scrollTarget = id
@@ -223,7 +239,7 @@ public struct LiveWorkspaceView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             LiveConversationTimeline(
                                 store: store,
-                                onChooseModelDirectory: onChooseModelDirectory,
+                                acquisition: acquisition,
                                 onOpenModelSwitcher: {
                                     guard !store.isLiveNonEnded else { return }
                                     showsModelSwitcher = true
@@ -301,7 +317,7 @@ private struct WorkspaceStatusBanner: View {
     let store: DuplexSessionStore
     @Binding var failure: String?
     let savedModelFolderName: String?
-    let onChooseModelDirectory: () -> Void
+    let acquisition: ModelAcquisition
     let onLoadSavedModel: (() -> Void)?
     let onReloadModel: (() -> Void)?
 
@@ -324,17 +340,18 @@ private struct WorkspaceStatusBanner: View {
                 .controlSize(.small)
             }
         } else if case .quarantined(let reason, let waiting) = store.bundleState {
+            // Amber: recoverable faults; cinnabar stays reserved for capture (`L1`).
             bannerRow(
                 icon: "exclamationmark.triangle.fill",
-                tint: theme.cinnabar,
-                background: theme.cinnabarSoft,
-                border: theme.cinnabar.opacity(0.35),
+                tint: theme.amber,
+                background: theme.amberSoft,
+                border: theme.amber.opacity(0.4),
                 text: waiting
-                    ? "模型服务正在重启（\(RuntimeCopy.faultReason(reason, technical: store.showsTechInfo))）…"
+                    ? "模型服务正在重启（\(RuntimeCopy.faultReason(reason, technical: store.isDeveloperMode))）…"
                     : "模型服务已重启，请重新载入模型。"
             ) {
                 if !waiting {
-                    Button("重新选择目录…", action: onChooseModelDirectory)
+                    Button("重新载入", action: onLoadSavedModel ?? acquisition.openSwitcher)
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                 }
@@ -342,9 +359,9 @@ private struct WorkspaceStatusBanner: View {
         } else if let err = failure ?? store.lastRuntimeError {
             bannerRow(
                 icon: "exclamationmark.triangle",
-                tint: theme.cinnabar,
-                background: theme.cinnabarSoft,
-                border: theme.cinnabar.opacity(0.35),
+                tint: theme.amber,
+                background: theme.amberSoft,
+                border: theme.amber.opacity(0.4),
                 text: err
             ) {
                 Button("知道了") {
@@ -357,19 +374,19 @@ private struct WorkspaceStatusBanner: View {
         } else if case .failed(let reason) = store.bundleState, !store.timeline.isEmpty {
             bannerRow(
                 icon: "exclamationmark.triangle",
-                tint: theme.cinnabar,
-                background: theme.cinnabarSoft,
-                border: theme.cinnabar.opacity(0.35),
-                text: RuntimeCopy.faultReason(reason, technical: store.showsTechInfo)
+                tint: theme.amber,
+                background: theme.amberSoft,
+                border: theme.amber.opacity(0.4),
+                text: RuntimeCopy.faultReason(reason, technical: store.isDeveloperMode)
             ) {
-                Button("重新载入", action: onLoadSavedModel ?? onChooseModelDirectory)
+                Button("重新载入", action: onLoadSavedModel ?? acquisition.openSwitcher)
                     .minicpmProminentPill()
                     .controlSize(.small)
             }
         } else if case .loading(let stage, let progress) = store.bundleState, !store.timeline.isEmpty {
             HStack(spacing: 10) {
                 ProgressView(value: progress).frame(width: 96)
-                Text("\(RuntimeCopy.loadingStage(stage, technical: store.showsTechInfo))…")
+                Text("\(RuntimeCopy.loadingStage(stage, technical: store.isDeveloperMode))…")
                     .font(.caption).foregroundStyle(theme.ink2)
                 Spacer()
             }
@@ -398,7 +415,7 @@ private struct WorkspaceStatusBanner: View {
                         .minicpmProminentPill()
                         .controlSize(.small)
                 } else {
-                    Button("选择模型目录…", action: onChooseModelDirectory)
+                    acquisition.primaryButton()
                         .minicpmProminentPill()
                         .controlSize(.small)
                 }
@@ -445,7 +462,7 @@ private struct LiveLaunchBar: View {
     @Environment(\.minicpmTheme) private var theme
     let store: DuplexSessionStore
     let savedModelFolderName: String?
-    let onChooseModelDirectory: () -> Void
+    let acquisition: ModelAcquisition
     let onLoadSavedModel: (() -> Void)?
     let onFailure: (String?) -> Void
 
@@ -484,16 +501,18 @@ private struct LiveLaunchBar: View {
                 Button("载入模型（\(folder)）", action: loadSaved)
                     .minicpmProminentPill()
                     .disabled(!store.canReloadOrStartModel)
-                Button("更换目录", action: onChooseModelDirectory)
-                    .buttonStyle(.bordered)
-                    .disabled(!store.canReloadOrStartModel)
+                if let importDirectory = acquisition.importDirectory {
+                    Button("更换目录", action: importDirectory)
+                        .buttonStyle(.bordered)
+                        .disabled(!store.canReloadOrStartModel)
+                }
                 Spacer(minLength: 8)
                 if showsHint {
                     Text("就绪后即可开始实时对话")
                         .font(.caption).foregroundStyle(theme.ink2).lineLimit(1)
                 }
             } else {
-                Button("选择模型目录", action: onChooseModelDirectory)
+                acquisition.primaryButton()
                     .minicpmProminentPill()
                     .disabled(!store.canReloadOrStartModel)
                 Spacer(minLength: 8)
@@ -556,3 +575,26 @@ private struct ReadOnlyOtherLiveBar: View {
     PreviewStage(.conversation, surface: "xuan", accent: "indigo", appearance: .dark) { PreviewMainWindow(store: $0) }
 }
 #endif
+
+/// How the workspace offers a missing model: 「下载模型」 opens Settings › 模型与运行; developer mode adds
+/// local directory import; installed-but-unloaded models open the model panel instead.
+struct ModelAcquisition {
+    let hasInstalledModels: Bool
+    let download: (() -> Void)?
+    let importDirectory: (() -> Void)?
+    let openSwitcher: () -> Void
+
+    /// The one primary action: 载入… when files are on this Mac, else 下载模型 (or 选择模型目录… without Settings).
+    @ViewBuilder
+    func primaryButton() -> some View {
+        if hasInstalledModels {
+            Button("载入…", action: openSwitcher)
+        } else if let download {
+            Button("下载模型", action: download)
+        } else if let importDirectory {
+            Button("选择模型目录…", action: importDirectory)
+        } else {
+            Button("选择模型…", action: openSwitcher)
+        }
+    }
+}

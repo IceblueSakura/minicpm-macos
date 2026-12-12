@@ -71,8 +71,8 @@ struct MacSettingsView: View {
         .onChange(of: settingsRouter.requestedPage) { _, _ in
             applyRequestedPageIfNeeded()
         }
-        .onChange(of: store.showsTechInfo) { _, next in
-            prefs.saveShowsTechInfo(next)
+        .onChange(of: store.isDeveloperMode) { _, next in
+            prefs.saveDeveloperMode(next)
         }
         .onChange(of: prefs.autoShowCompanionInBackground) { _, next in
             companion.autoShowInBackground = next
@@ -250,7 +250,7 @@ struct MacSettingsView: View {
             (store.runtime as? any ModelImportRuntime)?.unregisterSpecialistWeights(forProfileID: profileID)
         }
         savedModels.clearAll()
-        store.showsTechInfo = prefs.savedShowsTechInfo()
+        store.isDeveloperMode = prefs.savedDeveloperMode()
         store.idleTimeoutSeconds = prefs.idleTimeoutSeconds
         store.customSystemPrompt = prefs.effectiveLiveSystemPrompt
         store.offlineMode = prefs.offlineMode

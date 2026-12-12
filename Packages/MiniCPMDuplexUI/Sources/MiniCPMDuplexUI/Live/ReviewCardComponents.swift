@@ -16,7 +16,7 @@ public enum PersonalProposalKind: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// Carrier 1 (Borderless Hairline Stream): ultra-light default-visible specialist dispatch & ActionTrace row
-/// rendered above assistant replies (decoupled from `showsTechInfo`, `I12`).
+/// rendered above assistant replies (decoupled from `isDeveloperMode`, `I12`).
 public struct ActionTraceGroupView: View {
     struct StepRow: Equatable {
         let icon: String

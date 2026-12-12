@@ -11,7 +11,7 @@ struct ConversationFlowTraceView: View {
     let replay: WorkspaceReplayPresentation
     let isLive: Bool
     /// Model badges and cross-model handoff nodes are technical small print (I12).
-    let showsTechInfo: Bool
+    let isDeveloperMode: Bool
     let locate: (UUID) -> Void
 
     private struct Node: Identifiable {
@@ -50,7 +50,7 @@ struct ConversationFlowTraceView: View {
             ForEach(nodes) { node in
                 switch node.stage {
                 case .textBlock(let messages): textBlock(messages, anchor: node.id)
-                case .modelSwitch(let event): if showsTechInfo { modelSwitch(event) }
+                case .modelSwitch(let event): if isDeveloperMode { modelSwitch(event) }
                 case .liveCallBlock(_, let recording): liveBlock(recording, anchor: node.id)
                 }
             }
@@ -67,7 +67,7 @@ struct ConversationFlowTraceView: View {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 8) {
                     Label("文字对话", systemImage: "text.bubble").font(.callout.weight(.medium)).foregroundStyle(theme.ink)
-                    if showsTechInfo, let model = messages.first?.modelShortName { badge(model) }
+                    if isDeveloperMode, let model = messages.first?.modelShortName { badge(model) }
                     Spacer(minLength: 8)
                     Text("\(turns) 轮").font(.caption.monospacedDigit()).foregroundStyle(theme.ink2)
                 }

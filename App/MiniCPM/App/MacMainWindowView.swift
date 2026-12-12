@@ -135,7 +135,7 @@ struct MacMainWindowView: View {
                 Button(action: openPerformanceMonitor) {
                     LoadGaugeSymbol(fraction: load.fraction, severity: load.severity)
                 }
-                .help("\(load.help(showsTechInfo: store.showsTechInfo)) · 诊断与性能 (⌥⌘P)")
+                .help("\(load.help(isDeveloperMode: store.isDeveloperMode)) · 诊断与性能 (⌥⌘P)")
                 .accessibilityLabel("诊断与性能")
                 .accessibilityValue(load.plainStatus)
             }
@@ -151,6 +151,7 @@ struct MacMainWindowView: View {
         .sheet(isPresented: $showsOnboarding) {
             WelcomeOnboardingSheet(
                 store: store,
+                directoryAccess: modelSwitcherDirectories,
                 onChooseModelDirectory: {
                     Task {
                         if let message = await MacDesktopActions.pickModelDirectory(store: store, savedStore: savedModels) {

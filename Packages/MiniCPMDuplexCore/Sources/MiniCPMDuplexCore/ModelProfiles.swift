@@ -276,9 +276,9 @@ public struct TurnMessage: Identifiable, Codable, Sendable, Equatable {
     public internal(set) var isStreaming: Bool
     public internal(set) var wasCancelled: Bool
     public let createdAt: Date
-    /// Per-turn specialist dispatch steps (`I12`), always available independent of `showsTechInfo`.
+    /// Per-turn specialist dispatch steps (`I12`), always available independent of `isDeveloperMode`.
     public internal(set) var dispatchSteps: [SpecialistDispatchStep]
-    /// Optional structured action trace (`I11` / `I12`), always available independent of `showsTechInfo`.
+    /// Optional structured action trace (`I11` / `I12`), always available independent of `isDeveloperMode`.
     public internal(set) var actionTrace: TurnActionTrace?
 
     public init(
@@ -343,7 +343,7 @@ public struct TurnMessage: Identifiable, Codable, Sendable, Equatable {
         try c.encodeIfPresent(actionTrace, forKey: .actionTrace)
     }
 
-    /// Unified default-visible trace combining `dispatchSteps` and `actionTrace` (decoupled from `showsTechInfo`).
+    /// Unified default-visible trace combining `dispatchSteps` and `actionTrace` (decoupled from `isDeveloperMode`).
     public var effectiveActionTrace: TurnActionTrace? {
         var combinedDispatches = dispatchSteps
         var seen = Set(combinedDispatches.map(\.id))

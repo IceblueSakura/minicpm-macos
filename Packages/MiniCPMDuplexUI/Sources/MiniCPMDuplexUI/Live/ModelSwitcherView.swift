@@ -126,8 +126,14 @@ public struct ModelSwitcherSheet: View {
     private var canActivate: Bool {
         !isBusy && !store.isGeneratingTurn && store.canReloadOrStartModel
     }
+    /// Local directory import is a developer-mode feature; everyone else downloads.
     private var canChooseDirectory: Bool {
-        store.capabilities.allows(.localDirectoryImport)
+        store.isDeveloperMode && store.capabilities.allows(.localDirectoryImport)
+    }
+
+    /// Files are on this Mac (managed download or remembered import), or the model is already resident.
+    private func hasFiles(_ profile: ModelProfile) -> Bool {
+        store.residentModelIDs.contains(profile.id) || localFiles[profile.id] != nil
     }
 
     private func isEngineSupported(_ profile: ModelProfile) -> Bool {
@@ -143,6 +149,7 @@ public struct ModelSwitcherSheet: View {
     private func activation(for profile: ModelProfile) -> Activation? {
         guard isEngineSupported(profile) else { return nil }
         if store.isModelLoaded, store.residentModelIDs.contains(profile.id) { return .dismiss }
+        guard hasFiles(profile) else { return nil }
         let level = store.memoryFit(for: profile).level
         guard level == .fits || level == .tight else { return nil }
         if let files = localFiles[profile.id], directoryAccess.load != nil {
@@ -158,20 +165,15 @@ public struct ModelSwitcherSheet: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("选择模型").font(.title3.weight(.semibold))
-                Spacer()
-                Button("关闭") { dismiss() }
-                    .buttonStyle(.bordered).keyboardShortcut(.cancelAction).disabled(operation != nil)
-            }
+            Text("选择模型").font(.title3.weight(.semibold))
             Text("切换时保留当前对话与草稿。方向键选择，回车确认。")
                 .font(.callout).foregroundStyle(theme.ink2)
             // Memory readings are technical small print; the plain list keeps the fit badge only.
-            if store.showsTechInfo { ModelBudgetRuler(store: store, profile: preview) }
+            if store.isDeveloperMode { ModelBudgetRuler(store: store, profile: preview) }
             modelList
             if let failure {
                 Label(failure, systemImage: "exclamationmark.triangle")
-                    .font(.callout).foregroundStyle(theme.cinnabar).accessibilityAddTraits(.updatesFrequently)
+                    .font(.callout).foregroundStyle(theme.amber).accessibilityAddTraits(.updatesFrequently)
             }
             actions
         }
@@ -192,7 +194,7 @@ public struct ModelSwitcherSheet: View {
         }
         .onChange(of: store.bundleState) { _, state in
             if case .failed(let reason) = state {
-                failure = RuntimeCopy.faultReason(reason, technical: store.showsTechInfo)
+                failure = RuntimeCopy.faultReason(reason, technical: store.isDeveloperMode)
             }
         }
     }
@@ -254,10 +256,6 @@ public struct ModelSwitcherSheet: View {
 
     @ViewBuilder private var actions: some View {
         HStack(spacing: 12) {
-            if canChooseDirectory {
-                Button("选择模型目录", systemImage: "folder", action: chooseDirectory)
-                    .disabled(!canActivate)
-            }
             if let profile = supportedModels.first(where: { $0.id == ModelCatalog.omni45.id }),
                case .remembered(let folder, _) = localFiles[profile.id], !store.residentModelIDs.contains(profile.id) {
                 Button("载入上次目录（\(folder)）") { activate(profile) }
@@ -278,19 +276,14 @@ public struct ModelSwitcherSheet: View {
                     .minicpmTextAction(theme.ink2)
                     .disabled(isBusy || !store.canModifyLoadedModel)
             }
+            Button("完成") { dismiss() }
+                .keyboardShortcut(.cancelAction)
+                .disabled(operation != nil)
         }
     }
 
     private func sectionHeader(_ title: String) -> some View {
         Text(title).font(.caption.weight(.medium)).foregroundStyle(theme.ink2).padding(.bottom, 6)
-    }
-
-    private func fileStatus(_ profile: ModelProfile, available: Bool) -> String {
-        switch localFiles[profile.id] {
-        case .remembered(let folder, _): return "已就绪 · \(folder)"
-        case .downloaded: return "已下载"
-        case nil: return profile.availabilityNote ?? (available ? "未选择目录" : "暂不可用")
-        }
     }
 
     private func slotStatus(_ profile: ModelProfile, resident: Bool) -> String {
@@ -307,26 +300,43 @@ public struct ModelSwitcherSheet: View {
         let resident = store.isModelLoaded && store.residentModelIDs.contains(profile.id)
         let selected = store.selectedModel.id == profile.id
         let highlighted = preview.id == profile.id
-        let files = fileStatus(profile, available: available)
+        let installed = hasFiles(profile)
         let slot = slotStatus(profile, resident: resident)
-        let rowContent = HStack(spacing: 12) {
+        let rowContent = HStack(alignment: .top, spacing: 12) {
             Image(systemName: profile.family.symbolName).foregroundStyle(theme.ink2).frame(width: 24)
             VStack(alignment: .leading, spacing: 4) {
                 Text(profile.displayName).font(.callout.weight(.semibold))
                 Text(profile.summary).font(.caption).foregroundStyle(theme.ink2)
-                Text(files).font(.caption).foregroundStyle(theme.ink2).lineLimit(1).truncationMode(.middle).help(files)
-                if store.showsTechInfo {
+                if store.isDeveloperMode {
                     Text("\(profile.parameterLabel) · \(profile.quantizationLabel)")
                         .font(.caption2).monospacedDigit().foregroundStyle(theme.ink3)
                 }
+                if available && !installed {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        ModelDownloadControl(profile: profile)
+                        if canChooseDirectory {
+                            Button("从本地目录导入…", action: chooseDirectory)
+                                .minicpmTextAction(theme.ink2)
+                                .font(.caption)
+                                .disabled(!canActivate)
+                        }
+                    }
+                    .padding(.top, 2)
+                }
             }
             Spacer(minLength: 8)
+            // One status marker per row; the fit note appears only when the hardware does not fit.
             VStack(alignment: .trailing, spacing: 5) {
-                Label(slot, systemImage: resident ? "circle.fill" : "circle").foregroundStyle(resident ? theme.jade : theme.ink2)
-                if store.showsTechInfo {
+                if available && installed {
+                    Label(slot, systemImage: resident ? "circle.fill" : "circle")
+                        .foregroundStyle(resident ? theme.jade : theme.ink2)
+                }
+                if store.isDeveloperMode {
                     Text(InstrumentText.modelMemoryLabel(for: profile, fit: fit, in: store)).monospacedDigit()
                 }
-                MemoryFitBadge(fit: fit)
+                if fit.level != .fits {
+                    Text(fit.badgeLabel).foregroundStyle(theme.amber).help(fit.summaryText)
+                }
             }
             .font(.caption)
             ZStack {
@@ -336,15 +346,17 @@ public struct ModelSwitcherSheet: View {
             .frame(width: 18)
         }
         .padding(.horizontal, 8).padding(.vertical, 9)
-        .background(highlighted ? theme.jadeSoft : selected ? theme.raised : Color.clear, in: .rect(cornerRadius: 6))
+        .background(highlighted ? Color.primary.opacity(0.07) : selected ? theme.raised : Color.clear, in: .rect(cornerRadius: 6))
         .contentShape(Rectangle())
 
         Group {
-            if available {
+            if available && installed {
                 Button { activate(profile) } label: { rowContent }
                     .buttonStyle(.plain)
                     .disabled(!canActivate || activation(for: profile) == nil)
                     .accessibilityAddTraits(highlighted ? .isSelected : [])
+            } else if available {
+                rowContent
             } else {
                 rowContent.opacity(0.66).accessibilityElement(children: .combine)
                     .accessibilityHint(profile.availabilityNote ?? "当前暂不可用")
@@ -497,6 +509,6 @@ private struct ModelBudgetRuler: View {
 }
 
 #Preview("模型切换面板", traits: .sizeThatFitsLayout) {
-    PreviewStage(.ready) { ModelSwitcherSheet(store: $0, onChooseModelDirectory: {}) }
+    PreviewStage(.ready) { ModelSwitcherSheet(store: $0, directoryAccess: .preview, onChooseModelDirectory: {}) }
 }
 #endif

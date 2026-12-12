@@ -8,11 +8,11 @@ struct TelemetryTimelineChart: View {
     enum Metric {
         case rtf, throughput, memory
 
-        func title(showsTechInfo: Bool) -> String {
+        func title(isDeveloperMode: Bool) -> String {
             switch self {
-            case .rtf: showsTechInfo ? "实时率（RTF）" : "实时响应倍数"
-            case .throughput: showsTechInfo ? "生成速率（tok/s）" : "文字生成速度"
-            case .memory: showsTechInfo ? "推理进程足迹（GiB）" : "实际内存占用（GiB）"
+            case .rtf: isDeveloperMode ? "实时率（RTF）" : "实时响应倍数"
+            case .throughput: isDeveloperMode ? "生成速率（tok/s）" : "文字生成速度"
+            case .memory: isDeveloperMode ? "推理进程足迹（GiB）" : "实际内存占用（GiB）"
             }
         }
 
@@ -24,11 +24,11 @@ struct TelemetryTimelineChart: View {
             }
         }
 
-        func readout(_ value: Double, showsTechInfo: Bool) -> String {
+        func readout(_ value: Double, isDeveloperMode: Bool) -> String {
             switch self {
             case .rtf: "\(InstrumentText.number(value, digits: 2))×"
             case .throughput:
-                showsTechInfo ? "\(InstrumentText.number(value, digits: 1)) tok/s" : "\(InstrumentText.number(value, digits: 1)) 字/秒"
+                isDeveloperMode ? "\(InstrumentText.number(value, digits: 1)) tok/s" : "\(InstrumentText.number(value, digits: 1)) 字/秒"
             case .memory: "\(InstrumentText.number(value, digits: 2)) GiB"
             }
         }
@@ -52,7 +52,7 @@ struct TelemetryTimelineChart: View {
     @State private var selectedTime: Date?
     let history: [TelemetryPoint]
     let metric: Metric
-    var showsTechInfo = true
+    var isDeveloperMode = true
     var showsPressure = false
     var height: CGFloat = 105
 
@@ -61,7 +61,7 @@ struct TelemetryTimelineChart: View {
         let selected = selectedTime.flatMap { time in
             analysis.samples.map(\.point).min { abs($0.timestamp.timeIntervalSince(time)) < abs($1.timestamp.timeIntervalSince(time)) }
         }
-        let title = metric.title(showsTechInfo: showsTechInfo)
+        let title = metric.title(isDeveloperMode: isDeveloperMode)
         VStack(alignment: .leading, spacing: 5) {
             Text(title).font(.caption.weight(.medium)).foregroundStyle(theme.ink2)
             if analysis.samples.isEmpty {
@@ -72,7 +72,7 @@ struct TelemetryTimelineChart: View {
                     if let selected {
                         Text(selected.timestamp.formatted(.dateTime.hour().minute().second().secondFraction(.fractional(3))))
                         if let value = metric.value(at: selected), value.isFinite, value >= 0 {
-                            Text(metric.readout(value, showsTechInfo: showsTechInfo))
+                            Text(metric.readout(value, isDeveloperMode: isDeveloperMode))
                         }
                         if showsPressure, selected.pressure != .nominal {
                             Text(selected.pressure.instrumentLabel).foregroundStyle(selected.pressure.instrumentColor(theme))

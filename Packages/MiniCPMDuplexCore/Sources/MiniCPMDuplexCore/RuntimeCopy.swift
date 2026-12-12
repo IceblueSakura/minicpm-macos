@@ -1,7 +1,7 @@
 import Foundation
 
 /// Translates engine stage keys, presence states, and low-level fault strings into calm plain Chinese
-/// for **Sidelamp** (`Sidelamp · by OpenBMB`), keeping raw technical tokens gated behind `showsTechInfo`.
+/// for **Sidelamp** (`Sidelamp · by OpenBMB`), keeping raw technical tokens gated behind `isDeveloperMode`.
 public enum RuntimeCopy {
     public static let brandName = "Sidelamp"
     public static let brandSubtitle = "by OpenBMB"

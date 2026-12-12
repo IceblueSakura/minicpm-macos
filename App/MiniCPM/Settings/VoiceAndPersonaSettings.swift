@@ -46,7 +46,7 @@ struct VoiceAndPersonaSettingsPage: View {
                         Text(store.voiceState?.displayName ?? "未选择（使用默认音色）")
                             .foregroundStyle(.secondary)
                     }
-                    if store.showsTechInfo, let source = store.voiceState?.promptSource {
+                    if store.isDeveloperMode, let source = store.voiceState?.promptSource {
                         LabeledContent("音色来源") {
                             Text(source)
                                 .font(.caption.monospaced())

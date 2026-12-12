@@ -5,8 +5,8 @@ import Testing
 @MainActor
 @Suite("Specialist Dispatch Trace (I12), Co-Residency & Sidelamp Copy")
 struct SpecialistDispatchAndCoResidencyTests {
-    @Test("I12: specialist dispatch trace is default-visible even when showsTechInfo is false and omits unmeasured duration")
-    func testDefaultVisibleSpecialistDispatchDecoupledFromShowsTechInfo() async throws {
+    @Test("I12: specialist dispatch trace is default-visible even when isDeveloperMode is false and omits unmeasured duration")
+    func testDefaultVisibleSpecialistDispatchDecoupledFromDeveloperMode() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("sidelamp-dispatch-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
 
@@ -20,8 +20,8 @@ struct SpecialistDispatchAndCoResidencyTests {
             conversationsDirectory: dir
         )
 
-        // Keep showsTechInfo explicitly FALSE (default user view).
-        #expect(store.showsTechInfo == false)
+        // Keep isDeveloperMode explicitly FALSE (default user view).
+        #expect(store.isDeveloperMode == false)
 
         // Load Omni duplex model first.
         try await store.loadModel(
@@ -50,7 +50,7 @@ struct SpecialistDispatchAndCoResidencyTests {
         #expect(runtime.dispatchedSpecialists.count == 1)
         #expect(runtime.dispatchedSpecialists[0].specialist.id == ModelCatalog.vision35B.id)
 
-        // Streaming reply immediately exposes lightweight dispatch summary while showsTechInfo == false.
+        // Streaming reply immediately exposes lightweight dispatch summary while isDeveloperMode == false.
         let streamingReply = try #require(store.messages.last)
         #expect(streamingReply.dispatchSteps.first?.id == dispatchedStep.id)
         #expect(streamingReply.dispatchSteps.first?.readiness == .running)

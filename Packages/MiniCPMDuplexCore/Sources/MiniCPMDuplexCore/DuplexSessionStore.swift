@@ -60,7 +60,8 @@ public final class DuplexSessionStore {
     public let reminders: ReminderStore
     public let ambientRecall: Ambient24hRecallStore
 
-    public var showsTechInfo: Bool = false
+    /// 开发者模式: model names, runtime readings and technical notes in the UI, plus local directory import.
+    public var isDeveloperMode: Bool = false
     public var hardwareProfile = DeviceHardwareProfile()
     public private(set) var lastRuntimeError: String?
     public private(set) var activeLiveSessionUUID: UUID?
@@ -1108,7 +1109,7 @@ public final class DuplexSessionStore {
     /// Non-destructively dispatches a turn-based subtask to a specialist model (`I12`).
     /// On 32 GiB+ co-resident runtimes (`runtime.supportsCoResidentSpecialists == true`), keeps a loaded
     /// Omni bundle resident without calling `unloadBundle()`, and attaches a default-visible `SpecialistDispatchStep`
-    /// to the assistant reply (decoupled from `showsTechInfo`).
+    /// to the assistant reply (decoupled from `isDeveloperMode`).
     @discardableResult
     public func dispatchSpecialistTurn(
         specialist: ModelProfile,
@@ -1225,7 +1226,7 @@ public final class DuplexSessionStore {
         return step
     }
 
-    /// Updates or appends a specialist dispatch step on a message (`I12`, always visible independent of `showsTechInfo`).
+    /// Updates or appends a specialist dispatch step on a message (`I12`, always visible independent of `isDeveloperMode`).
     public func recordSpecialistDispatch(_ step: SpecialistDispatchStep, forMessageID messageID: UUID) {
         conversation.upsertSpecialistDispatch(step, forMessageID: messageID)
     }
@@ -1235,7 +1236,7 @@ public final class DuplexSessionStore {
         conversation.appendActionTraceItem(item, forMessageID: messageID)
     }
 
-    /// Returns the default-visible lightweight dispatch trace for a message, intentionally decoupled from `showsTechInfo`.
+    /// Returns the default-visible lightweight dispatch trace for a message, intentionally decoupled from `isDeveloperMode`.
     public func visibleDispatchTrace(for message: TurnMessage) -> TurnActionTrace? {
         message.effectiveActionTrace
     }
@@ -1812,7 +1813,7 @@ public final class DuplexSessionStore {
             telemetry.updateFootprint(bytes, isLiveNonEnded: live.isLiveNonEnded)
 
         case .commandRejected(let op, let reason):
-            lastRuntimeError = RuntimeCopy.faultReason(reason, technical: showsTechInfo)
+            lastRuntimeError = RuntimeCopy.faultReason(reason, technical: isDeveloperMode)
             switch op {
             case "load_bundle":
                 if case .loading = modelSlot.bundleState { modelSlot.bundleState = .failed(reason: reason) }

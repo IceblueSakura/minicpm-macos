@@ -73,7 +73,9 @@ final class AppPreferences {
         static let launchAtLogin = "sideband.prefs.launchAtLogin"
         static let replyFont = "minicpm.prefs.replyFont"
         static let customReplyFontName = "sideband.prefs.customReplyFontName"
-        static let showsTechInfo = "minicpm.prefs.showsTechInfo"
+        static let developerMode = "sidelamp.prefs.developerMode"
+        /// Pre-merge 显示技术信息 switch; read once as the developer-mode default.
+        static let legacyShowsTechInfo = "minicpm.prefs.showsTechInfo"
         static let showsContextRing = "sideband.prefs.showsContextRing"
         static let customContextShortcut = "sideband.prefs.customContextShortcut"
         static let defaultTemporary = "minicpm.prefs.defaultTemporary"
@@ -346,12 +348,14 @@ final class AppPreferences {
                                 hasSavedDirectory: hasSavedDirectory, bundleState: store.bundleState)
     }
 
-    func savedShowsTechInfo() -> Bool {
-        defaults?.object(forKey: Keys.showsTechInfo) as? Bool ?? false
+    func savedDeveloperMode() -> Bool {
+        if let value = defaults?.object(forKey: Keys.developerMode) as? Bool { return value }
+        return defaults?.object(forKey: Keys.legacyShowsTechInfo) as? Bool ?? false
     }
 
-    func saveShowsTechInfo(_ value: Bool) {
-        defaults?.set(value, forKey: Keys.showsTechInfo)
+    func saveDeveloperMode(_ value: Bool) {
+        defaults?.set(value, forKey: Keys.developerMode)
+        defaults?.removeObject(forKey: Keys.legacyShowsTechInfo)
     }
 
     func resetToDefaults() {
@@ -410,7 +414,7 @@ final class AppPreferences {
         pinnedConversationIDs = []
         preset = .balanced
         tuningParams = .forPreset(.balanced)
-        saveShowsTechInfo(false)
+        saveDeveloperMode(false)
     }
 }
 
@@ -435,6 +439,7 @@ struct MiniCPMApp: App {
     @State private var settingsRouter = SettingsNavigationRouter()
     @State private var switchGuard: GenerationSwitchGuard
     @State private var hotKeys: GlobalHotKeyCenter
+    @State private var downloads: ModelDownloadCenter
     @State private var showsMenuBarItem = true
     @State private var redactionWindowPinned = true
 
@@ -516,7 +521,7 @@ struct MiniCPMApp: App {
         #else
         let createdStore = makeProductionStore()
         #endif
-        createdStore.showsTechInfo = initialPrefs.savedShowsTechInfo()
+        createdStore.isDeveloperMode = initialPrefs.savedDeveloperMode()
         createdStore.idleTimeoutSeconds = initialPrefs.idleTimeoutSeconds
         createdStore.customSystemPrompt = initialPrefs.effectiveLiveSystemPrompt
         createdStore.offlineMode = initialPrefs.offlineMode
@@ -593,6 +598,20 @@ struct MiniCPMApp: App {
         let initialHotKeys = GlobalHotKeyCenter(defaults: isPreviewScenario ? nil : .standard)
         initialHotKeys.onPress = { [weak initialCompanion] in initialCompanion?.toggle() }
         _hotKeys = State(initialValue: initialHotKeys)
+
+        // Managed downloads: offline mode blocks them (`I3`); every request actually sent is logged (`I7`).
+        #if DEBUG
+        let previewDownloads = isPreviewScenario ? PreviewFixtures.makeDownloadCenter(store: createdStore) : nil
+        if let previewDownloads { Task { await PreviewFixtures.seedDownloads(previewDownloads) } }
+        #else
+        let previewDownloads: ModelDownloadCenter? = nil
+        #endif
+        _downloads = State(initialValue: previewDownloads ?? ModelDownloadCenter(
+            manifests: ModelDownloadCatalog.manifests(launch: launch),
+            transport: URLSessionModelDownloadTransport(modelsRoot: MacDesktopActions.managedModelsDirectory()),
+            networkLog: NetworkActivityLog(persistenceURL: sidelampDirectory.appendingPathComponent("network-log.json")),
+            isOffline: { [weak createdStore] in createdStore?.offlineMode ?? true }
+        ))
     }
 
     private var menuBarPresenceState: SidelampMenuBarIcon.PresenceState {
@@ -624,6 +643,8 @@ struct MiniCPMApp: App {
             .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance)
             .generationSwitchConfirmation(switchGuard)
             .environment(\.companionHotKey, hotKeys)
+            .environment(\.modelDownloads, downloads)
+            .task { await downloads.refreshKeptPartials() }
             .onChange(of: prefs.keepInMenuBar, initial: true) { _, keeps in
                 showsMenuBarItem = keeps
                 MiniCPMAppDelegate.keepsRunningInMenuBar = keeps
@@ -631,8 +652,8 @@ struct MiniCPMApp: App {
             .onChange(of: prefs.surfaceID, initial: true) { _, _ in syncCompanionTheme() }
             .onChange(of: prefs.accentID, initial: true) { _, _ in syncCompanionTheme() }
             .onChange(of: prefs.appearance, initial: true) { _, _ in syncCompanionTheme() }
-            .onChange(of: store.showsTechInfo) { _, next in
-                prefs.saveShowsTechInfo(next)
+            .onChange(of: store.isDeveloperMode) { _, next in
+                prefs.saveDeveloperMode(next)
             }
             .onChange(of: prefs.autoShowCompanionInBackground, initial: true) { _, next in
                 companion.autoShowInBackground = next
@@ -645,6 +666,7 @@ struct MiniCPMApp: App {
             }
             .onChange(of: prefs.offlineMode, initial: true) { _, next in
                 store.offlineMode = next
+                if next { downloads.pauseAll() }
             }
             .onChange(of: prefs.iCloudSyncEnabled, initial: true) { _, next in
                 store.backupOn = next
@@ -735,6 +757,7 @@ struct MiniCPMApp: App {
                 settingsRouter: settingsRouter
             )
             .environment(\.companionHotKey, hotKeys)
+            .environment(\.modelDownloads, downloads)
             .minicpmTheme(surfaceID: prefs.surfaceID, accentID: prefs.accentID, appearance: prefs.appearance)
         }
 
